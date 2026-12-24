@@ -80,6 +80,8 @@ export interface LiveSessionInfo {
   activeTurnId: string | null;
   queuedCount: number;
   authMethods: Array<Record<string, unknown>>;
+  agentInfo?: Record<string, unknown> | null;
+  protocolVersion?: number;
 }
 
 interface ActiveTurn {
@@ -107,6 +109,7 @@ interface LiveSession {
   defaultMcpServers: McpServer[];
   additionalDirectories: string[];
   closed: boolean;
+  loadingReplay?: boolean;
 }
 
 const MAX_QUEUE_PER_SESSION = 20;
@@ -124,8 +127,10 @@ export class KimiRuntime {
     this.hooks = hooks;
   }
 
-  onEvent(sessionKey: string, event: ProviderEvent, meta?: { replay?: boolean }): void {
-    this.hooks.onEvent(sessionKey, event, meta);
+  private emit(sessionKey: string, event: ProviderEvent, meta?: { replay?: boolean }): void {
+    const s = this.sessions.get(sessionKey);
+    const replay = meta?.replay ?? Boolean(s?.loadingReplay);
+    this.hooks.onEvent(sessionKey, event, { replay });
   }
 
   private getProcess(session: LiveSession): AcpProcess | null {
@@ -291,21 +296,69 @@ export class KimiRuntime {
           rawModes = (res.modes as LiveSessionInfo['modes']) ?? null;
         } else if (caps.loadSession) {
           isReplayLoad = true;
-          // Register temporary mapping so replay notifications route to this sessionKey.
-          this.byExternalId.set(input.externalSessionId, input.sessionKey);
-          const res = await proc.withTimeout(
-            proc.conn.loadSession({
-              sessionId: input.externalSessionId,
-              cwd: input.cwd,
-              additionalDirectories: addDirs.length ? addDirs : undefined,
-              mcpServers,
-            }),
-            60000,
-            'session/load',
-          );
           externalSessionId = input.externalSessionId;
-          rawConfig = res.configOptions;
-          rawModes = (res.modes as LiveSessionInfo['modes']) ?? null;
+          const preSession: LiveSession = {
+            sessionKey: input.sessionKey,
+            externalSessionId,
+            cwd: input.cwd,
+            process: proc,
+            configOptions: [],
+            modes: null,
+            currentModeId: permissionMode,
+            capabilities: caps,
+            activeTurn: null,
+            queue: [],
+            contextPreamble: null,
+            defaultMcpServers: mcpServers,
+            additionalDirectories: addDirs,
+            closed: false,
+            loadingReplay: true,
+          };
+          this.sessions.set(input.sessionKey, preSession);
+          this.byExternalId.set(input.externalSessionId, input.sessionKey);
+          try {
+            const res = await proc.withTimeout(
+              proc.conn.loadSession({
+                sessionId: input.externalSessionId,
+                cwd: input.cwd,
+                additionalDirectories: addDirs.length ? addDirs : undefined,
+                mcpServers,
+              }),
+              60000,
+              'session/load',
+            );
+            rawConfig = res.configOptions;
+            rawModes = (res.modes as LiveSessionInfo['modes']) ?? null;
+          } catch (err) {
+            preSession.closed = true;
+            this.sessions.delete(input.sessionKey);
+            this.byExternalId.delete(externalSessionId);
+            throw err;
+          }
+          // Complete existing pre-registered session and preserve context flags.
+          preSession.loadingReplay = false;
+          preSession.configOptions = mapConfigOptions(rawConfig);
+          preSession.modes = rawModes;
+          preSession.currentModeId = rawModes?.currentModeId ?? permissionMode;
+          if (input.modelPref) {
+            const opt = preSession.configOptions.find((o) => o.id === 'model');
+            const vals = optionValues(opt);
+            if (!opt || !vals.includes(input.modelPref)) throw new AppError('INVALID_OPTION_VALUE', `Preferred model '${input.modelPref}' is not offered on resume`);
+            const mr = await proc.withTimeout(proc.conn.setSessionConfigOption({ sessionId: externalSessionId, configId: 'model', value: input.modelPref }), 15000, 'set model');
+            preSession.configOptions = mapConfigOptions(mr.configOptions);
+          }
+          if (input.thinkingPref) {
+            const opt = preSession.configOptions.find((o) => o.id === 'thinking');
+            const vals = optionValues(opt);
+            if (!opt || !vals.includes(input.thinkingPref)) throw new AppError('INVALID_OPTION_VALUE', `Preferred thinking '${input.thinkingPref}' is not offered on resume`);
+            const tr = await proc.withTimeout(proc.conn.setSessionConfigOption({ sessionId: externalSessionId, configId: 'thinking', value: input.thinkingPref }), 15000, 'set thinking');
+            preSession.configOptions = mapConfigOptions(tr.configOptions);
+          }
+          if (preSession.currentModeId !== permissionMode) {
+            await proc.withTimeout(proc.conn.setSessionMode({ sessionId: externalSessionId, modeId: permissionMode }), 15000, 'set mode');
+            preSession.currentModeId = permissionMode;
+          }
+          return this.info(preSession);
         } else {
           throw new AppError('RESUME_UNSUPPORTED', 'Kimi CLI does not support resuming this session');
         }
@@ -392,6 +445,8 @@ export class KimiRuntime {
       activeTurnId: session.activeTurn?.turnId ?? null,
       queuedCount: session.queue.length,
       authMethods: (session.process.initResponse?.authMethods ?? []) as Array<Record<string, unknown>>,
+      agentInfo: (session.process.initResponse?.agentInfo ?? null) as Record<string, unknown> | null,
+      protocolVersion: session.process.initResponse?.protocolVersion ?? 1,
     };
   }
 
@@ -428,7 +483,7 @@ export class KimiRuntime {
   private startTurn(s: LiveSession, turnId: string, blocks: ContentBlock[]): void {
     const proc = this.getProcess(s);
     if (!proc) {
-      this.hooks.onEvent(s.sessionKey, {
+      this.emit(s.sessionKey, {
         type: 'turn_finished',
         turnId,
         stopReason: 'error',
@@ -450,12 +505,12 @@ export class KimiRuntime {
       'session/prompt',
     )
       .then((res) => {
-        this.hooks.onEvent(s.sessionKey, { type: 'turn_finished', turnId, stopReason: res.stopReason, error: null });
+        this.emit(s.sessionKey, { type: 'turn_finished', turnId, stopReason: res.stopReason, error: null });
       })
       .catch((err: unknown) => {
         const e = err as { code?: number; message?: string; data?: unknown };
         const dataCode = e?.data && typeof e.data === 'object' ? String((e.data as Record<string, unknown>).code ?? '') : '';
-        this.hooks.onEvent(s.sessionKey, {
+        this.emit(s.sessionKey, {
           type: 'turn_finished',
           turnId,
           stopReason: 'error',
@@ -606,33 +661,34 @@ export class KimiRuntime {
     if (!s) return;
     const u = params.update;
     const kind = updateKind(u);
-    const turnId = s.activeTurn?.turnId ?? 'background';
-    const isBackground = !s.activeTurn;
+    const replayMeta = s.loadingReplay ? { replay: true } : undefined;
+    const turnId = s.activeTurn?.turnId ?? 'replay';
+    const isBackground = !s.activeTurn && !s.loadingReplay;
     switch (kind) {
       case 'agent_message_chunk': {
         const chunk = u as Extract<SessionNotification['update'], { sessionUpdate: 'agent_message_chunk' }>;
         if (chunk.content?.type === 'text') {
-          this.hooks.onEvent(s.sessionKey, { type: 'text_delta', text: chunk.content.text, messageId: chunk.messageId ?? null, turnId, externalTurnId: null, background: isBackground });
+          this.emit(s.sessionKey, { type: 'text_delta', text: chunk.content.text, messageId: chunk.messageId ?? null, turnId, externalTurnId: null, background: isBackground }, replayMeta);
         }
         break;
       }
       case 'agent_thought_chunk': {
         const chunk = u as Extract<SessionNotification['update'], { sessionUpdate: 'agent_thought_chunk' }>;
         if (chunk.content?.type === 'text') {
-          this.hooks.onEvent(s.sessionKey, { type: 'thought_delta', text: chunk.content.text, messageId: chunk.messageId ?? null, turnId });
+          this.emit(s.sessionKey, { type: 'thought_delta', text: chunk.content.text, messageId: chunk.messageId ?? null, turnId }, replayMeta);
         }
         break;
       }
       case 'user_message_chunk': {
         const chunk = u as Extract<SessionNotification['update'], { sessionUpdate: 'user_message_chunk' }>;
         if (chunk.content?.type === 'text') {
-          this.hooks.onEvent(s.sessionKey, { type: 'user_chunk', text: chunk.content.text, messageId: chunk.messageId ?? null, replay: isBackground });
+          this.emit(s.sessionKey, { type: 'user_chunk', text: chunk.content.text, messageId: chunk.messageId ?? null, replay: true }, { replay: true });
         }
         break;
       }
       case 'tool_call': {
         const t = u as Extract<SessionNotification['update'], { sessionUpdate: 'tool_call' }>;
-        this.hooks.onEvent(s.sessionKey, {
+        this.emit(s.sessionKey, {
           type: 'tool_call',
           toolCallId: t.toolCallId,
           title: t.title || 'Tool call',
@@ -646,7 +702,7 @@ export class KimiRuntime {
       }
       case 'tool_call_update': {
         const t = u as Extract<SessionNotification['update'], { sessionUpdate: 'tool_call_update' }>;
-        this.hooks.onEvent(s.sessionKey, {
+        this.emit(s.sessionKey, {
           type: 'tool_update',
           toolCallId: t.toolCallId,
           title: t.title ?? null,
@@ -659,7 +715,7 @@ export class KimiRuntime {
       }
       case 'plan': {
         const p = u as Extract<SessionNotification['update'], { sessionUpdate: 'plan' }>;
-        this.hooks.onEvent(s.sessionKey, {
+        this.emit(s.sessionKey, {
           type: 'plan',
           entries: p.entries.map((e) => ({ content: e.content, priority: e.priority ?? null, status: e.status })),
         });
@@ -668,38 +724,38 @@ export class KimiRuntime {
       case 'config_option_update': {
         const c = u as Extract<SessionNotification['update'], { sessionUpdate: 'config_option_update' }>;
         s.configOptions = mapConfigOptions((c as unknown as Record<string, unknown>).configOptions);
-        this.hooks.onEvent(s.sessionKey, { type: 'config_update', configOptions: s.configOptions });
+        this.emit(s.sessionKey, { type: 'config_update', configOptions: s.configOptions });
         break;
       }
       case 'current_mode_update': {
         const m = u as Extract<SessionNotification['update'], { sessionUpdate: 'current_mode_update' }>;
         s.currentModeId = m.currentModeId;
-        this.hooks.onEvent(s.sessionKey, { type: 'mode_update', modeId: m.currentModeId });
+        this.emit(s.sessionKey, { type: 'mode_update', modeId: m.currentModeId });
         break;
       }
       case 'available_commands_update': {
         const a = u as Extract<SessionNotification['update'], { sessionUpdate: 'available_commands_update' }>;
-        this.hooks.onEvent(s.sessionKey, { type: 'commands', commands: a.availableCommands.map((c) => ({ name: c.name, description: c.description })) });
+        this.emit(s.sessionKey, { type: 'commands', commands: a.availableCommands.map((c) => ({ name: c.name, description: c.description })) });
         break;
       }
       case 'usage_update': {
-        this.hooks.onEvent(s.sessionKey, { type: 'usage', usage: u as unknown as Record<string, unknown> });
+        this.emit(s.sessionKey, { type: 'usage', usage: u as unknown as Record<string, unknown> });
         break;
       }
       case 'session_info_update': {
-        this.hooks.onEvent(s.sessionKey, { type: 'session_info', info: u as unknown as Record<string, unknown> });
+        this.emit(s.sessionKey, { type: 'session_info', info: u as unknown as Record<string, unknown> });
         break;
       }
       case 'notice': {
         const n = u as unknown as Record<string, unknown>;
-        this.hooks.onEvent(s.sessionKey, {
+        this.emit(s.sessionKey, {
           type: 'session_info',
           info: { notice: true, severity: n.severity ?? 'info', title: n.title ?? '', description: n.description ?? null },
         });
         break;
       }
       default:
-        this.hooks.onEvent(s.sessionKey, { type: 'unknown_update', kind });
+        this.emit(s.sessionKey, { type: 'unknown_update', kind });
     }
   }
 
@@ -734,7 +790,7 @@ export class KimiRuntime {
       if (s.process === proc) {
         affectedKeys.push(s.sessionKey);
         if (s.activeTurn) {
-          this.hooks.onEvent(s.sessionKey, {
+          this.emit(s.sessionKey, {
             type: 'turn_finished',
             turnId: s.activeTurn.turnId,
             stopReason: 'interrupted',
@@ -742,7 +798,7 @@ export class KimiRuntime {
           });
           s.activeTurn = null;
         }
-        this.hooks.onEvent(s.sessionKey, { type: 'process_exit', code: info.code, signal: info.signal, expected: info.expected });
+        this.emit(s.sessionKey, { type: 'process_exit', code: info.code, signal: info.signal, expected: info.expected });
         this.removeSessionRecord(s);
       }
     }

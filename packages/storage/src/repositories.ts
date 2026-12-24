@@ -613,11 +613,11 @@ export class RepositoryStore {
     };
   }
 
-  insertApproval(input: Omit<Approval, 'createdAt' | 'decidedAt' | 'status'> & { status?: ApprovalStatus }): Approval {
+  insertApproval(input: Omit<Approval, 'createdAt' | 'decidedAt' | 'status' | 'decisionOptionId' | 'decisionData'> & { status?: ApprovalStatus; decisionOptionId?: string | null; decisionData?: Record<string, unknown> | null }): Approval {
     const now = nowIso();
     this.db.run(
-      `INSERT INTO approvals (id, project_id, conversation_id, task_id, run_id, engine_session_key, kind, tool_title, tool_kind, action_class, description, command, locations_json, arguments_summary, raw_input_json, options_json, questions_json, scope, status, digest, created_at, expires_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO approvals (id, project_id, conversation_id, task_id, run_id, engine_session_key, kind, tool_title, tool_kind, action_class, description, command, locations_json, arguments_summary, raw_input_json, options_json, questions_json, scope, status, decision_option_id, decision_data_json, digest, created_at, expires_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       input.id,
       input.projectId,
       input.conversationId,
@@ -637,6 +637,8 @@ export class RepositoryStore {
       input.questions ? JSON.stringify(input.questions) : null,
       input.scope,
       input.status ?? 'pending',
+      input.decisionOptionId ?? null,
+      input.decisionData ? JSON.stringify(input.decisionData) : null,
       input.digest,
       now,
       input.expiresAt,
@@ -1307,5 +1309,17 @@ export class RepositoryStore {
   listBrowserHistory(projectId?: string, limit = 100): Array<{ id: string; url: string; title: string | null; visitedAt: string }> {
     const rows = this.db.all('SELECT * FROM browser_history WHERE (? IS NULL OR project_id = ?) ORDER BY visited_at DESC LIMIT ?', projectId ?? null, projectId ?? null, limit);
     return rows.map((r) => ({ id: String(r.id), url: String(r.url), title: (r.title as string | null) ?? null, visitedAt: String(r.visited_at) }));
+  }
+
+  completeRoutineRunByTask(taskId: string, status: 'completed' | 'failed' | 'cancelled', reason?: string): void {
+    const row = this.db.get('SELECT * FROM routine_runs WHERE task_id = ? ORDER BY scheduled_at DESC LIMIT 1', taskId);
+    if (!row) return;
+    this.db.run('UPDATE routine_runs SET status = ?, reason = ? WHERE id = ?', status, reason ?? null, row.id);
+    this.db.run('UPDATE routines SET last_status = ?, updated_at = ? WHERE id = ?', status, nowIso(), row.routine_id);
+  }
+
+  getRoutineRunByTask(taskId: string): { routineId: string; scheduledAt: string } | null {
+    const row = this.db.get('SELECT routine_id, scheduled_at FROM routine_runs WHERE task_id = ? ORDER BY scheduled_at DESC LIMIT 1', taskId);
+    return row ? { routineId: String(row.routine_id), scheduledAt: String(row.scheduled_at) } : null;
   }
 }

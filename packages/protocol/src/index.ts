@@ -491,7 +491,10 @@ export interface UiStreamEvent {
     | 'notification'
     | 'run_event'
     | 'cu_event'
-    | 'audit_event';
+    | 'audit_event'
+    | 'project_upsert'
+    | 'memory_upsert'
+    | 'mcp_upsert';
   projectId?: string | null;
   conversationId?: string | null;
   data: unknown;
