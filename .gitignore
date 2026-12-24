@@ -1,0 +1,47 @@
+# Dependencies/builds
+node_modules/
+.pnpm-store/
+dist/
+out/
+build/
+release/
+coverage/
+.vite/
+*.tsbuildinfo
+*.dmg
+*.app/
+*.zip
+# OS/editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+# Local secrets, configuration and data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+**/local-data/
+**/browser-data/
+**/user-data/
+**/worktrees/
+**/logs/
+*.log
+.kimi/
+.kimi-code/
+.kimi-bot/
+# Test artifacts can contain private data
+playwright-report/
+test-results/
+artifacts/
+screenshots/
