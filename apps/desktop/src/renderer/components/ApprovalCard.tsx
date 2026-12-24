@@ -7,7 +7,7 @@ import { useApp } from '../store.js';
 export function ApprovalCard({ approval }: { approval: Approval }): React.ReactElement {
   const { showToast, refreshAppState } = useApp();
   const [submitting, setSubmitting] = useState(false);
-  const [showArgs, setShowArgs] = useState(false);
+  const [showArgs, setShowArgs] = useState(approval.kind === 'app_action');
   const [answers, setAnswers] = useState<Record<string, string | number | boolean>>({});
   const [now, setNow] = useState(Date.now());
 
@@ -138,6 +138,7 @@ export function ApprovalCard({ approval }: { approval: Approval }): React.ReactE
                 disabled={submitting}
                 onClick={() => decide(opt.optionId)}
                 data-testid={isAllow ? 'approval-allow-btn' : 'approval-reject-btn'}
+                data-option-kind={opt.kind}
               >
                 {submitting ? 'Applying…' : opt.name || statusLabel(opt.kind)}
               </button>

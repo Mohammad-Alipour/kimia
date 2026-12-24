@@ -1,0 +1,92 @@
+{
+  "mode": "fixture ACP subprocess (FakeKimiForTests) + real Electron UI + real PTY + real MCP server + real browser view",
+  "passed": 17,
+  "failed": 0,
+  "results": [
+    {
+      "name": "01 Onboarding empty state + engine auto-detect (fixture labeled)",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "02 Create project in fixture git repo and create agent via real UI modal",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "03 Real streaming chat message and model config picker",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "04 Inline permission reject keeps file unchanged; allow-once writes exact content",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "05 Stop button cancels a slow turn and planner updates plan card",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "06 Group channel: silent without mention, only mentioned member speaks",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "07 Task Center creates durable task to Needs Review and Accept completes it",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "08 Emergency Stop engages and Resume clears safety state",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "09 Memory add + FTS search + candidate confirmation",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "10 Routines creation with live cron preview (paused by default)",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "11 Integrated xterm PTY terminal executes real shell command",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "12 Sandboxed browser tab loads page, has no Node/bridge access, lease buttons work",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "13 Skills staging -> approve -> project symlink enable -> disable removes owned link only",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "14 MCP server real stdio connect/test inventory/trust enable",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "15 Quick Switch ⌘K and theme/layout QA at 1440x900 & 1024x720 dark/light",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "16 Full app quit and relaunch restores project, messages and idempotency",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "17 Zero renderer page errors / unhandled exceptions across entire E2E session",
+      "state": "PASS",
+      "detail": ""
+    }
+  ]
+}

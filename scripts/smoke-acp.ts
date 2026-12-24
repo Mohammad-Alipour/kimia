@@ -194,6 +194,8 @@ async function main() {
     try {
       sessNewRes = await client.conn.newSession({ cwd: fixtureRoot, mcpServers: [] });
       sessionId = sessNewRes.sessionId;
+      // Explicit mode initialization is mandatory on Kimi 2.11.0 (see ADR-0002)
+      await client.conn.setSessionMode({ sessionId, modeId: 'default' });
       externalSessionIdsForEvidence.push(sessionId);
       const cfg = (sessNewRes.configOptions ?? []) as unknown as Array<Record<string, unknown>>;
       const modelOpt = cfg.find((c) => c.id === 'model');

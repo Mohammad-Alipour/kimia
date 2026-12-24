@@ -98,16 +98,29 @@ export function ChatView(): React.ReactElement {
     return () => window.removeEventListener('keydown', onMenuKey);
   }, [project]);
 
+  const orderMapRef = useRef(new Map<string, number>());
+  const orderCounterRef = useRef(0);
   const timeline = useMemo<TimelineItem[]>(() => {
     const items: TimelineItem[] = [
       ...messages.map((m) => ({ kind: 'msg' as const, createdAt: m.createdAt, item: m })),
       ...activities.map((a) => ({ kind: 'act' as const, createdAt: a.createdAt, item: a })),
     ];
-    items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const ord = (it: TimelineItem) => {
+      const key = `${it.kind}:${it.item.id}`;
+      const map = orderMapRef.current;
+      let n = map.get(key);
+      if (n === undefined) {
+        n = ++orderCounterRef.current;
+        map.set(key, n);
+      }
+      return n;
+    };
+    items.sort((a, b) => ord(a) - ord(b));
     return items;
   }, [messages, activities]);
 
   const engineReady = Boolean(engineStatus?.detected && engineStatus.authState === 'authenticated');
+  const engineProbePending = !engineStatus?.checkedAt || engineStatus.authState === 'checking';
 
   const send = useCallback(async () => {
     const trimmed = text.trim();
@@ -392,7 +405,7 @@ export function ChatView(): React.ReactElement {
         )}
       </div>
 
-      {!engineReady && (
+      {!engineReady && !engineProbePending && (
         <div style={{ padding: '10px 20px 0' }}>
           <div className="banner warn" style={{ marginBottom: 0 }} data-testid="engine-setup-banner">
             <div className="row space-between row-wrap">

@@ -21,9 +21,12 @@
     "test:e2e": "npm run build && node scripts/run-e2e.mjs",
     "icon": "node scripts/make-icon.mjs",
     "cu:build": "bash scripts/build-cu-helper.sh",
-    "dist": "npm run build && npm run cu:build && electron-builder --mac --arm64 --config electron-builder.yml",
+    "dist": "npm run build && bash scripts/build-cu-helper.sh && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --arm64 --config electron-builder.yml",
     "verify:dist": "bash scripts/verify-dmg.sh",
-    "smoke:acp": "tsx scripts/smoke-acp.ts"
+    "smoke:acp": "tsx scripts/smoke-acp.ts",
+    "smoke:live-gui": "npm run build && node scripts/verify-live-gui.mjs",
+    "perf:baseline": "npm run build && node scripts/perf-baseline.mjs",
+    "secret:scan": "node scripts/secret-scan.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.9.0",
@@ -51,6 +54,7 @@
     "typescript": "~5.9.2",
     "typescript-eslint": "^8.19.0",
     "vite": "^6.0.7",
-    "vitest": "^2.1.8"
-  }
+    "vitest": "^3.2.4"
+  },
+  "author": "Mohammad Alipour"
 }

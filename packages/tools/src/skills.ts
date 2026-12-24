@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { AppError, type SkillInfo } from '@kimi-bot/protocol';
-import { canonicalExisting, findProjectRoot, isPathInside, safeSlug } from './paths.js';
+import { canonicalExisting, canonicalTarget, findProjectRoot, isPathInside, safeSlug } from './paths.js';
 
 function parseScalar(s: string): unknown {
   const t = s.trim();
@@ -40,7 +40,17 @@ export function parseFrontmatter(markdown: string): { frontmatter: Record<string
     const kv = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
     if (kv) {
       currentKey = kv[1];
-      fm[kv[1]] = kv[2] ? parseScalar(kv[2]) : [];
+      const rawVal = kv[2];
+      if (rawVal === '>-' || rawVal === '>' || rawVal === '|-' || rawVal === '|') {
+        const collected: string[] = [];
+        while (i + 1 < end && /^\s+/.test(lines[i + 1])) {
+          i++;
+          collected.push(lines[i].trim());
+        }
+        fm[kv[1]] = collected.join(rawVal.startsWith('>') ? ' ' : '\n').trim();
+      } else {
+        fm[kv[1]] = rawVal ? parseScalar(rawVal) : [];
+      }
     }
   }
   return { frontmatter: fm, body: lines.slice(end + 1).join('\n') };
@@ -96,10 +106,12 @@ function writeStagedMeta(dir: string, meta: { reviewState: SkillInfo['reviewStat
 }
 
 export class SkillsManager {
+  private appDataDir: string;
   private stagingRoot: string;
   private libraryRoot: string;
 
-  constructor(private appDataDir: string) {
+  constructor(appDataDir: string) {
+    this.appDataDir = canonicalExisting(appDataDir);
     this.stagingRoot = path.join(appDataDir, 'skills-staging');
     this.libraryRoot = path.join(appDataDir, 'skills-library');
     fs.mkdirSync(this.stagingRoot, { recursive: true, mode: 0o700 });
@@ -142,6 +154,7 @@ export class SkillsManager {
       files: files.map((f) => ({ path: f.relPath, size: f.size, sha256: f.sha256 })),
       frontmatter,
       reviewState,
+      hasWorkflow: text.includes('```json') && text.includes('"action"'),
     };
   }
 
@@ -183,6 +196,7 @@ export class SkillsManager {
             files: [{ path: entry.name, size: buf.byteLength, sha256: sha256Hex(buf) }],
             frontmatter,
             reviewState: 'installed',
+            hasWorkflow: false,
           });
         }
       }
@@ -323,12 +337,13 @@ export class SkillsManager {
     const sourceDir = skill.files.some((f) => f.path === 'SKILL.md') ? skill.sourcePath : path.dirname(skill.sourcePath);
 
     if (opts.enabled) {
-      if (fs.existsSync(dest) || fs.lstatSync(dest).isSymbolicLink()) {
+      const existsOrLink = (() => { try { fs.lstatSync(dest); return true; } catch { return false; } })();
+      if (existsOrLink) {
         const lst = fs.lstatSync(dest);
         if (lst.isSymbolicLink()) {
           const existingLink = fs.readlinkSync(dest);
           if (path.resolve(destRoot, existingLink) === sourceDir) return dest;
-          if (!path.resolve(destRoot, existingLink).startsWith(canonicalExisting(this.appDataDir))) {
+          if (!isPathInside(canonicalTarget(path.resolve(destRoot, existingLink)), canonicalExisting(this.appDataDir))) {
             throw new AppError('SKILL_CONFLICT', `A skill already exists at ${dest}; refusing to overwrite it`);
           }
         } else {
@@ -344,7 +359,7 @@ export class SkillsManager {
       const lst = fs.lstatSync(dest);
       if (!lst.isSymbolicLink()) throw new AppError('SKILL_CONFLICT', `Refusing to remove non-symlink path ${dest}`);
       const target = path.resolve(destRoot, fs.readlinkSync(dest));
-      if (!target.startsWith(canonicalExisting(this.appDataDir))) {
+      if (!isPathInside(canonicalTarget(target), canonicalExisting(this.appDataDir))) {
         throw new AppError('SKILL_NOT_OWNED', 'Skill link is not managed by Kimi Bot');
       }
       fs.unlinkSync(dest);

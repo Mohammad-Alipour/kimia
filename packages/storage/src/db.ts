@@ -13,11 +13,13 @@ export class AppDatabase {
 
   constructor(filePath: string) {
     this.filePath = filePath;
-    fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-    try {
-      fs.chmodSync(path.dirname(filePath), 0o700);
-    } catch {
-      // ignore permission changes on existing dirs owned by user
+    if (filePath !== ':memory:') {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+      try {
+        fs.chmodSync(path.dirname(filePath), 0o700);
+      } catch {
+        // ignore permission changes on existing dirs owned by user
+      }
     }
     this.db = new DatabaseSync(filePath);
     this.db.exec('PRAGMA journal_mode = WAL;');

@@ -44,6 +44,7 @@ export class BrowserWorkspace implements BrowserBridge {
   private activeTabId: string | null = null;
   private bounds = { x: 0, y: 0, width: 900, height: 600 };
   private panelVisible = false;
+  private attachedView: WebContentsView | null = null;
   private configuredPartitions = new Set<string>();
 
   constructor(
@@ -118,29 +119,43 @@ export class BrowserWorkspace implements BrowserBridge {
   }
 
   private attachActiveView(): void {
-    const current = this.win.contentView.children[0];
-    void current;
-    for (const t of this.tabs.values()) {
-      // Remove all attached browser views first, then add the active one if visible.
-      try {
-        this.win.contentView.removeChildView(t.view);
-      } catch {
-        // not attached
+    const active = this.activeTabId ? this.tabs.get(this.activeTabId) : null;
+    const desired = active && this.panelVisible ? active.view : null;
+
+    if (this.attachedView !== desired) {
+      if (this.attachedView) {
+        try {
+          this.win.contentView.removeChildView(this.attachedView);
+        } catch {
+          // ignore already removed
+        }
+      }
+      this.attachedView = desired;
+      if (desired) {
+        try {
+          this.win.contentView.addChildView(desired);
+        } catch {
+          // window closing
+        }
       }
     }
-    const active = this.activeTabId ? this.tabs.get(this.activeTabId) : null;
-    if (active && this.panelVisible) {
-      try {
-        this.win.contentView.addChildView(active.view);
-        active.view.setBounds({
-          x: Math.max(0, Math.round(this.bounds.x)),
-          y: Math.max(0, Math.round(this.bounds.y)),
-          width: Math.max(1, Math.round(this.bounds.width)),
-          height: Math.max(1, Math.round(this.bounds.height)),
-        });
-      } catch {
-        // window closing
+    for (const t of this.tabs.values()) {
+      if (t.view !== this.attachedView) {
+        try {
+          t.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+        } catch {
+          // ignore
+        }
       }
+    }
+    if (desired) {
+      desired.setBounds({
+        x: Math.max(0, Math.round(this.bounds.x)),
+        y: Math.max(0, Math.round(this.bounds.y)),
+        width: Math.max(1, Math.round(this.bounds.width)),
+        height: Math.max(1, Math.round(this.bounds.height)),
+      });
+      desired.webContents.focus();
     }
   }
 

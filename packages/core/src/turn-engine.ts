@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import type { ContentBlock, McpServer } from '@agentclientprotocol/sdk';
+import { RequestError, type ContentBlock, type McpServer } from '@agentclientprotocol/sdk';
 import {
   AppError,
   type Agent,
@@ -29,7 +29,7 @@ import {
   type McpStdioGatewaySpec,
 } from '@kimi-bot/kimi-adapter';
 import { newId, nowIso, type RepositoryStore } from '@kimi-bot/storage';
-import { TerminalManager } from '@kimi-bot/tools';
+import { TerminalManager, canonicalTarget, isPathInside } from '@kimi-bot/tools';
 import { assertTaskTransition, computeApprovalDigest } from './policy.js';
 import { buildAgentContextPreamble, contextFingerprint, formatGroupTranscript } from './context.js';
 
@@ -83,13 +83,16 @@ export class TurnEngine {
   private activeBySession = new Map<string, ActiveTurnJob>();
   private activeJobsById = new Map<string, ActiveTurnJob>();
   private sessionTokens = new Map<string, () => void>();
+  private preApprovedWrites = new Map<string, Map<string, number>>();
+  private permissionWriteHints = new Map<string, { sessionKey: string; paths: string[] }>();
   private contextHashes = new Map<string, string>();
   private pendingAppActionResolvers = new Map<string, (result: { approved: boolean; optionId?: string | null; data?: Record<string, unknown> | null }) => void>();
   private approvalSweepTimer: NodeJS.Timeout;
   private loginTerminalId: string | null = null;
   private gatewayScriptPath: string;
   private ptyHelperPath: string | null;
-  private probing = false;
+  private activeProbePromise: Promise<EngineStatus> | null = null;
+  private closed = false;
 
   constructor(
     private store: RepositoryStore,
@@ -108,6 +111,8 @@ export class TurnEngine {
       onEvent: (sessionKey, event, meta) => this.handleRuntimeEvent(sessionKey, event, meta),
       onPermissionRequest: (info) => this.handlePermissionRequest(info),
       onElicitationRequest: (info) => this.handleElicitationRequest(info),
+      onFsRead: async (sessionKey, path, line, limit) => this.handleClientFsRead(sessionKey, path, line, limit),
+      onFsWrite: async (sessionKey, path, content) => this.handleClientFsWrite(sessionKey, path, content),
       onProcessExit: (sessionKeys, info) => this.handleProcessExit(sessionKeys, info),
     });
 
@@ -124,7 +129,13 @@ export class TurnEngine {
   }
 
   emitStream(input: Omit<UiStreamEvent, 'seq' | 'createdAt'>): void {
-    const ev = this.store.db.emitEvent(input);
+    if (this.closed) return;
+    let ev: UiStreamEvent;
+    try {
+      ev = this.store.db.emitEvent(input);
+    } catch {
+      return;
+    }
     for (const l of this.listeners) {
       try {
         l(ev);
@@ -142,7 +153,7 @@ export class TurnEngine {
       arch: null,
       source: 'none',
       healthy: false,
-      authState: 'unknown',
+      authState: 'checking',
       authDetail: null,
       agentInfo: null,
       capabilities: null,
@@ -164,11 +175,21 @@ export class TurnEngine {
   // ---------------------------------------------------------------- Engine probe & auth
 
   async engineProbe(opts?: { overridePath?: string | null; force?: boolean }): Promise<EngineStatus> {
-    if (this.probing && !opts?.force) return this.engineStatus;
+    if (!opts?.force && this.activeProbePromise) return this.activeProbePromise;
+    const p = this.doEngineProbe(opts);
+    this.activeProbePromise = p;
+    try {
+      return await p;
+    } finally {
+      if (this.activeProbePromise === p) this.activeProbePromise = null;
+    }
+  }
+
+  private async doEngineProbe(opts?: { overridePath?: string | null; force?: boolean }): Promise<EngineStatus> {
+    void opts?.force;
     if (opts?.overridePath !== undefined) {
       this.store.updateSettings({ enginePathOverride: opts.overridePath });
     }
-    this.probing = true;
     try {
       const settings = this.settings();
       const override = opts?.overridePath !== undefined ? opts.overridePath : settings.enginePathOverride;
@@ -188,7 +209,6 @@ export class TurnEngine {
 
       const binary = disc.selected.realPath;
       const tempCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-engine-probe-'));
-      // Use KimiRuntime one-off session probe (clean permission cancellation built in).
       const probeRuntime = new KimiRuntime({
         onEvent: () => undefined,
         onPermissionRequest: () => undefined,
@@ -235,7 +255,6 @@ export class TurnEngine {
           officialInstallCommand: OFFICIAL_INSTALL_COMMAND,
           checkedAt: nowIso(),
         };
-        // Close and clean our own empty probe session from provider disk list where supported.
         await probeRuntime.closeSession(info.sessionKey, { deleteProviderSession: true }).catch(() => undefined);
       } catch (err) {
         const e = err as { code?: string; message?: string };
@@ -265,7 +284,7 @@ export class TurnEngine {
       this.emitEngineStatus();
       return this.engineStatus;
     } finally {
-      this.probing = false;
+      // promise cleared by wrapper
     }
   }
 
@@ -415,6 +434,9 @@ export class TurnEngine {
     } else {
       const row = this.store.getEngineSession(conversation.id, agent.id)!;
       const externalId = (row.external_session_id as string | null) ?? null;
+      if (!this.engineStatus.path || this.engineStatus.authState === 'checking' || this.engineStatus.authState === 'unknown') {
+        await this.engineProbe({ force: false }).catch(() => undefined);
+      }
       if (this.engineStatus.authState === 'auth_required' || !this.engineStatus.path) {
         throw new AppError('AUTH_REQUIRED', 'Kimi engine is not authenticated or unavailable. Open Settings → Engine to sign in or select the CLI path.');
       }
@@ -455,6 +477,7 @@ export class TurnEngine {
           modelPref,
           thinkingPref,
           modeId,
+          fsCapable: true,
           elicitationCapable: true,
           initializeTimeoutMs: 30000,
         });
@@ -556,6 +579,7 @@ export class TurnEngine {
   }
 
   private handleJobFailure(job: QueuedTurnJob, err: unknown): void {
+    if (this.closed) return;
     const message = (err as { message?: string }).message ?? String(err);
     const code = (err as { code?: string }).code;
     this.emitConversationAgentStatuses();
@@ -608,6 +632,7 @@ export class TurnEngine {
   private replayBuffers = new Map<string, Map<string, { text: string; role: 'user' | 'agent'; agentName: string | null; senderId: string | null }>>();
 
   private handleRuntimeEvent(sessionKey: string, event: ProviderEvent, meta?: { replay?: boolean }): void {
+    if (this.closed) return;
     const row = this.store.getEngineSessionById(sessionKey);
     if (!row) return;
     const conversationId = String(row.conversation_id);
@@ -630,8 +655,8 @@ export class TurnEngine {
 
     switch (event.type) {
       case 'text_delta': {
-        const m = this.store.appendToExternalMessage(conversationId, event.messageId, event.text, {
-          turnId: event.turnId,
+        const effectiveTurnId = event.turnId === 'background' ? `bg-${sessionKey}` : event.turnId;
+        const m = this.store.appendToTurnMessage(conversationId, effectiveTurnId, event.text, {
           agentName: agent?.name ?? null,
           senderId: agentId,
         });
@@ -843,6 +868,22 @@ export class TurnEngine {
       locations: info.locations,
       options: info.options,
     });
+
+    const rowCwd = row ? String(row.cwd) : '';
+    const writePaths: string[] =
+      cls.actionClass === 'file_write'
+        ? (info.locations.length ? info.locations : input && typeof input.path === 'string' ? [input.path] : [])
+            .map((p: string) => {
+              try {
+                return canonicalTarget(path.isAbsolute(p) ? p : rowCwd ? path.join(rowCwd, p) : p);
+              } catch {
+                return '';
+              }
+            })
+            .filter(Boolean)
+        : [];
+    if (writePaths.length) this.permissionWriteHints.set(info.externalKey, { sessionKey: info.sessionKey, paths: writePaths });
+
     const approval = this.store.insertApproval({
       id: info.externalKey,
       projectId: row ? String(row.project_id) : active?.projectId ?? '',
@@ -854,7 +895,7 @@ export class TurnEngine {
       toolTitle: info.toolTitle,
       toolKind: info.toolKind,
       actionClass: cls.actionClass,
-      description: command ? `Run command: ${command}` : `Tool ${info.toolTitle} wants to run`,
+      description: command ? `Run command: ${command}` : info.locations.length ? `${info.toolTitle} on ${info.locations[0]}` : `Tool ${info.toolTitle} wants to run`,
       command,
       locations: info.locations,
       argumentsSummary: safeJson(info.rawInput, 2500),
@@ -900,6 +941,7 @@ export class TurnEngine {
         }))
       : [];
     const digest = crypto.createHash('sha256').update(JSON.stringify({ message: info.message, schemaProps })).digest('hex');
+
     const approval = this.store.insertApproval({
       id: info.externalKey,
       projectId: row ? String(row.project_id) : active?.projectId ?? '',
@@ -1014,6 +1056,15 @@ export class TurnEngine {
     let delivered = false;
     if (current.kind === 'permission') {
       delivered = this.runtime.respondPermission(current.id, optionIdToSend);
+      const hint = this.permissionWriteHints.get(current.id);
+      this.permissionWriteHints.delete(current.id);
+      if (hint && status === 'approved') {
+        const opt = current.options.find((o) => o.optionId === optionIdToSend);
+        const uses = opt?.kind === 'allow_always' ? 50 : 1;
+        let m = this.preApprovedWrites.get(hint.sessionKey);
+        if (!m) { m = new Map(); this.preApprovedWrites.set(hint.sessionKey, m); }
+        for (const p of hint.paths) m.set(p, uses);
+      }
     } else if (current.kind === 'elicitation') {
       if (optionIdToSend === 'decline') delivered = this.runtime.respondElicitation(current.id, { action: 'decline' });
       else delivered = this.runtime.respondElicitation(current.id, { action: 'accept', content: input.data as Record<string, never> });
@@ -1054,7 +1105,7 @@ export class TurnEngine {
     const pending = this.store.listApprovals({ status: 'pending', limit: 500 });
     for (const a of pending) {
       if (Date.parse(a.expiresAt) > now) continue;
-      if (a.kind === 'permission') this.runtime.respondPermission(a.id, null);
+      if (a.kind === 'permission') { this.runtime.respondPermission(a.id, null); this.permissionWriteHints.delete(a.id); }
       else if (a.kind === 'elicitation') this.runtime.respondElicitation(a.id, { action: 'cancel' });
       const resolver = this.pendingAppActionResolvers.get(a.id);
       if (resolver) {
@@ -1067,6 +1118,7 @@ export class TurnEngine {
   }
 
   private handleTurnFinished(sessionKey: string, event: Extract<ProviderEvent, { type: 'turn_finished' }>): void {
+    if (this.closed) return;
     this.store.setEngineSessionState(sessionKey, 'idle');
     const row = this.store.getEngineSessionById(sessionKey);
     const conversationId = row ? String(row.conversation_id) : null;
@@ -1119,7 +1171,7 @@ export class TurnEngine {
           this.callbacks.onTaskSettled(task.id, { status: 'interrupted', stopReason: event.stopReason, resultSummary: null, error: 'interrupted' });
         } else {
           // end_turn / max_tokens / refusal -> reviewable result
-          const msgs = this.store.listMessages(active.conversationId, { limit: 30 }).filter((m) => m.senderType === 'agent');
+          const msgs = this.store.listMessages(active.conversationId, { limit: 100 }).filter((m) => m.senderType === 'agent' && m.turnId === active.jobId);
           const summaryText = (msgs.length ? msgs[msgs.length - 1].content : '') || 'Completed (review tool activity for details)';
           const prefix = event.stopReason === 'max_tokens' ? '[Output truncated at max_tokens] ' : event.stopReason === 'refusal' ? '[Provider refusal] ' : '';
           if (event.stopReason === 'max_tokens') {
@@ -1171,6 +1223,7 @@ export class TurnEngine {
       const active = this.activeBySession.get(key);
       this.sessionTokens.get(key)?.();
       this.sessionTokens.delete(key);
+      this.preApprovedWrites.delete(key);
       this.contextHashes.delete(key);
       if (active) {
         // runtime already emitted turn_finished interrupted if activeTurn tracked; ensure cleanup if not
@@ -1193,6 +1246,101 @@ export class TurnEngine {
   }
 
   // ---------------------------------------------------------------- Public conversation controls
+
+  private allowedRootsForSession(sessionKey: string): string[] {
+    const row = this.store.getEngineSessionById(sessionKey);
+    if (!row) return [];
+    const roots = [String(row.cwd)];
+    try {
+      const extra = JSON.parse(String(row.additional_dirs_json || '[]')) as string[];
+      roots.push(...extra);
+    } catch {
+      // ignore malformed additional dirs
+    }
+    const out: string[] = [];
+    for (const r of roots) {
+      try { out.push(canonicalTarget(r)); } catch { /* ignore */ }
+    }
+    return out;
+  }
+
+  private handleClientFsRead(sessionKey: string, filePath: string, line?: number | null, limit?: number | null): string {
+    const roots = this.allowedRootsForSession(sessionKey);
+    const canonical = canonicalTarget(filePath);
+    const allowed = roots.some((r) => isPathInside(canonical, r));
+    if (!allowed) {
+      this.callbacks.onAudit({ projectId: this.store.getEngineSessionById(sessionKey)?.project_id as string ?? null, actionClass: 'fs_read_denied', target: canonical, outcome: 'denied_scope' });
+      // IMPORTANT: use -32603 (never -32002) so Kimi ACP filesystem never falls back to host disk on denial.
+      throw new RequestError(-32603, 'Kimi Bot denied file read outside authorized workspace scope', { path: canonical });
+    }
+    if (!fs.existsSync(canonical)) {
+      throw new RequestError(-32002, 'File not found', { path: canonical });
+    }
+    const st = fs.statSync(canonical);
+    if (!st.isFile()) throw new RequestError(-32603, 'Path is not a regular file', { path: canonical });
+    if (st.size > 10 * 1024 * 1024) throw new RequestError(-32603, 'File too large to read via client', { path: canonical });
+    const text = fs.readFileSync(canonical, 'utf8');
+    if (line != null || limit != null) {
+      const lines = text.split('\n');
+      const start = Math.max(0, (line ?? 1) - 1);
+      const sliced = limit != null ? lines.slice(start, start + limit) : lines.slice(start);
+      return sliced.join('\n');
+    }
+    return text;
+  }
+
+  private async handleClientFsWrite(sessionKey: string, filePath: string, content: string): Promise<void> {
+    const canonical = canonicalTarget(filePath);
+    const roots = this.allowedRootsForSession(sessionKey);
+    const inWorkspace = roots.some((r) => isPathInside(canonical, r));
+
+    // Consume explicit approval previously granted for this exact path via session/request_permission.
+    const approvedMap = this.preApprovedWrites.get(sessionKey);
+    const count = approvedMap?.get(canonical) ?? 0;
+    if (count > 0) {
+      if (count === 1) approvedMap!.delete(canonical);
+      else approvedMap!.set(canonical, count - 1);
+      this.writeFileAtomic(canonical, content);
+      this.callbacks.onAudit({ projectId: this.store.getEngineSessionById(sessionKey)?.project_id as string ?? null, actionClass: 'fs_write_via_acp_permission', target: canonical, outcome: 'written' });
+      return;
+    }
+
+    // Kimi git-cwd-write-approve policy auto-approves Write/Edit in git repos without asking the client.
+    // Enforce real Always Ask at the client filesystem boundary with a user approval card.
+    const row = this.store.getEngineSessionById(sessionKey);
+    const projectId = row ? String(row.project_id) : '';
+    const bytes = Buffer.byteLength(content, 'utf8');
+    const preview = content.length > 3000 ? content.slice(0, 3000) + `\n…[${content.length - 3000} more chars]` : content;
+    const res = await this.requestAppActionApproval({
+      projectId,
+      conversationId: row ? String(row.conversation_id) : null,
+      title: inWorkspace ? 'Approve file write' : 'Approve file write (OUTSIDE WORKSPACE)',
+      description: `${inWorkspace ? 'Write' : 'OUTSIDE AUTHORIZED WORKSPACE — write'} ${bytes} bytes to ${canonical}`,
+      actionClass: inWorkspace ? 'file_write' : 'file_write_outside_scope',
+      scope: canonical,
+      argumentsSummary: JSON.stringify({ path: canonical, bytes, contentPreview: preview }, null, 2),
+      options: [
+        { optionId: 'allow_once', name: 'Allow write once', kind: 'allow_once' },
+        { optionId: 'reject_once', name: 'Deny write', kind: 'reject_once' },
+      ],
+    });
+
+    if (!res.approved) {
+      this.callbacks.onAudit({ projectId, actionClass: 'fs_write_denied', target: canonical, outcome: 'denied_by_user_or_expired' });
+      throw new RequestError(-32603, 'File write denied by user or expired in Kimi Bot', { path: canonical });
+    }
+
+    this.writeFileAtomic(canonical, content);
+    this.callbacks.onAudit({ projectId, actionClass: 'fs_write_client_approved', target: canonical, outcome: 'written' });
+  }
+
+  private writeFileAtomic(target: string, content: string): void {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const mode = fs.existsSync(target) ? fs.statSync(target).mode & 0o777 : 0o644;
+    const tmp = path.join(path.dirname(target), `.kb-write-${process.pid}-${Date.now().toString(36)}.tmp`);
+    fs.writeFileSync(tmp, content, { encoding: 'utf8', mode });
+    fs.renameSync(tmp, target);
+  }
 
   addNoticeMessage(conversationId: string, content: string, metadata?: Record<string, unknown>): void {
     const res = this.store.insertMessage({
@@ -1262,6 +1410,7 @@ export class TurnEngine {
       this.cancelPendingApprovalsForSession(sessionKey);
       count++;
     }
+    this.rejectAppActionApprovalsForConversation(input.conversationId);
     // Remove queued (not yet started) jobs for this conversation
     const removed = this.jobQueue.filter((j) => j.conversationId === input.conversationId && (!input.agentId || j.agentId === input.agentId));
     this.jobQueue = this.jobQueue.filter((j) => !removed.includes(j));
@@ -1303,10 +1452,24 @@ export class TurnEngine {
     return { cancelledTurns: count };
   }
 
+  private rejectAppActionApprovalsForConversation(conversationId: string): void {
+    for (const a of this.store.listApprovals({ status: 'pending', limit: 200 })) {
+      if (a.kind !== 'app_action' || a.conversationId !== conversationId) continue;
+      const resolver = this.pendingAppActionResolvers.get(a.id);
+      if (resolver) {
+        this.pendingAppActionResolvers.delete(a.id);
+        resolver({ approved: false, optionId: null });
+      }
+      const upd = this.store.expireApproval(a.id, 'cancelled');
+      if (upd) this.emitStream({ kind: 'approval_upsert', conversationId: upd.conversationId, projectId: upd.projectId || null, data: upd });
+    }
+  }
+
   private cancelPendingApprovalsForSession(sessionKey: string): void {
     for (const a of this.store.listApprovals({ status: 'pending', limit: 200 })) {
       if (a.engineSessionKey !== sessionKey) continue;
       if (a.kind === 'app_action') continue;
+      this.permissionWriteHints.delete(a.id);
       const upd = this.store.expireApproval(a.id, 'cancelled');
       if (upd) this.emitStream({ kind: 'approval_upsert', conversationId: upd.conversationId, projectId: upd.projectId || null, data: upd });
     }
@@ -1541,6 +1704,7 @@ export class TurnEngine {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
     clearInterval(this.approvalSweepTimer);
     await this.cancelAllForEmergencyStop().catch(() => undefined);
     await this.runtime.close();
@@ -1570,4 +1734,3 @@ function activeSideEffectClass(c: string): boolean {
 function runIdOf(active: { runId: string | null }): string | null {
   return active.runId;
 }
-

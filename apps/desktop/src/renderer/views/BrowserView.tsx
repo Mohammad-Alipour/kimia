@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Plus, X, ArrowLeft, ArrowRight, RotateCw, Lock, Camera, CircleDot, Square, History, ShieldCheck, UserCheck } from 'lucide-react';
 import type { BrowserTabInfo } from '@kimi-bot/protocol';
 import { api } from '../api.js';
@@ -18,21 +18,22 @@ export function BrowserView(): React.ReactElement {
   const [skillDesc, setSkillDesc] = useState('Recorded browser workflow steps');
   const [savingSkill, setSavingSkill] = useState(false);
   const placeholderRef = useRef<HTMLDivElement>(null);
+  const urlInputRef = useRef<HTMLInputElement>(null);
+  const prevActiveRef = useRef<string | null>(null);
 
   const tabs = projectId ? browserTabs.filter((t) => t.projectId === projectId) : browserTabs;
   const current: BrowserTabInfo | undefined = tabs.find((t) => t.id === activeTabId) ?? tabs.find((t) => t.active) ?? tabs[0];
 
-  const syncActiveFromStore = useCallback(() => {
+  useEffect(() => {
     const active = browserTabs.find((t) => t.active);
     if (active) {
       setActiveTabId(active.id);
-      setUrlInput(active.url);
+      if (document.activeElement !== urlInputRef.current) {
+        setUrlInput(active.url);
+      }
+      prevActiveRef.current = active.id;
     }
   }, [browserTabs]);
-
-  useEffect(() => {
-    syncActiveFromStore();
-  }, [syncActiveFromStore]);
 
   // Report native WebContentsView bounds when Browser view is on screen & no modal obscures it.
   const modalOpen = Boolean(screenshot || recordedSteps);
@@ -68,12 +69,11 @@ export function BrowserView(): React.ReactElement {
     return activeTabId;
   };
 
-  const openTab = async (url = 'https://example.com') => {
+  const openTab = async (url = 'about:blank') => {
     if (!projectId) return;
     try {
       const t = await api('browserTabOpen', { projectId, url, activate: true });
       setActiveTabId(t.id);
-      setUrlInput(t.url);
     } catch (err) {
       showToast(`Open tab failed: ${(err as Error).message}`);
     }
@@ -145,9 +145,9 @@ export function BrowserView(): React.ReactElement {
           </button>
           <div className="row grow" style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 10px' }}>
             <Lock size={12} className="muted" />
-            <input className="grow" style={{ border: 'none', background: 'transparent', outline: 'none', padding: '6px 8px' }} value={urlInput} onChange={(e) => setUrlInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void navigate()} placeholder="https://…" data-testid="browser-url-input" />
+            <input ref={urlInputRef} className="grow" style={{ border: 'none', background: 'transparent', outline: 'none', padding: '6px 8px' }} value={urlInput} onChange={(e) => setUrlInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void navigate()} placeholder="https://…" data-testid="browser-url-input" />
           </div>
-          <button className="btn btn-sm btn-primary" disabled={!current} onClick={() => void navigate()}>
+          <button className="btn btn-sm btn-primary" data-testid="browser-go-btn" disabled={!current} onClick={() => void navigate()}>
             Go
           </button>
 
@@ -235,7 +235,7 @@ export function BrowserView(): React.ReactElement {
               Open a sandboxed Chromium tab. Pages cannot access Kimi Bot IPC or your credentials. Give agents browser access only after enabling Browser scope on an agent and releasing a tab lease.
             </p>
             <button className="btn btn-primary" onClick={() => void openTab()} disabled={!projectId} data-testid="browser-open-first-tab">
-              Open example.com
+              Open browser tab
             </button>
           </div>
         )}

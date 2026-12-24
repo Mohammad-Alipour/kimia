@@ -35,6 +35,8 @@ function nativeDir(): string {
 }
 
 function gatewayScriptPath(): string {
+  const packed = process.resourcesPath ? path.join(process.resourcesPath, 'gateway.mjs') : '';
+  if (packed && fs.existsSync(packed)) return packed;
   return path.join(appRoot, 'dist', 'gateway', 'gateway.mjs');
 }
 

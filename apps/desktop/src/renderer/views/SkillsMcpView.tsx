@@ -161,7 +161,7 @@ function SkillsPane(): React.ReactElement {
                 </button>
               )}
 
-              {s.files.some((f) => f.path === 'SKILL.md') && (
+              {s.hasWorkflow && (
                 <button
                   className="btn btn-sm"
                   onClick={async () => {

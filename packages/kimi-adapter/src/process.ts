@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import {
   ClientSideConnection,
@@ -47,6 +48,7 @@ export interface ClientBridgeHooks {
 }
 
 export interface SpawnAcpOptions {
+  traceFile?: string;
   binaryPath: string;
   cwd: string;
   extraEnv?: Record<string, string>;
@@ -62,6 +64,13 @@ export interface PendingPermissionHandle {
   externalKey: string;
   sessionId: string;
   options: PermissionOption[];
+}
+
+function traceInit(res: InitializeResponse): void {
+  if (!process.env.KIMI_BOT_ACP_TRACE) return;
+  try {
+    fs.appendFileSync(process.env.KIMI_BOT_ACP_TRACE, JSON.stringify({ ev: 'initialized', proto: res.protocolVersion, agent: res.agentInfo, caps: res.agentCapabilities }) + '\n');
+  } catch {}
 }
 
 export class AcpProcess {
@@ -84,6 +93,16 @@ export class AcpProcess {
   }
 
   static async start(opts: SpawnAcpOptions): Promise<AcpProcess> {
+    const traceFile = opts.traceFile ?? process.env.KIMI_BOT_ACP_TRACE;
+    const trace = (rec: Record<string, unknown>) => {
+      if (!traceFile) return;
+      try {
+        fs.appendFileSync(traceFile, JSON.stringify({ at: new Date().toISOString(), ...rec }) + '\n');
+      } catch {
+        // ignore trace io
+      }
+    };
+    trace({ ev: 'spawn', binary: opts.binaryPath, cwd: opts.cwd });
     const child = spawn(opts.binaryPath, ['acp'], {
       cwd: opts.cwd,
       env: minimalChildEnv(opts.extraEnv),
@@ -98,9 +117,11 @@ export class AcpProcess {
     let instance!: AcpProcess;
     const clientImpl: Client = {
       sessionUpdate: async (params: SessionNotification) => {
+        trace({ ev: 'session/update', sid: params.sessionId, kind: (params.update as { sessionUpdate?: string }).sessionUpdate });
         await opts.hooks.onSessionUpdate(params);
       },
       requestPermission: async (params: RequestPermissionRequest): Promise<RequestPermissionResponse> => {
+        trace({ ev: 'requestPermission RECEIVED', sid: params.sessionId, title: params.toolCall?.title });
         const externalKey = randomUUID();
         return new Promise<RequestPermissionResponse>((resolve) => {
           instance.pendingPermissions.set(externalKey, { sessionId: params.sessionId, resolve });
@@ -176,7 +197,8 @@ export class AcpProcess {
           const clean = String(redactValue(line, 2)).slice(0, 500);
           inst.stderrTail.push(clean);
           if (inst.stderrTail.length > 200) inst.stderrTail.shift();
-          opts.hooks.onStderrLine?.(clean);
+          trace({ ev: 'stderr', line: clean });
+      opts.hooks.onStderrLine?.(clean);
         }
       });
 
@@ -238,6 +260,7 @@ export class AcpProcess {
       'ACP initialize',
     );
     this.initResponse = res;
+    traceInit(res);
   }
 
   private rejectAllPending(err: Error): void {

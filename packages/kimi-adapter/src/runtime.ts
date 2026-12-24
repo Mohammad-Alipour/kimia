@@ -140,13 +140,13 @@ export class KimiRuntime {
 
   private async acquireProcess(input: OpenSessionInput): Promise<AcpProcess> {
     const poolKey = this.poolKey(input);
-    for (const p of this.processes) {
-      if (!p.isClosed && (p as unknown as { _poolKey?: string })._poolKey === poolKey) return p;
-    }
+    // Dedicated ACP subprocess per live engine session so parallel turns (especially parent delegating to child
+    // while waiting on its own MCP tool) never block each other on a shared model lane or MCP connection.
+    void poolKey;
     const hooks: SpawnAcpOptions['hooks'] = {
       onSessionUpdate: (params: SessionNotification) => this.handleSessionUpdate(params),
       onPermissionRequest: (externalKey, params) => this.handlePermissionRequest(externalKey, params),
-      onElicitationRequest: input.elicitationCapable
+      onElicitationRequest: input.elicitationCapable !== false
         ? (externalKey, params) => {
             const sessionId = 'sessionId' in params && params.sessionId ? String(params.sessionId) : null;
             const sessionKey = sessionId ? this.byExternalId.get(sessionId) ?? null : null;
@@ -227,7 +227,7 @@ export class KimiRuntime {
       hooks,
       timeoutMs: input.initializeTimeoutMs ?? 20000,
     });
-    (proc as unknown as { _poolKey: string })._poolKey = poolKey;
+    void poolKey;
     this.processes.add(proc);
     this.processHooks.set(proc, hooks);
     return proc;
@@ -265,6 +265,11 @@ export class KimiRuntime {
       return this.info(existing);
     }
     if (existing) this.removeSessionRecord(existing);
+
+    if (!this.sessions.has(input.sessionKey) && this.sessions.size >= 8) {
+      const idleEntry = [...this.sessions.values()].find((x) => !x.activeTurn && !x.closed);
+      if (idleEntry) await this.closeSession(idleEntry.sessionKey).catch(() => undefined);
+    }
 
     const proc = await this.acquireProcess(input);
     const caps = summarizeCapabilities(proc.initResponse!);
@@ -354,10 +359,8 @@ export class KimiRuntime {
             const tr = await proc.withTimeout(proc.conn.setSessionConfigOption({ sessionId: externalSessionId, configId: 'thinking', value: input.thinkingPref }), 15000, 'set thinking');
             preSession.configOptions = mapConfigOptions(tr.configOptions);
           }
-          if (preSession.currentModeId !== permissionMode) {
-            await proc.withTimeout(proc.conn.setSessionMode({ sessionId: externalSessionId, modeId: permissionMode }), 15000, 'set mode');
-            preSession.currentModeId = permissionMode;
-          }
+          await proc.withTimeout(proc.conn.setSessionMode({ sessionId: externalSessionId, modeId: permissionMode }), 15000, 'set mode');
+          preSession.currentModeId = permissionMode;
           return this.info(preSession);
         } else {
           throw new AppError('RESUME_UNSUPPORTED', 'Kimi CLI does not support resuming this session');
@@ -390,11 +393,11 @@ export class KimiRuntime {
         closed: false,
       };
 
-      if (session.currentModeId !== permissionMode) {
-        const res = await proc.withTimeout(proc.conn.setSessionMode({ sessionId: externalSessionId, modeId: permissionMode }), 15000, 'session/set_mode');
-        session.currentModeId = permissionMode;
-        void res;
-      }
+      // CRITICAL (observed on Kimi CLI 2.11.0): session/new may report currentModeId 'default'
+      // while engine permission mode is NOT initialized to 'manual' until session/set_mode is
+      // explicitly called (permission.set_mode event in session wire). Never skip this call.
+      await proc.withTimeout(proc.conn.setSessionMode({ sessionId: externalSessionId, modeId: permissionMode }), 15000, 'session/set_mode');
+      session.currentModeId = permissionMode;
 
       // Apply model / thinking only from negotiated options.
       for (const [configId, pref] of [
@@ -620,6 +623,10 @@ export class KimiRuntime {
       }
     }
     this.removeSessionRecord(s);
+    if (proc) {
+      this.processes.delete(proc);
+      await proc.stop().catch(() => undefined);
+    }
   }
 
   private removeSessionRecord(s: LiveSession): void {

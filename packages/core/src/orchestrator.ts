@@ -1697,7 +1697,7 @@ ${input.description}`;
 
   // ---------------------------------------------------------------- MCP gateway tool dispatcher
 
-  private async executeGatewayTool(identity: GatewayIdentity, toolName: string, args: Record<string, unknown>): Promise<{ text: string; isError?: boolean }> {
+  async executeGatewayTool(identity: GatewayIdentity, toolName: string, args: Record<string, unknown>): Promise<{ text: string; isError?: boolean }> {
     switch (toolName) {
       case 'list_agents': {
         const agents = this.decorateAgents(identity.projectId).map((a) => ({ id: a.id, name: a.name, role: a.role, status: a.status }));
@@ -1743,6 +1743,7 @@ ${input.description}`;
           dependsOnIds: [],
           useWorktree: useWorktree,
           parentId: identity.taskId,
+          depth: identity.depth + 1,
         });
         this.taskOriginConversation.set(t.id, identity.conversationId);
         this.fanoutCounts.set(budgetKey, count + 1);
@@ -1754,11 +1755,8 @@ ${input.description}`;
           outcome: 'created',
           metadata: { toAgent: target.id, depth: t.depth, worktreeId },
         });
-        this.turnEngine.emitStream({
-          kind: 'message_upsert',
-          projectId: identity.projectId,
-          conversationId: identity.conversationId,
-          data: this.store.insertMessage({
+        if (this.store.getConversation(identity.conversationId)) {
+          const handoffMsg = this.store.insertMessage({
             conversationId: identity.conversationId,
             senderType: 'system',
             senderId: identity.agentId,
@@ -1770,8 +1768,14 @@ ${input.description}`;
             externalMessageId: null,
             clientRequestId: `handoff-${t.id}`,
             metadata: { taskId: t.id, targetAgentId: target.id },
-          }).message,
-        });
+          });
+          this.turnEngine.emitStream({
+            kind: 'message_upsert',
+            projectId: identity.projectId,
+            conversationId: identity.conversationId,
+            data: handoffMsg.message,
+          });
+        }
 
         const waitSeconds = clampNumber(args.waitSeconds, 0, 300, 90);
         if (waitSeconds === 0) {

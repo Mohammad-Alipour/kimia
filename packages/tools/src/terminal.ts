@@ -29,7 +29,6 @@ export interface ManagedTerminal {
   signal: string | null;
   truncated: boolean;
   startedAt: string;
-  getOutput(): string;
 }
 
 interface InternalTerminal {
@@ -125,7 +124,6 @@ export class TerminalManager {
         signal: null,
         truncated: false,
         startedAt: new Date().toISOString(),
-        getOutput: () => '',
       },
       proc,
       chunks: [],
@@ -133,7 +131,6 @@ export class TerminalManager {
       maxBytes,
       waiters: [],
     };
-    internal.info.getOutput = () => internal.chunks.join('');
 
     const onData = (buf: Buffer) => {
       const s = buf.toString('utf8');
@@ -165,7 +162,7 @@ export class TerminalManager {
     }
 
     this.terms.set(id, internal);
-    return { ...internal.info, getOutput: () => internal.chunks.join('') };
+    return { ...internal.info };
   }
 
   write(id: string, data: string): void {
@@ -231,7 +228,7 @@ export class TerminalManager {
     this.terms.delete(id);
   }
 
-  list(): Array<Omit<ManagedTerminal, 'getOutput'> & { exited: boolean }> {
+  list(): ManagedTerminal[] {
     return [...this.terms.values()].map((t) => ({
       id: t.info.id,
       kind: t.info.kind,

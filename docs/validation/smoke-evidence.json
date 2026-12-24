@@ -1,6 +1,6 @@
 {
-  "startedAt": "2026-12-24T22:00:18.675Z",
-  "finishedAt": "2026-12-24T22:01:10.178Z",
+  "startedAt": "2026-12-24T23:48:31.524Z",
+  "finishedAt": "2026-12-24T23:49:08.651Z",
   "arch": "arm64",
   "osRelease": "27.2.0",
   "macosVersion": "27.2.1",
@@ -28,7 +28,7 @@
     {
       "id": "ACP.negotiation",
       "state": "PASS",
-      "durationMs": 302,
+      "durationMs": 320,
       "detail": "protocolVersion=1, agent=Kimi Code CLI@2.11.0",
       "data": {
         "protocolVersion": 1,
@@ -71,7 +71,7 @@
     {
       "id": "ENG-03.session-config-negotiated",
       "state": "PASS",
-      "durationMs": 5104,
+      "durationMs": 2138,
       "detail": "mode=default, configIds=model,thinking,mode",
       "data": {
         "sessionIdObserved": true,
@@ -116,7 +116,7 @@
     {
       "id": "ENG-03.model-switch",
       "state": "PASS",
-      "durationMs": 5,
+      "durationMs": 4,
       "detail": "switched kimi-code/k3.2-flash -> kimi-code/kimi-for-coding -> kimi-code/k3.2-flash"
     },
     {
@@ -127,7 +127,7 @@
     {
       "id": "ENG-04.real-prompt-and-stream",
       "state": "PASS",
-      "durationMs": 7758,
+      "durationMs": 5199,
       "detail": "stopReason=end_turn, chunks=1, contains4242=true",
       "data": {
         "updateKinds": [
@@ -143,13 +143,13 @@
     {
       "id": "ENG-05.multi-turn-context",
       "state": "PASS",
-      "durationMs": 1938,
+      "durationMs": 2117,
       "detail": "stopReason=end_turn, responseExcerpt=\"8484\""
     },
     {
       "id": "SEC-01.permission-reject-write",
       "state": "PASS",
-      "durationMs": 4939,
+      "durationMs": 4370,
       "detail": "permission requested=true, fileUnchanged=true, stop=end_turn",
       "data": {
         "sawPermissionRequest": true,
@@ -174,7 +174,7 @@
             }
           ],
           "locations": [
-            "/var/folders/9b/7b2mm64n3k9dwb5rxbcf1sbr0000gn/T/kimi-bot-smoke-fzI056/permission-target.txt"
+            "/var/folders/9b/7b2mm64n3k9dwb5rxbcf1sbr0000gn/T/kimi-bot-smoke-uqbmiH/permission-target.txt"
           ]
         }
       }
@@ -182,7 +182,7 @@
     {
       "id": "SEC-01.permission-allow-once-write",
       "state": "PASS",
-      "durationMs": 4389,
+      "durationMs": 4139,
       "detail": "permissionRequested=true, fileExists=true, exactContent=true, stop=end_turn",
       "data": {
         "contentMatch": true,
@@ -211,7 +211,7 @@
     {
       "id": "ENG-05.cancel-and-recover",
       "state": "PASS",
-      "durationMs": 9273,
+      "durationMs": 6912,
       "detail": "cancelStopReason=cancelled, cancelLatencyMs=11, postCancelPrompt=end_turn"
     },
     {
@@ -222,18 +222,18 @@
     {
       "id": "ENG-05.resume-after-process-restart",
       "state": "PASS",
-      "durationMs": 5661,
+      "durationMs": 4860,
       "detail": "resume configOptions=3, recall4242=true, excerpt=\"4242\""
     },
     {
       "id": "ENG-05.load-history-replay",
       "state": "PASS",
-      "detail": "load returned config=3, replayUpdates=29, kinds=usage_update,user_message_chunk,agent_thought_chunk,tool_call,tool_call_update,agent_message_chunk"
+      "detail": "load returned config=3, replayUpdates=30, kinds=usage_update,user_message_chunk,agent_thought_chunk,tool_call,tool_call_update,agent_message_chunk"
     },
     {
       "id": "AGT-06.two-session-concurrency",
       "state": "PASS",
-      "durationMs": 10384,
+      "durationMs": 5538,
       "detail": "A=11 (end_turn), B=22 (end_turn), temporalOverlap=true",
       "data": {
         "aOk": true,

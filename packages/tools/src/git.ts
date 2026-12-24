@@ -53,7 +53,8 @@ export async function inspectGitRepo(dir: string): Promise<RepoInspection> {
     return { canonicalPath, isGit: false, branch: null, baseCommit: null, remoteUrl: null, defaultRef: null, dirty: false, statusSummary: 'Not a git repository', changedFiles: [] };
   }
 
-  const branch = (await runGit(canonicalPath, ['rev-parse', '--abbrev-ref', 'HEAD'])).stdout.trim() || null;
+  const branchRes = await runGit(canonicalPath, ['symbolic-ref', '--short', 'HEAD']).catch(() => runGit(canonicalPath, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => ({ stdout: '', stderr: '', code: 1 })));
+  const branch = branchRes.stdout.trim() || null;
   let baseCommit: string | null = null;
   try {
     baseCommit = (await runGit(canonicalPath, ['rev-parse', 'HEAD'])).stdout.trim() || null;

@@ -286,11 +286,11 @@ export function Sidebar(): React.ReactElement {
           </button>
         ) : (
           <button className="nav-item" style={{ width: '100%', margin: 0 }} onClick={() => navigate('settings')} data-testid="sidebar-engine-status">
-            <StatusDot status={engineStatus?.authState === 'authenticated' && engineStatus.detected ? 'working' : engineStatus?.detected ? 'needs_you' : 'unavailable'} />
+            <StatusDot status={!engineStatus?.checkedAt || engineStatus.authState === 'checking' ? 'working' : engineStatus?.authState === 'authenticated' && engineStatus.detected ? 'working' : engineStatus?.detected ? 'needs_you' : 'unavailable'} />
             <div className="nav-item-label">
-              <div className="truncate small">{engineStatus?.detected ? `Kimi CLI ${engineStatus.version ?? ''}` : 'Kimi CLI not found'}</div>
+              <div className="truncate small">{!engineStatus?.checkedAt || engineStatus.authState === 'checking' ? 'Checking Kimi engine…' : engineStatus?.detected ? `Kimi CLI ${engineStatus.version ?? ''}` : 'Kimi CLI not found'}</div>
               <div className="nav-item-sub">
-                {engineStatus?.authState === 'authenticated' ? 'Connected · Always Ask' : engineStatus?.authState === 'auth_required' ? 'Sign-in required' : 'Setup needed'}
+                {!engineStatus?.checkedAt || engineStatus.authState === 'checking' ? 'Probing CLI & capabilities…' : engineStatus?.authState === 'authenticated' ? 'Connected · Always Ask' : engineStatus?.authState === 'auth_required' ? 'Sign-in required' : 'Setup needed'}
               </div>
             </div>
           </button>

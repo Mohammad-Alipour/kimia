@@ -29,7 +29,7 @@ export const en = {
   stop: 'Stop',
   queue: 'Queue',
   composerPlaceholder: 'Message your teammate… Use @Name to address agents in groups.',
-  alwaysAskNote: 'Always Ask is enforced: Default and Plan modes only. Built-in Kimi tools run on this Mac after your approval.',
+  alwaysAskNote: 'Always Ask is enforced: Default and Plan modes only. File writes go through Kimi Bot approval cards (including git worktree files); non-read-only shell commands ask via Kimi. Kimi read-only shell commands and file reads may run locally without prompts.',
   engineMissing: 'Kimi Code CLI 2.x not found',
   authRequired: 'Kimi sign-in required',
   signInWithKimi: 'Sign in with Kimi',

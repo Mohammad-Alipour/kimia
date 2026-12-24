@@ -300,6 +300,7 @@ export const SkillInfoSchema = z.object({
   files: z.array(z.object({ path: z.string(), size: z.number(), sha256: z.string() })),
   frontmatter: z.record(z.unknown()),
   reviewState: z.enum(['installed', 'staged', 'approved']),
+  hasWorkflow: z.boolean().default(false),
 });
 
 export const McpTransportSchema = z.discriminatedUnion('type', [

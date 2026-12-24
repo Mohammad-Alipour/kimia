@@ -447,6 +447,27 @@ export class RepositoryStore {
     }).message;
   }
 
+  appendToTurnMessage(conversationId: string, turnId: string, text: string, opts: { agentName: string | null; senderId: string }): Message {
+    const existing = this.db.get("SELECT * FROM messages WHERE conversation_id = ? AND turn_id = ? AND sender_type = 'agent' ORDER BY rowid ASC LIMIT 1", conversationId, turnId);
+    if (existing) {
+      this.db.run('UPDATE messages SET content = content || ?, updated_at = ? WHERE id = ?', text, nowIso(), existing.id);
+      return this.getMessage(String(existing.id))!;
+    }
+    return this.insertMessage({
+      conversationId,
+      senderType: 'agent',
+      senderId: opts.senderId,
+      agentName: opts.agentName,
+      content: text,
+      kind: 'text',
+      turnId,
+      externalMessageId: null,
+      clientRequestId: null,
+      threadId: null,
+      metadata: null,
+    }).message;
+  }
+
   getMessage(id: string): Message | null {
     const r = this.db.get('SELECT * FROM messages WHERE id = ?', id);
     return r ? this.rowToMessage(r) : null;
@@ -454,21 +475,14 @@ export class RepositoryStore {
 
   listMessages(conversationId: string, opts?: { beforeCreatedAt?: string; limit?: number }): Message[] {
     const limit = opts?.limit ?? 120;
-    let rows: SqlRow[];
-    if (opts?.beforeCreatedAt) {
-      rows = this.db.all(
-        'SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at ASC, rowid ASC',
-        conversationId,
-        opts.beforeCreatedAt,
-        limit,
-      );
-    } else {
-      rows = this.db.all(
-        'SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at ASC, rowid ASC',
-        conversationId,
-        limit,
-      );
-    }
+    const rows = opts?.beforeCreatedAt
+      ? this.db.all(
+          'SELECT * FROM (SELECT *, rowid AS rid FROM messages WHERE conversation_id = ? AND created_at < ? ORDER BY rowid DESC LIMIT ?) ORDER BY rid ASC',
+          conversationId,
+          opts.beforeCreatedAt,
+          limit,
+        )
+      : this.db.all('SELECT * FROM (SELECT *, rowid AS rid FROM messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT ?) ORDER BY rid ASC', conversationId, limit);
     return rows.map((r) => this.rowToMessage(r));
   }
 
@@ -526,7 +540,7 @@ export class RepositoryStore {
 
   listActivities(conversationId: string, limit = 200): Activity[] {
     return this.db
-      .all('SELECT * FROM (SELECT * FROM activities WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at ASC, rowid ASC', conversationId, limit)
+      .all('SELECT * FROM (SELECT *, rowid AS rid FROM activities WHERE conversation_id = ? ORDER BY rowid DESC LIMIT ?) ORDER BY rid ASC', conversationId, limit)
       .map((r) => this.rowToActivity(r));
   }
 
@@ -1034,7 +1048,7 @@ export class RepositoryStore {
         .join(' OR ');
       const rows = this.db.all(
         `SELECT e.* FROM memory_fts f JOIN memory_entries e ON e.id = f.memory_id
-         WHERE f MATCH ? AND e.project_id = ?
+         WHERE memory_fts MATCH ? AND e.project_id = ?
          AND (? IS NULL OR e.owner_type = ?)
          AND (? IS NULL OR e.state = ?)
          ORDER BY rank LIMIT ?`,
@@ -1098,7 +1112,7 @@ export class RepositoryStore {
     if (terms.length > 0) {
       const ftsQuery = terms.map((t) => `"${t}"`).join(' OR ');
       pool = this.db
-        .all('SELECT e.* FROM memory_fts f JOIN memory_entries e ON e.id = f.memory_id WHERE f MATCH ? AND e.project_id = ? AND e.state = ? ORDER BY rank LIMIT 40', ftsQuery, projectId, 'confirmed')
+        .all('SELECT e.* FROM memory_fts f JOIN memory_entries e ON e.id = f.memory_id WHERE memory_fts MATCH ? AND e.project_id = ? AND e.state = ? ORDER BY rank LIMIT 40', ftsQuery, projectId, 'confirmed')
         .map((r) => this.rowToMemory(r));
     } else {
       pool = this.listMemories({ projectId, state: 'confirmed', limit: 40 });

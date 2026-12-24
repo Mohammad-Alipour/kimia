@@ -1,0 +1,46 @@
+{
+  "artifact": {
+    "fileName": "KimiBot-arm64.dmg",
+    "path": "/Users/example-dev/Downloads/kimi-bot/release/KimiBot-arm64.dmg",
+    "sha256": "63fb9ac2b4eff2228766b810e0d5cc06bf28b7996663ee5a458205d5efb9803a",
+    "sizeBytes": 131155627
+  },
+  "installedApp": {
+    "path": "/Users/example-dev/Applications/Kimi Bot.app",
+    "bundleId": "ai.kimibot.desktop",
+    "version": "0.1.0",
+    "lipoArchs": "arm64",
+    "launchServicesOpenVerified": true,
+    "finderLikeMinimalEnvVerified": true,
+    "minimalEnvPath": "/usr/bin:/bin"
+  },
+  "signing": {
+    "status": "UNSIGNED_ADHOC_DEVELOPMENT_BUILD_NOT_NOTARIZED",
+    "appleDeveloperIdPresent": false,
+    "note": "Built with CSC_IDENTITY_AUTO_DISCOVERY=false, identity: null, notarize: false. No Gatekeeper bypass is claimed or provided. Production signed/notarized distribution is BLOCKED on authorized Apple credentials."
+  },
+  "engine": {
+    "path": "/Users/example-dev/.kimi-code/bin/kimi",
+    "symlink": "/Users/example-dev/.local/bin/kimi",
+    "version": "2.11.0",
+    "arch": "arm64",
+    "acpSdkVersion": "1.9.0",
+    "acpProtocolVersion": 1
+  },
+  "gatesObserved": {
+    "vitest": { "state": "PASS", "files": 6, "tests": 35 },
+    "liveAcpSmoke": { "state": "PASS", "passed": 15, "failed": 0, "blocked": 0, "evidence": "docs/validation/smoke-evidence.json" },
+    "e2eFixtureUi": { "state": "PASS", "passed": 17, "failed": 0, "evidence": "docs/validation/e2e-fixture-results.json" },
+    "packagedLiveGui": { "state": "PASS", "passed": 9, "failed": 0, "pageErrors": 0, "evidence": "docs/validation/live-gui-evidence.json" },
+    "liveDraftAndDelegation": { "state": "PASS", "passed": 2, "failed": 0, "evidence": "docs/validation/delegation-draft-evidence.json" },
+    "verifyDist": { "state": "PASS", "note": "DMG verified, installed into ~/Applications and opened via LaunchServices" },
+    "signedNotarizedRelease": { "state": "BLOCKED", "reason": "No Apple Developer ID credentials provided" },
+    "githubRemoteAndCi": { "state": "BLOCKED", "reason": "Awaiting explicit owner confirmation of Mohammad-Alipour/kimi-bot (Private) before remote create/push" }
+  },
+  "computerUseTcc": {
+    "accessibilityGranted": false,
+    "screenRecordingGranted": false,
+    "note": "Checked without triggering OS prompts; live CU click/type against real macOS apps requires owner TCC consent."
+  },
+  "generatedAt": "2026-12-25"
+}
