@@ -1,0 +1,175 @@
+import { z } from 'zod';
+import {
+  AgentRoleSchema,
+  AgentScopeSchema,
+  AppSettingsSchema,
+  ApprovalStatusSchema,
+  McpTransportSchema,
+  MemoryScopeTypeSchema,
+  ProjectPolicySchema,
+  TaskStatusSchema,
+  ToolSettingsSchema,
+} from './index.js';
+
+const id = z.string().min(1).max(200);
+const optId = id.optional();
+const nullableId = id.nullable();
+
+export interface MethodSpec<S extends z.ZodTypeAny = z.ZodTypeAny, R = unknown> {
+  req: S;
+  res?: R;
+}
+
+export const IPC_CONTRACT = {
+  // Engine & settings
+  engineGetStatus: { req: z.object({}).optional() },
+  engineProbe: { req: z.object({ overridePath: z.string().nullable().optional(), force: z.boolean().optional() }) },
+  engineSelectBinary: { req: z.object({}).optional() },
+  engineStartLogin: { req: z.object({}).optional() },
+  engineCancelLogin: { req: z.object({}).optional() },
+  engineOpenInstallGuide: { req: z.object({}).optional() },
+  settingsGet: { req: z.object({}).optional() },
+  settingsUpdate: { req: z.object({ patch: AppSettingsSchema.partial() }) },
+
+  // Projects & repositories & git
+  projectsList: { req: z.object({ includeArchived: z.boolean().optional() }).optional() },
+  projectCreate: { req: z.object({ name: z.string().min(1).max(160).optional(), path: z.string().optional(), description: z.string().optional(), rules: z.string().optional(), policy: ProjectPolicySchema.partial().optional() }) },
+  projectUpdate: { req: z.object({ projectId: id, patch: z.object({ name: z.string().min(1).max(160).optional(), description: z.string().optional(), rules: z.string().optional(), archived: z.boolean().optional(), policy: ProjectPolicySchema.partial().optional() }) }) },
+  projectDelete: { req: z.object({ projectId: id }) },
+  repoAdd: { req: z.object({ projectId: id, path: z.string().optional() }) },
+  repoRemove: { req: z.object({ repoId: id }) },
+  repoInspect: { req: z.object({ repoId: id }) },
+  repoDiff: { req: z.object({ repoId: id, cwd: z.string().optional(), baseRef: z.string().optional(), worktreeId: optId }) },
+  repoCommit: { req: z.object({ repoId: id, cwd: z.string().optional(), message: z.string().min(1).max(2000), includeAllTracked: z.boolean().default(false), confirmed: z.literal(true) }) },
+  repoCreateDraftPr: { req: z.object({ repoId: id, cwd: z.string().optional(), title: z.string().min(1).max(200), body: z.string().default(''), base: z.string().optional(), confirmed: z.literal(true) }) },
+  worktreeList: { req: z.object({ repoId: optId, projectId: optId }).optional() },
+  worktreeCreate: { req: z.object({ repoId: id, taskId: optId, branch: z.string().min(1).max(120) }) },
+  worktreeRemove: { req: z.object({ worktreeId: id, forceDirty: z.boolean().default(false) }) },
+
+  // Agents & conversations
+  agentsList: { req: z.object({ projectId: id, includeArchived: z.boolean().optional() }).optional() },
+  agentCreate: { req: z.object({ projectId: id, name: z.string().min(1).max(80), role: AgentRoleSchema, instructions: z.string().default(''), modelPref: z.string().nullable().optional(), thinkingPref: z.string().nullable().optional(), modePref: z.string().nullable().optional(), scope: AgentScopeSchema.partial().optional(), toolSettings: ToolSettingsSchema.partial().optional(), avatarSeed: z.string().optional() }) },
+  agentGenerateDraft: { req: z.object({ projectId: id, description: z.string().min(3).max(4000) }) },
+  agentUpdate: { req: z.object({ agentId: id, patch: z.object({ name: z.string().min(1).max(80).optional(), role: AgentRoleSchema.optional(), instructions: z.string().optional(), avatarSeed: z.string().optional(), modelPref: z.string().nullable().optional(), thinkingPref: z.string().nullable().optional(), modePref: z.string().nullable().optional(), pinned: z.boolean().optional(), archived: z.boolean().optional(), scope: AgentScopeSchema.partial().optional(), toolSettings: ToolSettingsSchema.partial().optional() }) }) },
+  agentDelete: { req: z.object({ agentId: id, deleteProviderSessions: z.boolean().default(false) }) },
+
+  conversationsList: { req: z.object({ projectId: id, includeArchived: z.boolean().optional() }) },
+  conversationCreate: { req: z.object({ projectId: id, kind: z.enum(['direct', 'group']), agentIds: z.array(id).min(1), title: z.string().min(1).max(200).optional() }) },
+  conversationUpdate: { req: z.object({ conversationId: id, patch: z.object({ title: z.string().min(1).max(200).optional(), pinned: z.boolean().optional(), archived: z.boolean().optional() }) }) },
+  conversationDelete: { req: z.object({ conversationId: id, deleteProviderSession: z.boolean().default(false) }) },
+  messagesGet: { req: z.object({ conversationId: id, beforeCreatedAt: z.string().optional(), limit: z.number().int().min(1).max(500).default(120) }) },
+  activitiesGet: { req: z.object({ conversationId: id, limit: z.number().int().min(1).max(500).default(200) }) },
+  conversationSend: { req: z.object({ conversationId: id, text: z.string().max(100000), mentions: z.array(id).default([]), clientRequestId: z.string().min(1).max(100), attachmentIds: z.array(id).default([]), asTask: z.boolean().default(false) }) },
+  conversationCancel: { req: z.object({ conversationId: id, agentId: optId }) },
+  conversationSteer: { req: z.object({ conversationId: id, text: z.string().min(1).max(50000), agentId: optId }) },
+  conversationSetOption: { req: z.object({ conversationId: id, agentId: optId, configId: z.string().min(1), value: z.string() }) },
+  conversationSetMode: { req: z.object({ conversationId: id, agentId: optId, modeId: z.string().min(1) }) },
+  conversationRecoverSession: { req: z.object({ conversationId: id, agentId: optId, mode: z.enum(['resume', 'new']) }) },
+  groupDelegationRun: { req: z.object({ conversationId: id, coordinatorAgentId: id, brief: z.string().min(1), specialistAgentIds: z.array(id).min(1), parallel: z.boolean().default(true) }) },
+
+  // Approvals & security
+  approvalsList: { req: z.object({ projectId: optId, status: ApprovalStatusSchema.optional(), limit: z.number().int().optional() }).optional() },
+  approvalDecide: { req: z.object({ approvalId: id, optionId: z.string().optional(), data: z.record(z.unknown()).optional(), digest: z.string().min(16) }) },
+  securityEmergencyStop: { req: z.object({ reason: z.string().default('User emergency stop') }).optional() },
+  securityResumeAfterStop: { req: z.object({}).optional() },
+  auditList: { req: z.object({ projectId: optId, limit: z.number().int().min(1).max(500).default(200) }).optional() },
+  securityGetState: { req: z.object({}).optional() },
+
+  // Tasks & jobs
+  tasksList: { req: z.object({ projectId: optId, status: z.array(TaskStatusSchema).optional(), agentId: optId }).optional() },
+  taskDetail: { req: z.object({ taskId: id }) },
+  taskCreate: { req: z.object({ projectId: id, agentId: id, brief: z.string().min(1).max(50000), priority: z.number().int().min(0).max(100).default(50), repoId: nullableId.optional(), dependsOnIds: z.array(id).default([]), useWorktree: z.boolean().default(false), parentId: nullableId.optional(), conversationId: nullableId.optional() }) },
+  taskCancel: { req: z.object({ taskId: id }) },
+  taskRetry: { req: z.object({ taskId: id, confirmed: z.literal(true) }) },
+  taskAcceptReview: { req: z.object({ taskId: id }) },
+  taskSetDependencies: { req: z.object({ taskId: id, dependsOnIds: z.array(id) }) },
+
+  // Memory
+  memoryList: { req: z.object({ projectId: id, ownerType: MemoryScopeTypeSchema.optional(), state: z.enum(['candidate', 'confirmed', 'rejected']).optional(), query: z.string().optional() }) },
+  memoryCreate: { req: z.object({ projectId: id, ownerType: MemoryScopeTypeSchema, ownerId: id, body: z.string().min(1).max(8000), title: z.string().max(200).default(''), visibility: z.enum(['private', 'project', 'user']).default('private'), state: z.enum(['candidate', 'confirmed']).default('confirmed') }) },
+  memoryUpdate: { req: z.object({ memoryId: id, body: z.string().min(1).max(8000), title: z.string().max(200).optional() }) },
+  memorySetState: { req: z.object({ memoryId: id, state: z.enum(['candidate', 'confirmed', 'rejected']) }) },
+  memoryDelete: { req: z.object({ memoryId: id }) },
+
+  // Routines
+  routinesList: { req: z.object({ projectId: optId }).optional() },
+  routinePreview: { req: z.object({ cron: z.string().min(1), timezone: z.string().min(1), count: z.number().int().min(1).max(10).default(5) }) },
+  routineCreate: { req: z.object({ projectId: id, agentId: id, name: z.string().min(1).max(160), prompt: z.string().min(1).max(20000), cron: z.string().min(1), timezone: z.string().min(1), missedPolicy: z.enum(['skip', 'catch_up_once']).default('skip'), cooldownMinutes: z.number().int().min(0).default(5), maxRunMinutes: z.number().int().min(1).max(240).default(30), enabled: z.boolean().default(false) }) },
+  routineUpdate: { req: z.object({ routineId: id, patch: z.object({ name: z.string().min(1).max(160).optional(), prompt: z.string().min(1).max(20000).optional(), cron: z.string().optional(), timezone: z.string().optional(), missedPolicy: z.enum(['skip', 'catch_up_once']).optional(), cooldownMinutes: z.number().int().min(0).optional(), maxRunMinutes: z.number().int().min(1).max(240).optional(), enabled: z.boolean().optional() }) }) },
+  routineDelete: { req: z.object({ routineId: id }) },
+  routineRunNow: { req: z.object({ routineId: id }) },
+  routineRunsList: { req: z.object({ routineId: optId, limit: z.number().int().default(50) }).optional() },
+
+  // Skills & MCP
+  skillsList: { req: z.object({ projectId: optId }).optional() },
+  skillImport: { req: z.object({}).optional() },
+  skillReadFile: { req: z.object({ skillId: id, relativePath: z.string().min(1).max(500) }) },
+  skillApprove: { req: z.object({ skillId: id }) },
+  skillSetEnabled: { req: z.object({ skillId: id, scope: z.enum(['project', 'user']), projectId: optId, enabled: z.boolean() }) },
+  skillDeleteStaged: { req: z.object({ skillId: id }) },
+  skillWriteCustom: { req: z.object({ name: z.string().min(1).max(80), description: z.string().min(1).max(500), body: z.string().min(1).max(50000), approve: z.boolean().default(false) }) },
+  skillReplayWorkflow: { req: z.object({ skillId: id, tabId: id, confirmed: z.literal(true) }) },
+
+  mcpList: { req: z.object({ projectId: optId }).optional() },
+  mcpUpsert: { req: z.object({ id: optId, name: z.string().min(1).max(100), scope: z.enum(['project', 'global']), projectId: nullableId.default(null), transport: McpTransportSchema }) },
+  mcpDelete: { req: z.object({ mcpId: id }) },
+  mcpTest: { req: z.object({ mcpId: id }) },
+  mcpSetEnabled: { req: z.object({ mcpId: id, enabled: z.boolean(), trustConfirmed: z.boolean().default(false) }) },
+
+  // Browser
+  browserTabsList: { req: z.object({ projectId: optId }).optional() },
+  browserTabOpen: { req: z.object({ projectId: id, url: z.string().default('about:blank'), profileId: z.string().optional(), activate: z.boolean().default(true) }) },
+  browserTabClose: { req: z.object({ tabId: id }) },
+  browserTabActivate: { req: z.object({ tabId: nullableId }) },
+  browserNavigate: { req: z.object({ tabId: id, url: z.string().min(1) }) },
+  browserHistoryNav: { req: z.object({ tabId: id, direction: z.enum(['back', 'forward', 'reload']) }) },
+  browserSetBounds: { req: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number(), visible: z.boolean() }) },
+  browserTakeOver: { req: z.object({ tabId: id }) },
+  browserReleaseLease: { req: z.object({ tabId: id }) },
+  browserSnapshot: { req: z.object({ tabId: id, maxChars: z.number().int().min(500).max(50000).default(12000) }) },
+  browserScreenshot: { req: z.object({ tabId: id }) },
+  browserProfilesList: { req: z.object({}).optional() },
+  browserProfileClear: { req: z.object({ profileId: z.string(), confirmed: z.literal(true) }) },
+  browserHistoryList: { req: z.object({ projectId: optId, limit: z.number().int().default(100) }).optional() },
+  browserWorkflowStart: { req: z.object({ tabId: id }) },
+  browserWorkflowStop: { req: z.object({ tabId: id }) },
+  browserDownloadPath: { req: z.object({}).optional() },
+
+  // Terminal
+  terminalList: { req: z.object({ projectId: optId }).optional() },
+  terminalCreate: { req: z.object({ projectId: id, cwd: z.string().optional(), repoId: optId, cols: z.number().int().optional(), rows: z.number().int().optional() }) },
+  terminalWrite: { req: z.object({ terminalId: id, data: z.string().max(20000) }) },
+  terminalResize: { req: z.object({ terminalId: id, cols: z.number().int().min(20).max(500), rows: z.number().int().min(5).max(200) }) },
+  terminalKill: { req: z.object({ terminalId: id }) },
+
+  // Files & artifacts
+  attachmentsPick: { req: z.object({ projectId: id, conversationId: optId }) },
+  artifactList: { req: z.object({ projectId: optId, conversationId: optId, taskId: optId }).optional() },
+  artifactPreview: { req: z.object({ artifactId: id }) },
+  artifactExport: { req: z.object({ artifactId: id }) },
+  artifactDelete: { req: z.object({ artifactId: id }) },
+  workspaceFilesList: { req: z.object({ projectId: id, relativePath: z.string().default('.') }) },
+  workspaceFileRead: { req: z.object({ projectId: id, relativePath: z.string().min(1) }) },
+
+  // Computer Use (opt-in, off by default)
+  cuStatus: { req: z.object({}).optional() },
+  cuRequestAccess: { req: z.object({ kind: z.enum(['accessibility', 'screen']) }) },
+  cuOpenPrivacySettings: { req: z.object({ kind: z.enum(['accessibility', 'screen']) }) },
+  cuStartLease: { req: z.object({ projectId: id, targetName: z.string().min(1), maxMinutes: z.number().int().min(1).max(30).default(10), confirmed: z.literal(true) }) },
+  cuStopLease: { req: z.object({}).optional() },
+  cuStep: { req: z.object({ action: z.enum(['screenshot', 'move', 'click', 'type', 'key']), x: z.number().optional(), y: z.number().optional(), text: z.string().max(2000).optional(), button: z.enum(['left', 'right']).optional(), key: z.string().max(30).optional() }) },
+
+  // Diagnostics, backup, lifecycle
+  appGetState: { req: z.object({}).optional() },
+  appRequestQuit: { req: z.object({ mode: z.enum(['background', 'quit_stop', 'cancel']) }) },
+  appExportDiagnostics: { req: z.object({ includeConversationTitles: z.boolean().default(false) }).optional() },
+  appCreateBackup: { req: z.object({ customDir: z.string().optional() }).optional() },
+  appListBackups: { req: z.object({}).optional() },
+  appDryRunRestore: { req: z.object({ backupPath: z.string().min(1) }) },
+  appRestoreBackup: { req: z.object({ backupPath: z.string().min(1), confirmed: z.literal(true) }) },
+  appRevealPath: { req: z.object({ path: z.string().min(1) }) },
+} as const satisfies Record<string, MethodSpec>;
+
+export type IpcChannelName = keyof typeof IPC_CONTRACT;
+
+export type StreamSubscription = () => void;
