@@ -9,7 +9,7 @@ import {
   ProjectPolicySchema,
   TaskStatusSchema,
   ToolSettingsSchema,
-} from './index.js';
+} from './schemas.js';
 
 const id = z.string().min(1).max(200);
 const optId = id.optional();
@@ -65,6 +65,7 @@ export const IPC_CONTRACT = {
   conversationSetOption: { req: z.object({ conversationId: id, agentId: optId, configId: z.string().min(1), value: z.string() }) },
   conversationSetMode: { req: z.object({ conversationId: id, agentId: optId, modeId: z.string().min(1) }) },
   conversationRecoverSession: { req: z.object({ conversationId: id, agentId: optId, mode: z.enum(['resume', 'new']) }) },
+  sessionConfigSnapshot: { req: z.object({ conversationId: id }) },
   groupDelegationRun: { req: z.object({ conversationId: id, coordinatorAgentId: id, brief: z.string().min(1), specialistAgentIds: z.array(id).min(1), parallel: z.boolean().default(true) }) },
 
   // Approvals & security
@@ -103,7 +104,7 @@ export const IPC_CONTRACT = {
   // Skills & MCP
   skillsList: { req: z.object({ projectId: optId }).optional() },
   skillImport: { req: z.object({}).optional() },
-  skillReadFile: { req: z.object({ skillId: id, relativePath: z.string().min(1).max(500) }) },
+  skillReadFile: { req: z.object({ skillId: id, relativePath: z.string().min(1).max(500), projectId: optId }) },
   skillApprove: { req: z.object({ skillId: id }) },
   skillSetEnabled: { req: z.object({ skillId: id, scope: z.enum(['project', 'user']), projectId: optId, enabled: z.boolean() }) },
   skillDeleteStaged: { req: z.object({ skillId: id }) },
@@ -168,6 +169,8 @@ export const IPC_CONTRACT = {
   appDryRunRestore: { req: z.object({ backupPath: z.string().min(1) }) },
   appRestoreBackup: { req: z.object({ backupPath: z.string().min(1), confirmed: z.literal(true) }) },
   appRevealPath: { req: z.object({ path: z.string().min(1) }) },
+  attachmentsImportPaths: { req: z.object({ projectId: id, conversationId: optId, paths: z.array(z.string().min(1)).min(1).max(20) }) },
+  openExternalUrl: { req: z.object({ url: z.string().url().max(2048) }) },
 } as const satisfies Record<string, MethodSpec>;
 
 export type IpcChannelName = keyof typeof IPC_CONTRACT;

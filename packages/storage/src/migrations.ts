@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_ext ON messages(conversation_id, external_message_id) WHERE external_message_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_req ON messages(conversation_id, client_request_id) WHERE client_request_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages(conversation_id, created_at, rowid);
+CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages(conversation_id, created_at);
 
 CREATE TABLE IF NOT EXISTS activities (
   id TEXT PRIMARY KEY,

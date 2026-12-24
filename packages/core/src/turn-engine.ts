@@ -531,6 +531,7 @@ export class TurnEngine {
 
     this.store.setEngineSessionState(sessionKey, 'running');
     this.emitConversationAgentStatuses();
+    this.emitActiveJobs();
 
     try {
       this.runtime.submitPrompt(sessionKey, { text: promptText, blocks: job.attachmentBlocks, turnId: job.jobId });
@@ -550,10 +551,15 @@ export class TurnEngine {
     });
   }
 
+  private emitActiveJobs(): void {
+    this.emitStream({ kind: 'run_event', data: { type: 'active_jobs', jobs: this.activeJobSummaries() } });
+  }
+
   private handleJobFailure(job: QueuedTurnJob, err: unknown): void {
     const message = (err as { message?: string }).message ?? String(err);
     const code = (err as { code?: string }).code;
     this.emitConversationAgentStatuses();
+    this.emitActiveJobs();
     if (job.taskId) {
       const t = this.store.getTask(job.taskId);
       if (t && !['COMPLETED', 'CANCELLED'].includes(t.status)) {
@@ -717,6 +723,7 @@ export class TurnEngine {
         break;
       }
       case 'config_update': {
+        this.emitStream({ kind: 'run_event', conversationId, data: { type: 'session_config_changed', conversationId } });
         this.store.upsertEngineSession({
           id: sessionKey,
           projectId,
@@ -1155,6 +1162,7 @@ export class TurnEngine {
     }
 
     this.emitConversationAgentStatuses();
+    this.emitActiveJobs();
     this.pumpQueue();
   }
 
@@ -1180,6 +1188,7 @@ export class TurnEngine {
       this.store.db.run("UPDATE engine_sessions SET state = 'disconnected', updated_at = ? WHERE id = ?", nowIso(), key);
     }
     this.emitConversationAgentStatuses();
+    this.emitActiveJobs();
     this.pumpQueue();
   }
 
@@ -1290,6 +1299,7 @@ export class TurnEngine {
     }, 10_000).unref();
 
     this.emitConversationAgentStatuses();
+    this.emitActiveJobs();
     return { cancelledTurns: count };
   }
 

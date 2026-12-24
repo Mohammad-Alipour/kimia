@@ -1,0 +1,184 @@
+import React, { useEffect, useState } from 'react';
+import { Monitor, MousePointer, ShieldCheck, Square, Camera } from 'lucide-react';
+import { api } from '../api.js';
+import { Badge, Modal } from '../components/common.js';
+import { useApp } from '../store.js';
+
+export function CuView(): React.ReactElement {
+  const { projectId, showToast } = useApp();
+  const [status, setStatus] = useState<any>(null);
+  const [targetName, setTargetName] = useState('Desktop test target');
+  const [maxMinutes, setMaxMinutes] = useState(5);
+  const [consent, setConsent] = useState(false);
+  const [x, setX] = useState('500');
+  const [y, setY] = useState('400');
+  const [text, setText] = useState('');
+  const [shotData, setShotData] = useState<string | null>(null);
+
+  const load = async () => setStatus(await api('cuStatus'));
+
+  useEffect(() => {
+    void load().catch(() => undefined);
+    const t = setInterval(() => void load().catch(() => undefined), 8000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    const unsub = window.kimiBot.onStream((ev) => {
+      if (ev.kind === 'cu_event') void load().catch(() => undefined);
+    });
+    return unsub;
+  }, []);
+
+  const step = async (action: 'screenshot' | 'move' | 'click' | 'type' | 'key') => {
+    try {
+      const r = await api('cuStep', {
+        action,
+        x: Number(x),
+        y: Number(y),
+        text: action === 'type' ? text : undefined,
+        key: action === 'key' ? 'return' : undefined,
+      });
+      showToast(`CU ${action}: ${r.message}`);
+      if (r.outputPath) {
+        // Read via workspace? File is inside appData; use artifact-less local preview via helper output path -> use appRevealPath
+        void api('appRevealPath', { path: r.outputPath });
+      }
+      await load();
+    } catch (err) {
+      showToast(`CU ${action} blocked: ${(err as Error).message}`);
+      await load();
+    }
+  };
+
+  return (
+    <div className="center-pane" data-testid="cu-view">
+      <div className="view-header">
+        <div>
+          <strong style={{ fontSize: 16 }}>Computer Use (opt-in)</strong>
+          <div className="small muted">Off by default. Uses macOS Accessibility & Screen Recording permissions knowingly. Never bypasses TCC.</div>
+        </div>
+        {status?.lease ? (
+          <button className="btn btn-danger btn-sm" onClick={async () => { await api('cuStopLease'); await load(); }} data-testid="cu-stop-lease-btn">
+            <Square size={12} /> Release lease
+          </button>
+        ) : null}
+      </div>
+
+      <div className="view-body">
+        <div className="content-wrap">
+          {status?.lease && (
+            <div className="banner danger">
+              <div className="row space-between">
+                <strong>
+                  <Monitor size={15} style={{ display: 'inline' }} /> Computer Use lease active: {status.lease.targetName}
+                </strong>
+                <Badge tone="warn">Expires {new Date(status.lease.expiresAt).toLocaleTimeString()}</Badge>
+              </div>
+              <div className="small mt-4">Actions run with a visible action log below. Stop lease at any moment to revoke.</div>
+            </div>
+          )}
+
+          <div className="form-grid">
+            <div className="card">
+              <div className="card-title">
+                <ShieldCheck size={15} /> Accessibility permission
+              </div>
+              <div className="small muted mt-4">Status: {status ? (status.accessibility ? 'Granted' : 'Not granted') : 'Checking…'} (helper: {status?.helperAvailable ? 'built' : 'missing'})</div>
+              <div className="row mt-8">
+                <button className="btn btn-sm" onClick={async () => { await api('cuRequestAccess', { kind: 'accessibility' }); await load(); }}>
+                  Request macOS prompt
+                </button>
+                <button className="btn btn-sm btn-ghost" onClick={() => void api('cuOpenPrivacySettings', { kind: 'accessibility' })}>
+                  System Settings…
+                </button>
+              </div>
+            </div>
+            <div className="card">
+              <div className="card-title">
+                <Camera size={15} /> Screen Recording permission
+              </div>
+              <div className="small muted mt-4">Status: {status ? (status.screenRecording ? 'Granted' : 'Not granted') : 'Checking…'}</div>
+              <div className="row mt-8">
+                <button className="btn btn-sm" onClick={async () => { await api('cuRequestAccess', { kind: 'screen' }); await load(); }}>
+                  Request macOS prompt
+                </button>
+                <button className="btn btn-sm btn-ghost" onClick={() => void api('cuOpenPrivacySettings', { kind: 'screen' })}>
+                  System Settings…
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-title">Exclusive desktop lease</div>
+            <p className="small muted">Only one controller may hold the desktop lease. Starting a lease is explicit user consent for this session window; each step is logged below.</p>
+            <div className="form-grid">
+              <input className="input" value={targetName} onChange={(e) => setTargetName(e.target.value)} placeholder="Target description" />
+              <input className="input" type="number" min={1} max={30} value={maxMinutes} onChange={(e) => setMaxMinutes(Number(e.target.value))} />
+            </div>
+            <label className="check-row mt-8">
+              <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+              I authorize Computer Use on this Mac for the duration of the lease and accept the visible action log.
+            </label>
+            {!status?.lease && (
+              <button
+                className="btn btn-primary mt-8"
+                disabled={!projectId || !consent}
+                onClick={async () => {
+                  try {
+                    await api('cuStartLease', { projectId, targetName, maxMinutes, confirmed: true });
+                    await load();
+                  } catch (err) {
+                    showToast((err as Error).message);
+                  }
+                }}
+                data-testid="cu-start-lease-btn"
+              >
+                Start Computer Use lease
+              </button>
+            )}
+          </div>
+
+          {status?.lease && (
+            <div className="card">
+              <div className="card-title">
+                <MousePointer size={14} /> Execute scoped action (user-driven test)
+              </div>
+              <div className="row-wrap mt-8">
+                <label className="small">
+                  x <input className="input" style={{ width: 80 }} value={x} onChange={(e) => setX(e.target.value)} />
+                </label>
+                <label className="small">
+                  y <input className="input" style={{ width: 80 }} value={y} onChange={(e) => setY(e.target.value)} />
+                </label>
+                <input className="input grow" style={{ minWidth: 180 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="Text to type (avoid passwords)" />
+              </div>
+              <div className="row-wrap mt-8">
+                <button className="btn btn-sm" onClick={() => void step('screenshot')}>Screenshot</button>
+                <button className="btn btn-sm" onClick={() => void step('move')}>Move pointer</button>
+                <button className="btn btn-sm" onClick={() => void step('click')}>Left click</button>
+                <button className="btn btn-sm" onClick={() => void step('type')} disabled={!text}>Type text</button>
+                <button className="btn btn-sm" onClick={() => void step('key')}>Press Return</button>
+              </div>
+            </div>
+          )}
+
+          <div className="field-label">Visible action log ({status?.log?.length ?? 0})</div>
+          {(status?.log ?? []).map((l: { at: string; action: string; summary: string }, i: number) => (
+            <div key={i} className="small mono" style={{ padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
+              {new Date(l.at).toLocaleTimeString()} · {l.action} · {l.summary}
+            </div>
+          ))}
+          {(!status?.log || status.log.length === 0) && <div className="small muted">No actions recorded this session.</div>}
+        </div>
+      </div>
+
+      {shotData && (
+        <Modal title="Screenshot" onClose={() => setShotData(null)}>
+          <img src={shotData} alt="screenshot" style={{ maxWidth: '100%' }} />
+        </Modal>
+      )}
+    </div>
+  );
+}

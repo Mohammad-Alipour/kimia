@@ -14,9 +14,9 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",
-    "start": "electron .",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
-    "lint": "eslint .",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "lint": "eslint packages apps scripts",
     "test": "vitest run",
     "test:e2e": "npm run build && node scripts/run-e2e.mjs",
     "icon": "node scripts/make-icon.mjs",
@@ -28,6 +28,8 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "1.9.0",
     "@modelcontextprotocol/sdk": "1.32.3",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "croner": "^9.0.0",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
