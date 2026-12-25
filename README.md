@@ -37,6 +37,7 @@ npm run smoke:acp
 # Opt-in live tests against real Kimi using the packaged/installed app (not run in CI; use local login, small quota)
 npm run smoke:live-gui
 node scripts/verify-live-delegation.mjs
+node scripts/capture-live-screenshots.mjs  # real-Kimi screenshots of installed packaged app into docs/validation/evidence
 
 # Build unsigned development DMG (release/KimiBot-arm64.dmg)
 npm run dist

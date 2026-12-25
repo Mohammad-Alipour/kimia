@@ -75,8 +75,40 @@
       "reason": "No Apple Developer ID credentials provided"
     },
     "githubCi": {
-      "state": "IN PROGRESS",
-      "note": "Updated for latest push; see IMPLEMENTATION_STATUS.md for final run URL and result"
+      "state": "PASS",
+      "workflowRunId": 51701585404,
+      "workflowRunUrl": "https://github.com/Mohammad-Alipour/kimi-bot/actions/runs/51701585404",
+      "validatedHeadSha": "558846a",
+      "runnerLabel": "macos-15 (arm64)",
+      "vitest": {
+        "filesPassed": 9,
+        "testsPassed": 53
+      },
+      "e2e": {
+        "pass": 23,
+        "fail": 0
+      },
+      "jobs": [
+        {
+          "name": "Lint, typecheck, unit/integration tests and build",
+          "result": "pass",
+          "duration": "2m13s",
+          "url": "https://github.com/Mohammad-Alipour/kimi-bot/actions/runs/51701585404/job/159824021649"
+        },
+        {
+          "name": "Build unsigned arm64 DMG smoke artifact",
+          "result": "pass",
+          "duration": "1m34s",
+          "url": "https://github.com/Mohammad-Alipour/kimi-bot/actions/runs/51701585404/job/159829156287"
+        }
+      ],
+      "uploadedArtifact": {
+        "id": 17816276630,
+        "name": "KimiBot-arm64-unsigned-dev",
+        "sizeInBytesZip": 131035062,
+        "expired": false,
+        "note": "Unsigned/unnotarized CI development artifact"
+      }
     }
   },
   "computerUseTcc": {

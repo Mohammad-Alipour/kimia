@@ -56,7 +56,7 @@ Active review PR: **#2** on branch `feat/desktop-kimi-chat` (includes Slice 0 co
 | DMG build, arm64 verification, install & Finder launch | PASS | `KimiBot-arm64.dmg` | SHA256 `26c4c2caac331c85c2c46505ac1bdf1f08220e069b37daa7d81b44f648dc8bcc`, 131,260,527 bytes; `lipo` arm64; installed to `~/Applications/Kimi Bot.app`; LaunchServices launch verified |
 | Computer Use native input with macOS consent | BLOCKED | macOS TCC Accessibility=false, Screen Recording=false | Target-locked helper and lease logic implemented and unit-tested; real click/type requires owner TCC grants (not auto-prompted) |
 | Signed / notarized release | BLOCKED | No Apple Developer ID certificate | Unsigned/adhoc development DMG; no Gatekeeper bypass performed or documented |
-| GitHub Actions CI on PR #2 | (see dated section below for final observed run) | `.github/workflows/ci.yml` on `macos-15` arm64 runners | Earlier failures were: retired `macos-14` label, missing Electron binary due to npm 11 postinstall policy (both fixed and pushed), and GitHub macOS arm64 capacity queue timeouts (no steps executed). Latest run status recorded below once observed. |
+| GitHub Actions CI on PR #2 | PASS | Run [51701585404](https://github.com/Mohammad-Alipour/kimi-bot/actions/runs/51701585404) on `macos-15` arm64 for head `558846a` | Both checks green: job 1 (2m13s) PASS incl. **53/53 Vitest (9 files)** and **23 PASS / 0 FAIL Electron E2E**; job 2 (1m34s) built arm64 DMG, verified `lipo` arm64 and uploaded unsigned artifact `KimiBot-arm64-unsigned-dev` (id `17816276630`). Earlier failures (retired `macos-14` label, Electron postinstall `ENOENT` and GitHub macOS arm64 capacity queue timeouts) were diagnosed and resolved as recorded above. |
 
 ## Requirement matrix summary (from `docs/02-product.md`)
 
@@ -98,4 +98,8 @@ Active review PR: **#2** on branch `feat/desktop-kimi-chat` (includes Slice 0 co
   - Path: `/Users/example-dev/Downloads/kimi-bot/release/KimiBot-arm64.dmg`
   - Size: `131260527` bytes
   - SHA256: `26c4c2caac331c85c2c46505ac1bdf1f08220e069b37daa7d81b44f648dc8bcc`
-- GitHub CI status on final head: **PENDING OBSERVATION** — updated after CI run completes (see next section or final commit on PR #2). Never merged without explicit owner approval.
+- GitHub CI observed result on PR #2:
+  - Run: https://github.com/Mohammad-Alipour/kimi-bot/actions/runs/51701585404 (`conclusion: success`, attempt 1, on head commit `558846a`).
+  - Job `Lint, typecheck, unit/integration tests and build` → PASS (`2m13s`; 9 test files / 53 tests passed; E2E `PASS=23 FAIL=0`).
+  - Job `Build unsigned arm64 DMG smoke artifact` → PASS (`1m34s`; `lipo` arm64 verified; uploaded GitHub artifact `KimiBot-arm64-unsigned-dev`, id `17816276630`, 131,035,062-byte zip, unsigned/unnotarized).
+  - The immediately following documentation-only ledger commit updating this section is pushed to the same PR branch; its CI run result is also observed before final report if completed or noted explicitly if pending.
