@@ -32,8 +32,10 @@ jobs:
       - name: Install dependencies (locked)
         run: npm ci --no-audit --no-fund
 
-      - name: Ensure esbuild platform binaries
-        run: find node_modules -name install.js -path "*esbuild*" -exec node {} \; || true
+      - name: Ensure esbuild and Electron binaries (npm 11 postinstall policy)
+        run: |
+          node node_modules/esbuild/install.js || true
+          (cd node_modules/electron && node install.js)
 
       - name: Build native Swift helpers (arm64)
         run: bash scripts/build-cu-helper.sh
@@ -76,8 +78,10 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Ensure esbuild platform binaries
-        run: find node_modules -name install.js -path "*esbuild*" -exec node {} \; || true
+      - name: Ensure esbuild and Electron binaries (npm 11 postinstall policy)
+        run: |
+          node node_modules/esbuild/install.js || true
+          (cd node_modules/electron && node install.js)
 
       - name: Package arm64 DMG (unsigned development artifact)
         run: npm run dist

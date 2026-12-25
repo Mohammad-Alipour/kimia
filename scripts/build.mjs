@@ -28,6 +28,15 @@ try {
   void dirs;
 }
 
+// Self-heal Electron binary when npm 11 blocked Electron's postinstall download.
+const electronPkgDir = path.join(root, 'node_modules/electron');
+const electronBinary = process.platform === 'darwin'
+  ? path.join(electronPkgDir, 'dist/Electron.app/Contents/MacOS/Electron')
+  : path.join(electronPkgDir, 'dist/electron');
+if (fs.existsSync(path.join(electronPkgDir, 'install.js')) && !fs.existsSync(electronBinary)) {
+  execFileSync(process.execPath, ['install.js'], { cwd: electronPkgDir, stdio: 'inherit' });
+}
+
 // Build native Swift PTY and Computer Use helpers when missing (source is in native/).
 if (!fs.existsSync(path.join(root, 'resources/native/kb-pty')) || !fs.existsSync(path.join(root, 'resources/native/kb-cu-helper'))) {
   try {
