@@ -342,8 +342,9 @@ describe('Orchestrator vertical integration with ACP fixture engine', () => {
       const wp2 = te.handleClientFsWrite('es-fs', path.join(workDir, 'after-cancel.txt'), 'LATE');
       await new Promise((r) => setTimeout(r, 150));
       expect(orch.approvalsList({ status: 'pending' }).some((x) => x.kind === 'app_action')).toBe(true);
+      const wp2Check = expect(wp2).rejects.toThrow(/denied/i);
       await orch.conversationCancel({ conversationId: conv.id });
-      await expect(wp2).rejects.toThrow(/denied/i);
+      await wp2Check;
       expect(fs.existsSync(path.join(workDir, 'after-cancel.txt'))).toBe(false);
       expect(orch.approvalsList({ status: 'pending' }).filter((x) => x.kind === 'app_action')).toHaveLength(0);
     } finally {

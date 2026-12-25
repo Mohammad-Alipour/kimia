@@ -24,6 +24,7 @@ export interface GatewayIdentity {
 }
 
 export type GatewayToolHandler = (identity: GatewayIdentity, toolName: string, args: Record<string, unknown>) => Promise<{ text: string; isError?: boolean }>;
+export type GatewayToolAuthorizer = (identity: GatewayIdentity, toolName: string) => { ok: boolean; reason?: string };
 
 export class GatewayBridgeServer {
   private server: net.Server | null = null;
@@ -31,6 +32,7 @@ export class GatewayBridgeServer {
   private sockets = new Set<net.Socket>();
   readonly socketPath: string;
   private handler: GatewayToolHandler | null = null;
+  private authorizer: GatewayToolAuthorizer | null = null;
 
   constructor(private runDir: string, socketFileName = `gateway-${process.pid}.sock`) {
     fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
@@ -40,6 +42,10 @@ export class GatewayBridgeServer {
 
   onToolCall(handler: GatewayToolHandler): void {
     this.handler = handler;
+  }
+
+  setToolAuthorizer(fn: GatewayToolAuthorizer): void {
+    this.authorizer = fn;
   }
 
   async start(): Promise<void> {
@@ -60,6 +66,9 @@ export class GatewayBridgeServer {
   private handleSocket(sock: net.Socket): void {
     this.sockets.add(sock);
     sock.setEncoding('utf8');
+    sock.setTimeout(15 * 60_000, () => {
+      try { sock.destroy(); } catch { /* ignore */ }
+    });
     let buf = '';
     sock.on('data', (chunk: string) => {
       buf += chunk;
@@ -89,7 +98,8 @@ export class GatewayBridgeServer {
     const respond = (payload: Record<string, unknown>) => {
       if (!sock.destroyed) sock.write(JSON.stringify({ id: msg.id ?? '', ...payload }) + '\n');
     };
-    const identity = msg.token ? this.tokens.get(msg.token) : undefined;
+    const tokenKey = msg.token ?? '';
+    const identity = tokenKey ? this.tokens.get(tokenKey) : undefined;
     if (!identity) {
       respond({ ok: false, error: 'Unauthorized session token' });
       return;
@@ -102,8 +112,9 @@ export class GatewayBridgeServer {
       respond({ ok: false, error: 'Unsupported method' });
       return;
     }
-    if (!identity.enabledTools.includes(msg.name)) {
-      respond({ ok: true, result: { text: `Tool '${msg.name}' is not enabled in this session scope.`, isError: true } });
+    const auth = this.authorizer ? this.authorizer(identity, msg.name) : { ok: identity.enabledTools.includes(msg.name), reason: `Tool '${msg.name}' is not enabled in this session scope.` };
+    if (!auth.ok) {
+      respond({ ok: true, result: { text: auth.reason ?? `Tool '${msg.name}' is not enabled in this session scope.`, isError: true } });
       return;
     }
     if (!this.handler) {
@@ -112,6 +123,10 @@ export class GatewayBridgeServer {
     }
     try {
       const result = await this.handler(identity, msg.name, msg.arguments ?? {});
+      if (!tokenKey || this.tokens.get(tokenKey) !== identity) {
+        respond({ ok: false, error: 'Session token was revoked while tool call was running' });
+        return;
+      }
       respond({ ok: true, result });
     } catch (err) {
       const e = err as { code?: string; message?: string };
@@ -132,6 +147,26 @@ export class GatewayBridgeServer {
 
   activeTokenCount(): number {
     return this.tokens.size;
+  }
+
+  revokeAll(): void {
+    this.tokens.clear();
+  }
+
+  revokeForAgent(agentId: string): number {
+    let n = 0;
+    for (const [t, id] of this.tokens) {
+      if (id.agentId === agentId) { this.tokens.delete(t); n++; }
+    }
+    return n;
+  }
+
+  revokeForProject(projectId: string): number {
+    let n = 0;
+    for (const [t, id] of this.tokens) {
+      if (id.projectId === projectId) { this.tokens.delete(t); n++; }
+    }
+    return n;
   }
 
   async close(): Promise<void> {

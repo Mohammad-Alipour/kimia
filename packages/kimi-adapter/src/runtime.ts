@@ -40,6 +40,7 @@ export interface RuntimeHooks {
   onTerminalKill?(terminalId: string): void;
   onTerminalWait?(terminalId: string): Promise<{ exitCode?: number | null; signal?: string | null }>;
   onProcessExit?(sessionKeys: string[], info: { code: number | null; signal: string | null; expected: boolean }): void;
+  onSessionClosed?(sessionKey: string): void;
 }
 
 export interface McpStdioGatewaySpec {
@@ -110,6 +111,7 @@ interface LiveSession {
   additionalDirectories: string[];
   closed: boolean;
   loadingReplay?: boolean;
+  closeNotified?: boolean;
 }
 
 const MAX_QUEUE_PER_SESSION = 20;
@@ -120,6 +122,7 @@ export class KimiRuntime {
   private processHooks = new Map<AcpProcess, SpawnAcpOptions['hooks']>();
   private sessions = new Map<string, LiveSession>();
   private byExternalId = new Map<string, string>();
+  private openInFlight = new Map<string, { promise: Promise<LiveSessionInfo>; externalSessionId: string | null | undefined }>();
   private hooks: RuntimeHooks;
   private closed = false;
 
@@ -250,7 +253,23 @@ export class KimiRuntime {
     return list;
   }
 
-  async openSession(input: OpenSessionInput): Promise<LiveSessionInfo> {
+  openSession(input: OpenSessionInput): Promise<LiveSessionInfo> {
+    if (this.closed) return Promise.reject(new AppError('RUNTIME_CLOSED', 'Runtime is closed'));
+    const inflight = this.openInFlight.get(input.sessionKey);
+    if (inflight) {
+      if ((inflight.externalSessionId ?? null) !== (input.externalSessionId ?? null)) {
+        return Promise.reject(new AppError('SESSION_CONFLICT', 'Session key is already opening with a different external session ID'));
+      }
+      return inflight.promise;
+    }
+    const promise = this.doOpenSession(input).finally(() => {
+      if (this.openInFlight.get(input.sessionKey)?.promise === promise) this.openInFlight.delete(input.sessionKey);
+    });
+    this.openInFlight.set(input.sessionKey, { promise, externalSessionId: input.externalSessionId });
+    return promise;
+  }
+
+  private async doOpenSession(input: OpenSessionInput): Promise<LiveSessionInfo> {
     if (this.closed) throw new AppError('RUNTIME_CLOSED', 'Runtime is closed');
     if (!path.isAbsolute(input.cwd)) throw new AppError('INVALID_CWD', 'Workspace cwd must be an absolute path');
     if (input.modeId && !SAFE_MODES.has(input.modeId)) {
@@ -271,8 +290,7 @@ export class KimiRuntime {
       if (idleEntry) await this.closeSession(idleEntry.sessionKey).catch(() => undefined);
     }
 
-    const proc = await this.acquireProcess(input);
-    const caps = summarizeCapabilities(proc.initResponse!);
+    let spawnedProc: AcpProcess | null = null;
     const mcpServers = this.buildAcpMcpServers(input);
     const addDirs = input.additionalDirectories ?? [];
     const permissionMode = input.modeId ?? 'default';
@@ -284,6 +302,10 @@ export class KimiRuntime {
     let isReplayLoad = false;
 
     try {
+      const proc = await this.acquireProcess(input);
+      spawnedProc = proc;
+      const caps = summarizeCapabilities(proc.initResponse!);
+      if (this.closed) throw new AppError('RUNTIME_CLOSED', 'Runtime closed while opening session');
       if (input.externalSessionId) {
         if (caps.resumeSession && !input.loadWithReplay) {
           const res = await proc.withTimeout(
@@ -423,7 +445,20 @@ export class KimiRuntime {
       }
       return this.info(session);
     } catch (err) {
-      this.byExternalId.delete(externalSessionId || input.externalSessionId || '');
+      for (const k of [externalSessionId, input.externalSessionId]) {
+        if (k && this.byExternalId.get(k) === input.sessionKey) this.byExternalId.delete(k);
+      }
+      const partial = this.sessions.get(input.sessionKey);
+      if (partial && partial.process === spawnedProc) {
+        partial.closeNotified = true;
+        this.sessions.delete(input.sessionKey);
+        this.hooks.onSessionClosed?.(input.sessionKey);
+      }
+      if (spawnedProc) {
+        this.processes.delete(spawnedProc);
+        this.processHooks.delete(spawnedProc);
+        await spawnedProc.stop().catch(() => undefined);
+      }
       if (err instanceof AppError) throw err;
       const msg = (err as Error).message || String(err);
       const code = (err as { code?: number }).code;
@@ -473,7 +508,7 @@ export class KimiRuntime {
     if (!this.getProcess(s)) throw new AppError('ENGINE_DISCONNECTED', 'Kimi ACP process is not running');
     const turnId = input.turnId ?? randomUUID();
     const text = input.text;
-    const blocks: ContentBlock[] = input.blocks ?? [{ type: 'text', text }];
+    const blocks = buildPromptBlocks(text, input.blocks);
     if (s.activeTurn || s.queue.length > 0) {
       if (s.queue.length >= MAX_QUEUE_PER_SESSION) throw new AppError('QUEUE_FULL', 'Session prompt queue is full');
       s.queue.push({ turnId, blocks });
@@ -631,27 +666,36 @@ export class KimiRuntime {
 
   private removeSessionRecord(s: LiveSession): void {
     s.closed = true;
+    s.queue = [];
     if (this.byExternalId.get(s.externalSessionId) === s.sessionKey) this.byExternalId.delete(s.externalSessionId);
     this.sessions.delete(s.sessionKey);
+    if (!s.closeNotified) {
+      s.closeNotified = true;
+      this.hooks.onSessionClosed?.(s.sessionKey);
+    }
   }
 
   async close(): Promise<void> {
     this.closed = true;
+    this.openInFlight.clear();
     for (const s of [...this.sessions.values()]) {
       s.closed = true;
+      s.queue = [];
       if (this.getProcess(s)?.initResponse?.agentCapabilities?.sessionCapabilities?.close) {
         try {
-          await s.process.conn.closeSession({ sessionId: s.externalSessionId });
+          await s.process.withTimeout(s.process.conn.closeSession({ sessionId: s.externalSessionId }), 4000, 'session/close');
         } catch {
-          // ignore
+          // ignore close timeout; process stop below is bounded
         }
       }
+      this.removeSessionRecord(s);
     }
     this.sessions.clear();
     this.byExternalId.clear();
     const procs = [...this.processes];
     this.processes.clear();
-    await Promise.all(procs.map((p) => p.stop()));
+    this.processHooks.clear();
+    await Promise.allSettled(procs.map((p) => p.stop()));
   }
 
   private findSessionByExternal(externalId: string): LiveSession | undefined {
@@ -811,4 +855,13 @@ export class KimiRuntime {
     }
     this.hooks.onProcessExit?.(affectedKeys, info);
   }
+}
+
+export function buildPromptBlocks(text: string, extra?: ContentBlock[]): ContentBlock[] {
+  const attachments = (extra ?? []).filter((b) => b.type !== 'text');
+  const blocks: ContentBlock[] = [];
+  if (text) blocks.push({ type: 'text', text });
+  for (const b of attachments) blocks.push(b);
+  if (blocks.length === 0) blocks.push({ type: 'text', text: '' });
+  return blocks;
 }

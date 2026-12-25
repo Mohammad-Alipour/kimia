@@ -143,6 +143,9 @@ async function handlePrompt(msg) {
   }
   if (s.cancelled) s.cancelled = false;
   const joined = (prompt ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  try {
+    fs.writeFileSync(path.join(s.cwd, '.fake-last-prompt.json'), JSON.stringify({ blockTypes: (prompt ?? []).map((b) => b.type), textBlocks: (prompt ?? []).filter((b) => b.type === 'text').map((b) => b.text) }));
+  } catch {}
   const marker = 'New message for you to respond to now (from User or task coordinator):\n';
   const userText = (joined.includes(marker) ? joined.slice(joined.lastIndexOf(marker) + marker.length) : joined).replace(/^<kimi_bot_context[\s\S]*?<\/kimi_bot_context>\s*/, '').trim();
   s.history.push({ role: 'user', text: userText });

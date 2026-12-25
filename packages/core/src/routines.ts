@@ -37,6 +37,17 @@ export function nextCronAfter(cron: string, timezone: string, from: Date): strin
   }
 }
 
+export function computeMissedPolicyAction(input: {
+  nextAtMs: number;
+  nowMs: number;
+  lastTickMs: number;
+  missedPolicy: 'skip' | 'catch_up_once';
+}): 'fire' | 'skip-missed' {
+  const isLate = input.nextAtMs < input.lastTickMs - 5_000 || input.nowMs - input.nextAtMs > 120_000;
+  if (isLate && input.missedPolicy === 'skip') return 'skip-missed';
+  return 'fire';
+}
+
 export class RoutineScheduler {
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
@@ -44,13 +55,14 @@ export class RoutineScheduler {
 
   constructor(
     private store: RepositoryStore,
-    private onTrigger: (routine: Routine, occurrenceScheduledAt: string, taskId: string) => Promise<string>,
+    private onTrigger: (routine: Routine, occurrenceScheduledAt: string, claimId: string) => Promise<string>,
     private onMissed?: (routine: Routine, scheduledAt: string, reason: string) => void,
   ) {}
 
   start(intervalMs = 15000): void {
     if (this.timer) return;
     this.reconcileNextTimes();
+    void this.tick();
     this.timer = setInterval(() => void this.tick(), intervalMs);
   }
 
@@ -59,12 +71,15 @@ export class RoutineScheduler {
     this.timer = null;
   }
 
+  /** Populate missing nextAt values only; never overwrite past-due occurrences (preserves restart missed policy). */
   reconcileNextTimes(): void {
     const now = new Date();
     for (const r of this.store.listRoutines()) {
       if (!r.enabled) continue;
-      const next = nextCronAfter(r.cron, r.timezone, now);
-      if (r.nextAt !== next) this.store.updateRoutine(r.id, { nextAt: next });
+      if (!r.nextAt) {
+        const next = nextCronAfter(r.cron, r.timezone, now);
+        this.store.updateRoutine(r.id, { nextAt: next });
+      }
     }
   }
 
@@ -72,7 +87,6 @@ export class RoutineScheduler {
     return this.lastTickAt ?? nowMs - 2 * 60_000;
   }
 
-  /** Run due occurrences; exported for deterministic unit tests via tickAt(ms). */
   async tick(): Promise<void> {
     return this.tickAt(Date.now());
   }
@@ -81,46 +95,45 @@ export class RoutineScheduler {
     if (this.ticking) return;
     this.ticking = true;
     try {
-      const lastTick = this.lastTickAt ?? nowMs - 60_000;
+      const persistedLastTick = this.store.getKv<number | null>('routines.lastTickAtMs', null);
+      const lastTick = this.lastTickAt ?? persistedLastTick ?? nowMs - 60_000;
       for (const r of this.store.listRoutines()) {
         if (!r.enabled) continue;
         const nextAtMs = r.nextAt ? Date.parse(r.nextAt) : null;
-        if (nextAtMs === null) {
+        if (nextAtMs === null || Number.isNaN(nextAtMs)) {
           const next = nextCronAfter(r.cron, r.timezone, new Date(nowMs));
           this.store.updateRoutine(r.id, { nextAt: next });
           continue;
         }
         if (nextAtMs > nowMs) continue;
 
-        // Determine if this is a late (post-sleep / restart) missed window or on-time fire.
-        const isLate = nextAtMs < lastTick - 10_000 && nowMs - nextAtMs > 120_000;
-        const nextFuture = nextCronAfter(r.cron, r.timezone, new Date(nowMs + 1000));
+        const scheduledAt = r.nextAt!;
+        const nextFuture = nextCronAfter(r.cron, r.timezone, new Date(Math.max(nowMs, nextAtMs) + 1000));
 
-        if (isLate && r.missedPolicy === 'skip') {
-          const { duplicate } = this.store.recordRoutineRun({ routineId: r.id, scheduledAt: r.nextAt!, taskId: null, status: 'missed', reason: 'Missed while host asleep or scheduler offline' });
-          this.store.updateRoutine(r.id, { nextAt: nextFuture, lastStatus: duplicate ? r.lastStatus : 'missed' });
-          if (!duplicate) this.onMissed?.(r, r.nextAt!, 'missed_policy_skip');
+        if (computeMissedPolicyAction({ nextAtMs, nowMs, lastTickMs: lastTick, missedPolicy: r.missedPolicy }) === 'skip-missed') {
+          const claim = this.store.claimRoutineRun({ routineId: r.id, scheduledAt, nextAt: nextFuture, status: 'missed', reason: 'Missed while host asleep or scheduler offline' });
+          if (!claim.duplicate) this.onMissed?.(r, scheduledAt, 'missed_policy_skip');
           continue;
         }
 
-        // Cooldown check against recent actual runs.
         if (r.lastRunAt && nowMs - Date.parse(r.lastRunAt) < r.cooldownMinutes * 60_000) {
-          const { duplicate } = this.store.recordRoutineRun({ routineId: r.id, scheduledAt: r.nextAt!, taskId: null, status: 'skipped', reason: 'Cooldown active' });
-          this.store.updateRoutine(r.id, { nextAt: nextFuture, lastStatus: duplicate ? r.lastStatus : 'skipped' });
+          this.store.claimRoutineRun({ routineId: r.id, scheduledAt, nextAt: nextFuture, status: 'skipped', reason: 'Cooldown active' });
           continue;
         }
 
-        // Atomic unique occurrence claim: UNIQUE(routine_id, scheduled_at) prevents double-start.
+        // Atomic claim BEFORE any task creation side effect (UNIQUE(routine_id, scheduled_at) prevents double-start).
+        const claim = this.store.claimRoutineRun({ routineId: r.id, scheduledAt, nextAt: nextFuture, status: 'started' });
+        if (!claim.claimed) continue;
         try {
-          const taskId = await this.onTrigger(r, r.nextAt!, r.nextAt!);
-          this.store.recordRoutineRun({ routineId: r.id, scheduledAt: r.nextAt!, taskId, status: 'started' });
-          this.store.updateRoutine(r.id, { nextAt: nextFuture, lastRunAt: new Date(nowMs).toISOString(), lastStatus: 'started' });
+          const taskId = await this.onTrigger({ ...r, nextAt: scheduledAt }, scheduledAt, scheduledAt);
+          this.store.attachRoutineRunTask(r.id, scheduledAt, taskId);
+          this.store.updateRoutine(r.id, { lastRunAt: new Date(nowMs).toISOString(), lastStatus: 'started' });
         } catch (err) {
-          this.store.recordRoutineRun({ routineId: r.id, scheduledAt: r.nextAt!, taskId: null, status: 'failed', reason: (err as Error).message.slice(0, 300) });
-          this.store.updateRoutine(r.id, { nextAt: nextFuture, lastStatus: 'failed' });
+          this.store.failRoutineRunOccurrence(r.id, scheduledAt, (err as Error).message || String(err));
         }
       }
       this.lastTickAt = nowMs;
+      this.store.setKv('routines.lastTickAtMs', nowMs);
     } finally {
       this.ticking = false;
     }

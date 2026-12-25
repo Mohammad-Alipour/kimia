@@ -3,15 +3,62 @@ import ApplicationServices
 import CoreGraphics
 import AppKit
 
-func argValue(_ name: String) -> String? {
-  let args = CommandLine.arguments
-  guard let idx = args.firstIndex(of: name), idx + 1 < args.count else { return nil }
-  return args[idx + 1]
+func argValue(_ name: String, in list: [String] = Array(CommandLine.arguments.dropFirst())) -> String? {
+  guard let idx = list.firstIndex(of: name), idx + 1 < list.count else { return nil }
+  return list[idx + 1]
 }
 
-func position(_ args: [String]) -> CGPoint? {
-  guard args.count >= 2, let x = Double(args[0]), let y = Double(args[1]) else { return nil }
-  return CGPoint(x: x, y: y)
+func fail(_ code: Int32, _ msg: String) -> Never {
+  FileHandle.standardError.write("\(msg)\n".data(using: .utf8)!)
+  exit(code)
+}
+
+func printBounds(_ b: CGRect) -> String {
+  return "{\"x\":\(Int(b.origin.x)),\"y\":\(Int(b.origin.y)),\"width\":\(Int(b.width)),\"height\":\(Int(b.height))}"
+}
+
+func findWindowInfo(windowId: Int) -> [String: Any]? {
+  guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return nil }
+  for w in list {
+    if let n = w[kCGWindowNumber as String] as? Int, n == windowId { return w }
+  }
+  return nil
+}
+
+func windowBoundsRect(_ info: [String: Any]) -> CGRect? {
+  guard let b = info[kCGWindowBounds as String] as? [String: Any],
+        let x = b["X"] as? NSNumber, let y = b["Y"] as? NSNumber,
+        let w = b["Width"] as? NSNumber, let h = b["Height"] as? NSNumber else { return nil }
+  return CGRect(x: x.doubleValue, y: y.doubleValue, width: w.doubleValue, height: h.doubleValue)
+}
+
+func largestWindowForPid(_ pid: pid_t) -> (Int, CGRect)? {
+  guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+  var best: (Int, CGRect)? = nil
+  var bestArea: CGFloat = 0
+  for w in list {
+    guard let owner = w[kCGWindowOwnerPID as String] as? NSNumber, owner.int32Value == pid,
+          let layer = w[kCGWindowLayer as String] as? NSNumber, layer.intValue == 0,
+          let wid = w[kCGWindowNumber as String] as? Int,
+          let rect = windowBoundsRect(w), rect.width >= 80, rect.height >= 80 else { continue }
+    let area = rect.width * rect.height
+    if area > bestArea { bestArea = area; best = (wid, rect) }
+  }
+  return best
+}
+
+func requireFrontmostWindow(_ args: [String]) -> Int {
+  guard AXIsProcessTrusted() else { fail(3, "accessibility not granted") }
+  guard let widStr = argValue("--window-id", in: args), let wid = Int(widStr) else { fail(2, "--window-id required") }
+  guard let info = findWindowInfo(windowId: wid), let ownerPidNum = info[kCGWindowOwnerPID as String] as? NSNumber else {
+    fail(7, "leased target window is no longer on screen")
+  }
+  let targetPid = ownerPidNum.int32Value
+  let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+  if frontPid != targetPid {
+    fail(6, "target application (pid \(targetPid)) is not frontmost (frontmost pid \(frontPid)); refusing global input outside target")
+  }
+  return wid
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
@@ -35,34 +82,64 @@ case "request-screen":
   let granted = CGRequestScreenCaptureAccess()
   print("{\"screenRecording\":\(granted ? "true" : "false")}")
 
+case "resolve-target":
+  guard let name = argValue("--name"), !name.trimmingCharacters(in: .whitespaces).isEmpty else { exit(2) }
+  let needle = name.lowercased()
+  var apps = NSWorkspace.shared.runningApplications.filter { app in
+    app.activationPolicy == .regular && (
+      (app.localizedName ?? "").lowercased() == needle ||
+      (app.bundleIdentifier ?? "").lowercased() == needle
+    )
+  }
+  guard !apps.isEmpty else { fail(5, "no running regular application named '\(name)'") }
+  let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+  apps.sort { ($0.processIdentifier == frontPid ? 0 : 1) < ($1.processIdentifier == frontPid ? 0 : 1) }
+  for app in apps {
+    if let (wid, rect) = largestWindowForPid(app.processIdentifier) {
+      let nm = (app.localizedName ?? name).replacingOccurrences(of: "\"", with: "'")
+      print("{\"pid\":\(app.processIdentifier),\"windowId\":\(wid),\"bounds\":\(printBounds(rect)),\"name\":\"\(nm)\"}")
+      exit(0)
+    }
+  }
+  fail(5, "target app '\(name)' has no visible on-screen window")
+
 case "screenshot":
-  guard let out = argValue("--out") else { exit(2) }
+  guard let out = argValue("--out"), let widStr = argValue("--window-id"), let wid = Int(widStr) else { exit(2) }
+  guard findWindowInfo(windowId: wid) != nil else { fail(7, "leased window not on screen") }
   let p = Process()
   p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-  p.arguments = ["-x", out]
+  p.arguments = ["-x", "-o", "-l", String(wid), out]
   do {
     try p.run()
     p.waitUntilExit()
-    exit(p.terminationStatus)
+    if p.terminationStatus != 0 { fail(p.terminationStatus == 0 ? 1 : p.terminationStatus, "screencapture exited with status \(p.terminationStatus)") }
   } catch {
-    FileHandle.standardError.write("screenshot failed: \(error.localizedDescription)\n".data(using: .utf8)!)
-    exit(1)
+    fail(1, "screenshot failed: \(error.localizedDescription)")
   }
 
 case "move":
-  guard let pt = position(Array(args.dropFirst())) else { exit(2) }
-  guard AXIsProcessTrusted() else { FileHandle.standardError.write("accessibility not granted\n".data(using: .utf8)!); exit(3) }
-  let ev = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left)
-  ev?.post(tap: .cghidEventTap)
+  let wid = requireFrontmostWindow(args)
+  guard let info = findWindowInfo(windowId: wid), let rect = windowBoundsRect(info),
+        let xs = argValue("--x", in: args), let ys = argValue("--y", in: args),
+        let x = Double(xs), let y = Double(ys), rect.contains(CGPoint(x: x, y: y)) else {
+    fail(7, "point is outside current leased window bounds")
+  }
+  let pt = CGPoint(x: x, y: y)
+  CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
   usleep(30_000)
 
 case "click":
-  guard let pt = position(Array(args.dropFirst())) else { exit(2) }
-  guard AXIsProcessTrusted() else { FileHandle.standardError.write("accessibility not granted\n".data(using: .utf8)!); exit(3) }
-  let buttonName = args.count >= 4 ? args[3] : "left"
+  let wid = requireFrontmostWindow(args)
+  guard let info = findWindowInfo(windowId: wid), let rect = windowBoundsRect(info),
+        let xs = argValue("--x", in: args), let ys = argValue("--y", in: args),
+        let x = Double(xs), let y = Double(ys), rect.contains(CGPoint(x: x, y: y)) else {
+    fail(7, "click point is outside current leased window bounds")
+  }
+  let buttonName = argValue("--button", in: args) ?? "left"
   let button: CGMouseButton = buttonName == "right" ? .right : .left
   let downType: CGEventType = buttonName == "right" ? .rightMouseDown : .leftMouseDown
   let upType: CGEventType = buttonName == "right" ? .rightMouseUp : .leftMouseUp
+  let pt = CGPoint(x: x, y: y)
   CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: button)?.post(tap: .cghidEventTap)
   usleep(30_000)
   CGEvent(mouseEventSource: nil, mouseType: downType, mouseCursorPosition: pt, mouseButton: button)?.post(tap: .cghidEventTap)
@@ -70,8 +147,8 @@ case "click":
   CGEvent(mouseEventSource: nil, mouseType: upType, mouseCursorPosition: pt, mouseButton: button)?.post(tap: .cghidEventTap)
 
 case "type":
-  guard AXIsProcessTrusted() else { FileHandle.standardError.write("accessibility not granted\n".data(using: .utf8)!); exit(3) }
-  let text = args.count >= 2 ? args[1] : ""
+  _ = requireFrontmostWindow(args)
+  guard let text = argValue("--text", in: args), !text.isEmpty else { exit(2) }
   for scalar in text.unicodeScalars {
     var ch = UniChar(scalar.value)
     if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) {
@@ -86,9 +163,9 @@ case "type":
   }
 
 case "key":
-  guard AXIsProcessTrusted() else { FileHandle.standardError.write("accessibility not granted\n".data(using: .utf8)!); exit(3) }
-  guard args.count >= 2 else { exit(2) }
-  let parts = args[1].lowercased().split(separator: "+").map(String.init)
+  _ = requireFrontmostWindow(args)
+  guard let keyArg = argValue("--key", in: args) else { exit(2) }
+  let parts = keyArg.lowercased().split(separator: "+").map(String.init)
   let keyName = parts.last ?? ""
   let keyMap: [String: CGKeyCode] = [
     "return": 36, "enter": 36, "escape": 53, "esc": 53, "tab": 48, "space": 49, "delete": 51,

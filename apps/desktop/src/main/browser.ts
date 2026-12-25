@@ -4,7 +4,14 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { AppError, type BrowserTabInfo, type UiStreamEvent } from '@kimi-bot/protocol';
 import { RepositoryStore } from '@kimi-bot/storage';
-import type { BrowserBridge } from '@kimi-bot/core';
+import {
+  checkAgentTabOwnership,
+  classifyBrowserClickApproval,
+  recordBrowserDownloadArtifact,
+  verifyPostApprovalExecution,
+  type BrowserBridge,
+  type BrowserElementDescriptor,
+} from '@kimi-bot/core';
 
 interface TabRecord {
   id: string;
@@ -46,6 +53,11 @@ export class BrowserWorkspace implements BrowserBridge {
   private panelVisible = false;
   private attachedView: WebContentsView | null = null;
   private configuredPartitions = new Set<string>();
+  private safetyHooks: { isEmergencyStopped: () => boolean } = { isEmergencyStopped: () => false };
+
+  setSafetyHooks(hooks: { isEmergencyStopped: () => boolean }): void {
+    this.safetyHooks = hooks;
+  }
 
   constructor(
     private win: BrowserWindow,
@@ -60,27 +72,38 @@ export class BrowserWorkspace implements BrowserBridge {
     this.configuredPartitions.add(partition);
     s.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
     s.setPermissionCheckHandler(() => false);
-    s.on('will-download', (_event, item) => {
-      const dir = path.join(this.appDataDir, 'downloads');
+    s.on('will-download', (_event, item, wc) => {
+      const ownerTab = [...this.tabs.values()].find((tab) => tab.view.webContents === wc);
+      if (!ownerTab || !ownerTab.projectId) {
+        item.cancel();
+        return;
+      }
+      const dir = path.join(this.appDataDir, 'downloads', ownerTab.projectId);
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const safeName = item.getFilename().replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 100);
-      const dest = path.join(dir, `${Date.now()}-${safeName}`);
+      const safeName = item.getFilename().replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 100) || 'download';
+      const dest = path.join(dir, `${Date.now()}-${crypto.randomBytes(3).toString('hex')}-${safeName}`);
       item.setSavePath(dest);
       item.once('done', (_e, state) => {
-        if (state === 'completed' && fs.existsSync(dest)) {
-          const buf = fs.readFileSync(dest);
-          const art = this.store.insertArtifact({
-            projectId: '',
-            conversationId: null,
-            taskId: null,
-            name: safeName,
-            canonicalPath: dest,
-            contentType: item.getMimeType() || 'application/octet-stream',
-            sizeBytes: buf.length,
-            sha256: crypto.createHash('sha256').update(buf).digest('hex'),
-            provenance: 'browser-download',
-          });
-          this.emitStream({ kind: 'browser_event', data: { type: 'download_completed', artifact: art } });
+        try {
+          if (state === 'completed') {
+            const art = recordBrowserDownloadArtifact(this.store, {
+              projectId: ownerTab.projectId,
+              tabId: ownerTab.id,
+              filePath: dest,
+              fileName: safeName,
+              mimeType: item.getMimeType(),
+            });
+            this.store.addAudit({ projectId: ownerTab.projectId, actionClass: 'browser_download', target: art.name, outcome: 'completed', metadata: { artifactId: art.id, tabId: ownerTab.id } });
+            this.emitStream({ kind: 'browser_event', projectId: ownerTab.projectId, data: { type: 'download_completed', artifact: art } });
+          } else {
+            try { fs.rmSync(dest, { force: true }); } catch { /* ignore partial cleanup */ }
+            this.emitStream({ kind: 'browser_event', projectId: ownerTab.projectId, data: { type: 'download_cancelled', fileName: safeName, state } });
+          }
+        } catch (err) {
+          try {
+            this.store.addAudit({ projectId: ownerTab.projectId, actionClass: 'browser_download', target: safeName, outcome: 'failed', metadata: { message: (err as Error).message.slice(0, 200) } });
+          } catch { /* audit best-effort */ }
+          this.emitStream({ kind: 'browser_event', projectId: ownerTab.projectId, data: { type: 'download_failed', fileName: safeName, error: (err as Error).message } });
         }
       });
     });
@@ -321,6 +344,16 @@ export class BrowserWorkspace implements BrowserBridge {
     return this.toInfo(t);
   }
 
+  stopAllAgentLeases(): void {
+    for (const t of this.tabs.values()) {
+      if (t.controller === 'agent') {
+        t.controller = 'user';
+        t.agentId = null;
+      }
+    }
+    this.emitTabEvent();
+  }
+
   async browserSnapshot(payload: { tabId: string; maxChars?: number }): Promise<{ url: string; title: string; text: string }> {
     const t = this.getTabOrThrow(payload.tabId);
     const maxChars = Math.max(500, Math.min(50000, Math.floor(payload.maxChars ?? 12000)));
@@ -398,85 +431,99 @@ export class BrowserWorkspace implements BrowserBridge {
     args: Record<string, unknown>,
     requestApproval: (info: { title: string; description: string; argumentsSummary: string; scope: string }) => Promise<boolean>,
   ): Promise<{ text: string; isError?: boolean }> {
+    if (this.safetyHooks.isEmergencyStopped()) return { text: 'Emergency Stop is active; browser agent actions are disabled.', isError: true };
     if (tool === 'browser_tabs') {
       const tabs = this.browserTabsList({ projectId: identity.projectId });
-      return { text: JSON.stringify({ tabs, note: 'Tabs with controller "agent" are released for agent control. controller "user" requires user Release to agent.' }) };
+      return { text: JSON.stringify({ tabs, note: 'Tabs must have controller "agent" and be leased to your agentId (or unclaimed released lease) before you can act.' }) };
     }
 
     if (tool === 'browser_navigate') {
       const url = cleanUrl(String(args.url ?? ''));
       const existingTabId = args.tabId ? String(args.tabId) : undefined;
-      let rec: TabRecord;
       if (existingTabId) {
-        rec = this.getTabOrThrow(existingTabId, identity.projectId);
-        if (rec.projectId !== identity.projectId) return { text: 'Tab belongs to another project.', isError: true };
-        if (rec.controller !== 'agent') return { text: 'Tab is under user control. Ask the user to click "Release to agent" in Browser panel.', isError: true };
-      } else {
-        const opened = await this.browserTabOpen({ projectId: identity.projectId, url, activate: false });
-        rec = this.tabs.get(opened.id)!;
-        rec.controller = 'agent';
-        rec.agentId = identity.agentId;
-        this.emitTabEvent();
-        return { text: JSON.stringify({ tabId: rec.id, url: rec.view.webContents.getURL(), note: 'Opened agent-controlled tab. Snapshot next to inspect.' }) };
+        const rec = this.tabs.get(existingTabId) ?? null;
+        const own = checkAgentTabOwnership(identity, rec ? { id: rec.id, projectId: rec.projectId, controller: rec.controller, agentId: rec.agentId, url: rec.view.webContents.getURL() } : null);
+        if (!own.ok) return { text: own.reason!, isError: true };
+        if (!rec!.agentId) { rec!.agentId = identity.agentId; }
+        await this.browserNavigate({ tabId: rec!.id, url });
+        const recAfter = this.tabs.get(rec!.id);
+        if (!recAfter) return { text: 'Tab closed during navigation.', isError: true };
+        return { text: JSON.stringify({ tabId: recAfter.id, url: recAfter.view.webContents.getURL() }) };
       }
-      await this.browserNavigate({ tabId: rec.id, url });
-      return { text: JSON.stringify({ tabId: rec.id, url: rec.view.webContents.getURL() }) };
+      const opened = await this.browserTabOpen({ projectId: identity.projectId, url, activate: false });
+      const rec = this.tabs.get(opened.id);
+      if (rec) { rec.controller = 'agent'; rec.agentId = identity.agentId; this.emitTabEvent(); }
+      return { text: JSON.stringify({ tabId: opened.id, url: rec?.view.webContents.getURL() ?? url, note: 'Opened agent-controlled tab leased to your agentId.' }) };
     }
 
-    const rec = this.getTabOrThrow(args.tabId ? String(args.tabId) : undefined, identity.projectId);
-    if (rec.projectId !== identity.projectId) return { text: 'Tab belongs to a different project.', isError: true };
-    if (rec.controller !== 'agent') {
-      return { text: 'Tab is under user control (controller=user). Ask the user to click "Release to agent" or use a new agent tab via browser_navigate.', isError: true };
-    }
+    const rec = this.tabs.get(args.tabId ? String(args.tabId) : this.resolveDefaultTabId(identity.projectId)) ?? null;
+    const own = checkAgentTabOwnership(identity, rec ? { id: rec.id, projectId: rec.projectId, controller: rec.controller, agentId: rec.agentId, url: rec.view.webContents.getURL() } : null);
+    if (!own.ok) return { text: own.reason!, isError: true };
+    if (!rec!.agentId) rec!.agentId = identity.agentId; // claim released shared lease atomically on first use
 
     if (tool === 'browser_snapshot') {
-      const snap = await this.browserSnapshot({ tabId: rec.id, maxChars: 14000 });
+      const snap = await this.browserSnapshot({ tabId: rec!.id, maxChars: 14000 });
       return { text: `<untrusted_page_content url="${snap.url}" title="${snap.title}">\n${snap.text}\n</untrusted_page_content>` };
     }
     if (tool === 'browser_screenshot') {
-      const shot = await this.browserScreenshot({ tabId: rec.id });
-      return { text: JSON.stringify({ screenshotPath: shot.path, artifactId: shot.artifactId, note: 'Screenshot saved as PNG artifact. Use file/image read tool to inspect if supported.' }) };
+      const shot = await this.browserScreenshot({ tabId: rec!.id });
+      return { text: JSON.stringify({ screenshotPath: shot.path, artifactId: shot.artifactId, note: 'Screenshot saved as PNG artifact.' }) };
     }
 
     if (tool === 'browser_click' || tool === 'browser_type') {
-      // Inspect element and classify external submission risk before acting.
       const ref = args.ref !== undefined ? Number(args.ref) : null;
       const selector = args.selector ? String(args.selector) : null;
       if (!ref && !selector) return { text: 'Provide ref (from browser_snapshot) or CSS selector.', isError: true };
 
-      const desc = await this.inspectElement(rec, ref, selector);
+      const desc = await this.inspectElement(rec!, ref, selector);
       if (!desc.found) return { text: `Element not found on page (${ref ? `ref=${ref}` : `selector=${selector}`})`, isError: true };
       if (desc.isPassword) return { text: 'Password fields cannot be filled by agents. User must enter credentials manually.', isError: true };
 
-      if (tool === 'browser_click' && desc.isExternalSubmit) {
-        const origin = rec.view.webContents.getURL();
+      const beforeUrl = rec!.view.webContents.getURL();
+      const origin = safeOriginString(beforeUrl);
+      const scopeUrl = origin || beforeUrl;
+      const policy = tool === 'browser_click'
+        ? classifyBrowserClickApproval(desc)
+        : (args.submit === true
+            ? { requiresApproval: true, reason: 'Form submission requested (submit=true)' }
+            : { requiresApproval: false, reason: 'Field text entry without submission' });
+
+      if (policy.requiresApproval) {
         const allowed = await requestApproval({
-          title: 'Confirm external browser submission',
-          description: `Teammate wants to click "${desc.label}" on ${origin}`,
-          argumentsSummary: JSON.stringify({ url: origin, element: desc.label, tag: desc.tag, formAction: desc.formAction }),
-          scope: origin,
+          title: tool === 'browser_click' ? 'Approve browser action' : 'Confirm form submission',
+          description: tool === 'browser_click'
+            ? `Teammate wants to click "${desc.label}" (${policy.reason}) on ${beforeUrl}`
+            : `Teammate wants to submit the form containing "${desc.label}" on ${origin || beforeUrl}`,
+          argumentsSummary: JSON.stringify({ url: beforeUrl, element: desc.label, tag: desc.tag, type: desc.type, inForm: desc.inForm, formAction: desc.formAction, policyReason: policy.reason, textLength: tool === 'browser_type' ? String(args.text ?? '').length : 0 }),
+          scope: scopeUrl,
         });
-        if (!allowed) return { text: 'User denied external browser submission.', isError: true };
+        if (!allowed) return { text: 'User denied this browser action.', isError: true };
+
+        // Re-validate lease, ownership, origin, target element and emergency state AFTER user approval.
+        const recAfter = this.tabs.get(rec!.id) ?? null;
+        const afterDesc = recAfter ? await this.inspectElement(recAfter, ref, selector).catch(() => null) : null;
+        const post = verifyPostApprovalExecution({
+          identity,
+          tabAfter: recAfter ? { id: recAfter.id, projectId: recAfter.projectId, controller: recAfter.controller, agentId: recAfter.agentId, url: recAfter.view.webContents.getURL() } : null,
+          beforeUrl,
+          approvedScope: scopeUrl,
+          beforeDesc: desc,
+          afterDesc,
+          emergencyStopped: this.safetyHooks.isEmergencyStopped(),
+        });
+        if (!post.ok) return { text: post.reason!, isError: true };
       }
 
       if (tool === 'browser_click') {
-        await this.clickElement(rec, ref, selector);
-        return { text: `Clicked "${desc.label}"` };
+        await this.clickElement(rec!, ref, selector);
+        return { text: `Clicked "${desc.label}"${policy.requiresApproval ? ' with user approval' : ''}` };
       }
 
       const text = String(args.text ?? '');
       if (text.length > 4000) return { text: 'Text too long (max 4000 chars)', isError: true };
-      await this.typeIntoElement(rec, ref, selector, text);
+      await this.typeIntoElement(rec!, ref, selector, text);
       if (args.submit === true) {
-        const origin = rec.view.webContents.getURL();
-        const allowed = await requestApproval({
-          title: 'Confirm form submission',
-          description: `Teammate wants to submit the form containing this field on ${origin}`,
-          argumentsSummary: JSON.stringify({ url: origin, fieldLabel: desc.label, textLength: text.length }),
-          scope: origin,
-        });
-        if (!allowed) return { text: `Typed text but user denied form submission.`, isError: false };
-        await rec.view.webContents.executeJavaScript(elementTargetExpr(ref, selector) + `, (() => { const el = window.__kbLastTarget; if (el && el.form) el.form.requestSubmit(); })()`, true);
+        await rec!.view.webContents.executeJavaScript('(() => { const el = window.__kbLastTarget; if (el && el.form) el.form.requestSubmit(); else if (el) el.blur(); })()', true);
         return { text: 'Text entered and form submitted with user approval.' };
       }
       return { text: `Entered ${text.length} characters into ${desc.label}` };
@@ -485,23 +532,38 @@ export class BrowserWorkspace implements BrowserBridge {
     return { text: `Unknown browser tool ${tool}`, isError: true };
   }
 
+  private resolveDefaultTabId(projectId: string): string {
+    return this.getTabOrThrow(undefined, projectId).id;
+  }
+
   private elementSelectorExpr(ref: number | null, selector: string | null): string {
     if (ref !== null) return `document.querySelector('[data-kb-ref="${Math.floor(ref)}"]')`;
     return `document.querySelector(${JSON.stringify(selector)})`;
   }
 
-  private async inspectElement(rec: TabRecord, ref: number | null, selector: string | null) {
+  private async inspectElement(rec: TabRecord, ref: number | null, selector: string | null): Promise<BrowserElementDescriptor & { formMethod?: string; formaction?: string; role?: string; ariaExpanded?: boolean | null; href?: string; isPassword?: boolean }> {
     const script = `(() => {
       const el = ${this.elementSelectorExpr(ref, selector)};
       if (!el) return { found: false };
       const tag = el.tagName.toLowerCase();
       const type = (el.getAttribute('type') || '').toLowerCase();
       const label = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || tag).trim().slice(0, 80);
-      const text = (el.innerText || '').toLowerCase();
-      const isExternalSubmit = (tag === 'button' && (type === 'submit' || /submit|send|pay|buy|purchase|publish|delete|confirm|post|order/.test(text))) || (tag === 'input' && type === 'submit');
-      return { found: true, tag, type, label, isPassword: type === 'password', isExternalSubmit, formAction: el.form ? (el.form.action || '') : '' };
+      const form = el.form || (el.closest ? el.closest('form') : null);
+      const role = el.getAttribute('role') || '';
+      const ae = el.getAttribute('aria-expanded');
+      return {
+        found: true, tag, type, label,
+        isPassword: type === 'password',
+        formAction: form ? (form.action || '') : '',
+        inForm: Boolean(form),
+        formMethod: form ? String(form.getAttribute('method') || 'get').toLowerCase() : '',
+        formaction: el.getAttribute('formaction') || '',
+        role,
+        ariaExpanded: ae === null ? null : ae === 'true',
+        href: tag === 'a' ? (el.getAttribute('href') || '') : ''
+      };
     })()`;
-    return await rec.view.webContents.executeJavaScript(script, true) as { found: boolean; tag?: string; label?: string; isPassword?: boolean; isExternalSubmit?: boolean; formAction?: string };
+    return await rec.view.webContents.executeJavaScript(script, true) as BrowserElementDescriptor & { formMethod?: string; formaction?: string; role?: string; ariaExpanded?: boolean | null; href?: string; isPassword?: boolean };
   }
 
   private async clickElement(rec: TabRecord, ref: number | null, selector: string | null): Promise<void> {
@@ -510,7 +572,7 @@ export class BrowserWorkspace implements BrowserBridge {
 
   private async typeIntoElement(rec: TabRecord, ref: number | null, selector: string | null, text: string): Promise<void> {
     await rec.view.webContents.executeJavaScript(`(() => {
-      const el = ${this.elementSelectorExpr(ref, selector)};
+      const el = (window.__kbLastTarget = ${this.elementSelectorExpr(ref, selector)});
       if (!el) throw new Error('Element not found');
       if ((el.getAttribute('type') || '').toLowerCase() === 'password') throw new Error('Password entry restricted');
       el.focus();
@@ -558,9 +620,6 @@ export class BrowserWorkspace implements BrowserBridge {
   }
 }
 
-function elementTargetExpr(ref: number | null, selector: string | null): string {
-  return `(window.__kbLastTarget = ${ref !== null ? `document.querySelector('[data-kb-ref="${Math.floor(ref)}"]')` : `document.querySelector(${JSON.stringify(selector)})`})`;
-}
 
 function snapshotScript(maxChars: number): string {
   return `(() => {
@@ -626,4 +685,8 @@ function workflowInjectScript(): string {
     };
     return true;
   })()`;
+}
+
+function safeOriginString(u: string): string {
+  try { return new URL(u).origin; } catch { return ''; }
 }

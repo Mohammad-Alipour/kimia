@@ -6,3 +6,7 @@ export * from './routines.js';
 export * from './diagnostics.js';
 export * from './turn-engine.js';
 export * from './orchestrator.js';
+export * from './secrets.js';
+export * from './mcp-secrets.js';
+export * from './browser-policy.js';
+export * from './download-artifacts.js';

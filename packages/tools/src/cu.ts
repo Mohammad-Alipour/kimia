@@ -10,18 +10,35 @@ export interface CuStatus {
   screenRecording: boolean;
 }
 
+export interface CuBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export function runCuHelper(helperPath: string, args: string[], timeoutMs = 10000): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     execFile(helperPath, args, { encoding: 'utf8', timeout: timeoutMs, env: minimalChildEnv(), shell: false }, (err, stdout, stderr) => {
-      const code = typeof (err as { code?: number } | null)?.code === 'number' ? ((err as unknown as { code: number }).code) : err ? 1 : 0;
-      if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') reject(new AppError('CU_HELPER_MISSING', 'Computer Use helper binary is not built'));
-      else resolve({ code, stdout: String(stdout), stderr: String(stderr) });
+      const rawCode = (err as NodeJS.ErrnoException | null)?.code;
+      if (err && rawCode === 'ENOENT') {
+        reject(new AppError('CU_HELPER_MISSING', 'Computer Use helper binary is not built'));
+        return;
+      }
+      const code = typeof rawCode === 'number' ? rawCode : err ? 1 : 0;
+      resolve({ code, stdout: String(stdout), stderr: String(stderr) });
     });
   });
 }
 
+function assertHelperOk(r: { code: number; stdout: string; stderr: string }, label: string): void {
+  if (r.code !== 0) {
+    throw new AppError('CU_HELPER_FAILED', `${label} failed (exit code ${r.code}): ${(r.stderr.trim() || r.stdout.trim() || 'helper rejected the operation').slice(0, 400)}`, { exitCode: r.code });
+  }
+}
+
 export class ComputerUseBridge {
-  private lease: { projectId: string; targetName: string; expiresAt: number; startedAt: string } | null = null;
+  private lease: { projectId: string; targetName: string; pid: number; windowId: number; bounds: CuBounds; expiresAt: number; startedAt: string } | null = null;
   private actionLog: Array<{ at: string; action: string; summary: string }> = [];
 
   constructor(private helperPath: string) {}
@@ -31,6 +48,7 @@ export class ComputerUseBridge {
     if (!helperAvailable) return { helperAvailable, helperPath: this.helperPath, accessibility: false, screenRecording: false };
     try {
       const r = await runCuHelper(this.helperPath, ['permissions'], 5000);
+      if (r.code !== 0) return { helperAvailable, helperPath: this.helperPath, accessibility: false, screenRecording: false };
       const j = JSON.parse(r.stdout) as { accessibility: boolean; screenRecording: boolean };
       return { helperAvailable, helperPath: this.helperPath, accessibility: Boolean(j.accessibility), screenRecording: Boolean(j.screenRecording) };
     } catch {
@@ -40,24 +58,47 @@ export class ComputerUseBridge {
 
   async requestAccess(kind: 'accessibility' | 'screen'): Promise<CuStatus> {
     if (!fs.existsSync(this.helperPath)) throw new AppError('CU_HELPER_MISSING', 'Computer Use helper is not built');
-    await runCuHelper(this.helperPath, kind === 'accessibility' ? ['request-accessibility'] : ['request-screen'], 15000);
+    const r = await runCuHelper(this.helperPath, kind === 'accessibility' ? ['request-accessibility'] : ['request-screen'], 15000);
+    assertHelperOk(r, `request-${kind}`);
     return this.status();
   }
 
-  startLease(input: { projectId: string; targetName: string; maxMinutes: number }): { projectId: string; targetName: string; expiresAt: string; startedAt: string } {
+  async startLease(input: { projectId: string; targetName: string; maxMinutes: number }): Promise<{ projectId: string; targetName: string; pid: number; windowId: number; bounds: CuBounds; expiresAt: string; startedAt: string }> {
+    if (!fs.existsSync(this.helperPath)) throw new AppError('CU_HELPER_MISSING', 'Computer Use helper is not built');
+    const r = await runCuHelper(this.helperPath, ['resolve-target', '--name', input.targetName.slice(0, 120)], 10000);
+    assertHelperOk(r, 'Resolve target window');
+    let parsed: { pid?: number; windowId?: number; bounds?: CuBounds; name?: string };
+    try {
+      parsed = JSON.parse(r.stdout);
+    } catch {
+      throw new AppError('CU_TARGET_INVALID', 'Target resolver returned invalid JSON');
+    }
+    if (!parsed.pid || !parsed.windowId || !parsed.bounds || parsed.bounds.width <= 0 || parsed.bounds.height <= 0) {
+      throw new AppError('CU_TARGET_INVALID', 'Target resolver did not return a concrete on-screen window');
+    }
     const expiresMs = Date.now() + input.maxMinutes * 60_000;
-    this.lease = { projectId: input.projectId, targetName: input.targetName, expiresAt: expiresMs, startedAt: new Date().toISOString() };
+    const name = parsed.name || input.targetName;
+    this.lease = { projectId: input.projectId, targetName: name, pid: parsed.pid, windowId: parsed.windowId, bounds: parsed.bounds, expiresAt: expiresMs, startedAt: new Date().toISOString() };
     this.actionLog = [];
-    return { projectId: input.projectId, targetName: input.targetName, expiresAt: new Date(expiresMs).toISOString(), startedAt: this.lease.startedAt };
+    return this.getLease()!;
   }
 
-  getLease(): { projectId: string; targetName: string; expiresAt: string; startedAt: string; active: boolean } | null {
+  getLease(): { projectId: string; targetName: string; pid: number; windowId: number; bounds: CuBounds; expiresAt: string; startedAt: string; active: boolean } | null {
     if (!this.lease) return null;
     if (this.lease.expiresAt <= Date.now()) {
       this.lease = null;
       return null;
     }
-    return { projectId: this.lease.projectId, targetName: this.lease.targetName, expiresAt: new Date(this.lease.expiresAt).toISOString(), startedAt: this.lease.startedAt, active: true };
+    return {
+      projectId: this.lease.projectId,
+      targetName: this.lease.targetName,
+      pid: this.lease.pid,
+      windowId: this.lease.windowId,
+      bounds: this.lease.bounds,
+      expiresAt: new Date(this.lease.expiresAt).toISOString(),
+      startedAt: this.lease.startedAt,
+      active: true,
+    };
   }
 
   stopLease(): void {
@@ -74,42 +115,56 @@ export class ComputerUseBridge {
   }
 
   async executeStep(action: 'screenshot' | 'move' | 'click' | 'type' | 'key', params: { x?: number; y?: number; text?: string; button?: 'left' | 'right'; key?: string }, outDir: string): Promise<{ ok: boolean; outputPath?: string; message: string }> {
-    if (!this.getLease()) throw new AppError('CU_LEASE_REQUIRED', 'No active Computer Use lease; start one explicitly first');
+    const lease = this.getLease();
+    if (!lease) throw new AppError('CU_LEASE_REQUIRED', 'No active Computer Use lease; start one explicitly first');
     const st = await this.status();
     if (!st.accessibility && action !== 'screenshot') throw new AppError('CU_ACCESSIBILITY_DENIED', 'macOS Accessibility permission not granted');
     if (action === 'screenshot' && !st.screenRecording) throw new AppError('CU_SCREEN_DENIED', 'macOS Screen Recording permission not granted');
 
-    let args: string[];
+    const wid = String(lease.windowId);
     switch (action) {
-      case 'screenshot':
+      case 'screenshot': {
         fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
-        const out = `${outDir}/cu-${Date.now()}.png`;
-        args = ['screenshot', '--out', out];
-        await runCuHelper(this.helperPath, args);
-        this.log(action, out);
-        return { ok: fs.existsSync(out), outputPath: out, message: out };
-      case 'move':
+        const out = `${outDir}/cu-${Date.now()}-${lease.windowId}.png`;
+        const r = await runCuHelper(this.helperPath, ['screenshot', '--out', out, '--window-id', wid]);
+        assertHelperOk(r, 'Window screenshot');
+        if (!fs.existsSync(out)) throw new AppError('CU_SCREENSHOT_MISSING', 'Helper exited 0 but screenshot file was not created');
+        this.log(action, `Window ${wid} captured`);
+        return { ok: true, outputPath: out, message: out };
+      }
+      case 'move': {
         if (!Number.isFinite(params.x) || !Number.isFinite(params.y)) throw new AppError('INVALID_COORD', 'x and y required');
-        await runCuHelper(this.helperPath, ['move', String(Math.round(params.x!)), String(Math.round(params.y!))]);
-        this.log(action, `${Math.round(params.x!)},${Math.round(params.y!)}`);
-        return { ok: true, message: 'Moved pointer' };
-      case 'click':
+        const x = String(Math.round(params.x!));
+        const y = String(Math.round(params.y!));
+        const r = await runCuHelper(this.helperPath, ['move', '--window-id', wid, '--x', x, '--y', y]);
+        assertHelperOk(r, 'Move pointer');
+        this.log(action, `${x},${y} in window ${wid}`);
+        return { ok: true, message: 'Moved pointer inside leased window' };
+      }
+      case 'click': {
         if (!Number.isFinite(params.x) || !Number.isFinite(params.y)) throw new AppError('INVALID_COORD', 'x and y required');
-        await runCuHelper(this.helperPath, ['click', String(Math.round(params.x!)), String(Math.round(params.y!)), params.button ?? 'left']);
-        this.log(action, `${Math.round(params.x!)},${Math.round(params.y!)} ${params.button ?? 'left'}`);
-        return { ok: true, message: 'Clicked' };
+        const x = String(Math.round(params.x!));
+        const y = String(Math.round(params.y!));
+        const r = await runCuHelper(this.helperPath, ['click', '--window-id', wid, '--x', x, '--y', y, '--button', params.button ?? 'left']);
+        assertHelperOk(r, 'Click');
+        this.log(action, `click ${x},${y} (${params.button ?? 'left'}) in window ${wid}`);
+        return { ok: true, message: 'Clicked inside leased target window' };
+      }
       case 'type': {
         const text = (params.text ?? '').slice(0, 2000);
         if (!text) throw new AppError('INVALID_TEXT', 'Text required');
-        await runCuHelper(this.helperPath, ['type', text], 15000);
-        this.log(action, `Typed ${text.length} characters (content redacted)`);
+        const r = await runCuHelper(this.helperPath, ['type', '--window-id', wid, '--text', text], 15000);
+        assertHelperOk(r, 'Type text');
+        this.log(action, `Typed ${text.length} characters into window ${wid} (content redacted)`);
         return { ok: true, message: `Typed ${text.length} characters` };
       }
-      case 'key':
+      case 'key': {
         if (!params.key) throw new AppError('INVALID_KEY', 'Key name required');
-        await runCuHelper(this.helperPath, ['key', params.key]);
-        this.log(action, params.key);
+        const r = await runCuHelper(this.helperPath, ['key', '--window-id', wid, '--key', params.key]);
+        assertHelperOk(r, 'Key press');
+        this.log(action, `key ${params.key} in window ${wid}`);
         return { ok: true, message: `Pressed ${params.key}` };
+      }
     }
   }
 }

@@ -205,6 +205,9 @@ export class AcpProcess {
       child.on('error', (err) => {
         if (!settled) {
           settled = true;
+          inst.closed = true;
+          inst.rejectAllPending(err);
+          try { child.kill('SIGKILL'); } catch { /* ignore */ }
           reject(err);
         }
       });
@@ -235,7 +238,15 @@ export class AcpProcess {
           if (!settled) {
             settled = true;
             inst.expectedExit = true;
-            child.kill('SIGTERM');
+            inst.closed = true;
+            inst.rejectAllPending(err instanceof Error ? err : new Error(String(err)));
+            try { child.kill('SIGTERM'); } catch { /* ignore */ }
+            const killer = setTimeout(() => {
+              if (!child.killed || child.exitCode === null) {
+                try { child.kill('SIGKILL'); } catch { /* ignore */ }
+              }
+            }, 2000);
+            killer.unref();
             reject(err);
           }
         });

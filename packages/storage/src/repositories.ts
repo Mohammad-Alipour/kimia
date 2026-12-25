@@ -553,12 +553,14 @@ export class RepositoryStore {
     return this.db.get('SELECT * FROM engine_sessions WHERE id = ?', id);
   }
 
-  upsertEngineSession(input: { id: string; projectId: string; agentId: string; conversationId: string; cwd: string; externalSessionId?: string | null; engineVersion?: string | null; capabilities?: unknown; configOptions?: unknown; currentModeId?: string | null; state?: string }): void {
+  upsertEngineSession(input: { id: string; projectId: string; agentId: string; conversationId: string; cwd: string; additionalDirectories?: string[]; externalSessionId?: string | null; engineVersion?: string | null; capabilities?: unknown; configOptions?: unknown; currentModeId?: string | null; state?: string }): void {
     const existing = this.db.get('SELECT id, created_at FROM engine_sessions WHERE id = ?', input.id);
     const now = nowIso();
     if (existing) {
       this.db.run(
-        'UPDATE engine_sessions SET external_session_id=COALESCE(?, external_session_id), engine_version=COALESCE(?, engine_version), capabilities_json=COALESCE(?, capabilities_json), config_options_json=COALESCE(?, config_options_json), current_mode_id=COALESCE(?, current_mode_id), state=?, updated_at=? WHERE id=?',
+        'UPDATE engine_sessions SET cwd=?, additional_dirs_json=COALESCE(?, additional_dirs_json), external_session_id=COALESCE(?, external_session_id), engine_version=COALESCE(?, engine_version), capabilities_json=COALESCE(?, capabilities_json), config_options_json=COALESCE(?, config_options_json), current_mode_id=COALESCE(?, current_mode_id), state=?, updated_at=? WHERE id=?',
+        input.cwd,
+        input.additionalDirectories !== undefined ? JSON.stringify(input.additionalDirectories) : null,
         input.externalSessionId ?? null,
         input.engineVersion ?? null,
         input.capabilities !== undefined ? JSON.stringify(input.capabilities) : null,
@@ -570,13 +572,14 @@ export class RepositoryStore {
       );
     } else {
       this.db.run(
-        'INSERT INTO engine_sessions (id, project_id, agent_id, conversation_id, external_session_id, cwd, engine_version, capabilities_json, config_options_json, current_mode_id, state, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO engine_sessions (id, project_id, agent_id, conversation_id, external_session_id, cwd, additional_dirs_json, engine_version, capabilities_json, config_options_json, current_mode_id, state, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         input.id,
         input.projectId,
         input.agentId,
         input.conversationId,
         input.externalSessionId ?? null,
         input.cwd,
+        JSON.stringify(input.additionalDirectories ?? []),
         input.engineVersion ?? null,
         input.capabilities !== undefined ? JSON.stringify(input.capabilities) : null,
         input.configOptions !== undefined ? JSON.stringify(input.configOptions) : null,
@@ -1287,6 +1290,81 @@ export class RepositoryStore {
 
   deleteMcpServer(id: string): void {
     this.db.run('DELETE FROM mcp_servers WHERE id = ?', id);
+  }
+
+  putSecretBlob(ref: string, ciphertext: string): void {
+    const now = nowIso();
+    this.db.run(
+      'INSERT INTO secret_blobs (ref, ciphertext, created_at, updated_at) VALUES (?,?,?,?) ON CONFLICT(ref) DO UPDATE SET ciphertext=excluded.ciphertext, updated_at=excluded.updated_at',
+      ref,
+      ciphertext,
+      now,
+      now,
+    );
+  }
+
+  getSecretBlob(ref: string): string | null {
+    const r = this.db.get('SELECT ciphertext FROM secret_blobs WHERE ref = ?', ref);
+    return r ? String(r.ciphertext) : null;
+  }
+
+  deleteSecretBlob(ref: string): void {
+    this.db.run('DELETE FROM secret_blobs WHERE ref = ?', ref);
+  }
+
+  deleteSecretBlobsForRefs(refs: string[]): void {
+    for (const ref of refs) this.deleteSecretBlob(ref);
+  }
+
+  claimRoutineRun(input: {
+    routineId: string;
+    scheduledAt: string;
+    nextAt: string | null;
+    status: 'started' | 'skipped' | 'missed';
+    reason?: string | null;
+  }): { claimed: boolean; duplicate: boolean } {
+    return this.db.tx(() => {
+      const id = newId();
+      try {
+        this.db.run(
+          'INSERT INTO routine_runs (id, routine_id, scheduled_at, task_id, status, reason, created_at) VALUES (?,?,?,?,?,?,?)',
+          id,
+          input.routineId,
+          input.scheduledAt,
+          null,
+          input.status,
+          input.reason ?? null,
+          nowIso(),
+        );
+      } catch (err) {
+        if (String((err as Error).message).includes('UNIQUE constraint failed')) return { claimed: false, duplicate: true };
+        throw err;
+      }
+      if (input.status === 'started') {
+        this.db.run('UPDATE routines SET next_at = ?, last_status = ?, updated_at = ? WHERE id = ?', input.nextAt, 'started', nowIso(), input.routineId);
+      } else {
+        this.db.run('UPDATE routines SET next_at = ?, last_status = ?, updated_at = ? WHERE id = ?', input.nextAt, input.status, nowIso(), input.routineId);
+      }
+      return { claimed: true, duplicate: false };
+    });
+  }
+
+  attachRoutineRunTask(routineId: string, scheduledAt: string, taskId: string): void {
+    this.db.run('UPDATE routine_runs SET task_id = ? WHERE routine_id = ? AND scheduled_at = ?', taskId, routineId, scheduledAt);
+  }
+
+  failRoutineRunOccurrence(routineId: string, scheduledAt: string, reason: string): void {
+    this.db.run(
+      "UPDATE routine_runs SET status = 'failed', reason = ? WHERE routine_id = ? AND scheduled_at = ? AND status = 'started'",
+      reason.slice(0, 400),
+      routineId,
+      scheduledAt,
+    );
+    this.db.run("UPDATE routines SET last_status = 'failed', updated_at = ? WHERE id = ?", nowIso(), routineId);
+  }
+
+  setArtifactsTaskId(artifactIds: string[], taskId: string): void {
+    for (const id of artifactIds) this.db.run('UPDATE artifacts SET task_id = ? WHERE id = ?', taskId, id);
   }
 
   recordSkillInstall(input: { skillName: string; scope: string; projectId?: string | null; targetPath: string }): void {

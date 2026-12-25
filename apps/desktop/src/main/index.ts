@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Orchestrator } from '@kimi-bot/core';
 import { BrowserWorkspace } from './browser.js';
 import { registerIpcHandlers } from './ipc.js';
+import { createElectronSecretCipher } from './secrets.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..', '..');
@@ -266,6 +267,7 @@ async function createWindow(): Promise<BrowserWindow> {
     orch?.turnEngine.emitStream(input);
   });
   orch.setBrowserBridge(browser);
+  browser.setSafetyHooks({ isEmergencyStopped: () => Boolean(orch!.store.getKv('security.emergencyStopped', false)) });
 
   mainWindow.on('close', (event) => {
     if (!isQuittingExplicitly) {
@@ -307,6 +309,7 @@ if (!gotLock) {
       gatewayScriptPath: gatewayScriptPath(),
       ptyHelperPath: path.join(nDir, 'kb-pty'),
       cuHelperPath: path.join(nDir, 'kb-cu-helper'),
+      secretCipher: createElectronSecretCipher(),
     });
 
     orch.setNotifyListener(({ title, body, kind }) => {

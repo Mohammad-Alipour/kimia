@@ -32,6 +32,7 @@ import {
   getRepoDiff,
   inspectGitRepo,
   listBranches,
+  listRegisteredWorktreePaths,
   pushAndCreateDraftPr,
   removeGitWorktree,
   resolveRelativeInRoot,
@@ -41,6 +42,15 @@ import { TurnEngine } from './turn-engine.js';
 import { assertTaskTransition, parseMentions, wouldCreateDependencyCycle } from './policy.js';
 import { GatewayBridgeServer, type GatewayIdentity } from './gateway.js';
 import { RoutineScheduler, nextCronAfter, previewCronRuns, validateCronAndTimezone } from './routines.js';
+import type { SecretCipher } from './secrets.js';
+import {
+  collectPlaintextSecrets,
+  extractSecretRefs,
+  publicMcpServer,
+  redactSecretsInText,
+  resolveMcpTransportSecrets,
+  sealMcpTransportForStorage,
+} from './mcp-secrets.js';
 import {
   createBackupFile,
   dryRunRestore,
@@ -57,6 +67,7 @@ export interface BrowserBridge {
     requestApproval: (info: { title: string; description: string; argumentsSummary: string; scope: string }) => Promise<boolean>,
   ): Promise<{ text: string; isError?: boolean }>;
   replayWorkflow(tabId: string, steps: Array<Record<string, unknown>>): Promise<{ ok: boolean; log: string[] }>;
+  stopAllAgentLeases?(): void;
 }
 
 const TERMINALISH_STATUSES: readonly TaskStatus[] = ['NEEDS_REVIEW', 'COMPLETED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'RATE_LIMITED'];
@@ -69,6 +80,7 @@ export class Orchestrator {
   readonly skills: SkillsManager;
   readonly routines: RoutineScheduler;
   readonly cu: ComputerUseBridge;
+  private readonly secretCipher?: SecretCipher;
 
   readonly appDataDir: string;
   readonly appVersion: string;
@@ -76,6 +88,7 @@ export class Orchestrator {
   private notifyListener: ((input: { title: string; body: string; kind: 'approval' | 'complete' | 'auth' }) => void) | null = null;
   private taskOriginConversation = new Map<string, string>();
   private fanoutCounts = new Map<string, number>();
+  private routineDeadlines = new Map<string, { timer: NodeJS.Timeout; routineId: string; startedAtMs: number; maxRunMinutes: number }>();
   private closed = false;
 
   constructor(opts: {
@@ -85,8 +98,10 @@ export class Orchestrator {
     ptyHelperPath: string | null;
     cuHelperPath: string;
     dbFilePath?: string;
+    secretCipher?: SecretCipher;
   }) {
     this.appDataDir = opts.appDataDir;
+    this.secretCipher = opts.secretCipher;
     this.appVersion = opts.appVersion;
     fs.mkdirSync(this.appDataDir, { recursive: true, mode: 0o700 });
     this.db = new AppDatabase(opts.dbFilePath ?? path.join(this.appDataDir, 'kimi-bot.sqlite'));
@@ -101,6 +116,24 @@ export class Orchestrator {
 
     this.gateway = new GatewayBridgeServer(path.join(this.appDataDir, 'run'));
     this.gateway.onToolCall((identity, toolName, args) => this.executeGatewayTool(identity, toolName, args));
+    this.gateway.setToolAuthorizer((identity, toolName) => {
+      if (this.closed) return { ok: false, reason: 'Gateway is shutting down.' };
+      if (this.store.getKv('security.emergencyStopped', false)) return { ok: false, reason: 'Emergency Stop is active; teammate gateway tools are disabled.' };
+      const agent = this.store.getAgent(identity.agentId);
+      if (!agent || agent.archivedAt || agent.projectId !== identity.projectId) {
+        return { ok: false, reason: 'Agent scope is revoked, archived or belongs to another project.' };
+      }
+      const project = this.store.getProject(identity.projectId);
+      if (!project || project.archivedAt) return { ok: false, reason: 'Project is archived or deleted.' };
+      const row = this.store.getEngineSessionById(identity.engineSessionKey);
+      if (row && (String(row.agent_id) !== identity.agentId || String(row.project_id) !== identity.projectId)) {
+        return { ok: false, reason: 'Gateway token session binding mismatch.' };
+      }
+      if (!identity.enabledTools.includes(toolName) || !this.enabledGatewayToolsForAgent(agent).includes(toolName)) {
+        return { ok: false, reason: `Tool '${toolName}' is disabled in this agent's current or session scope.` };
+      }
+      return { ok: true };
+    });
 
     this.turnEngine = new TurnEngine(this.store, this.appDataDir, opts.gatewayScriptPath, opts.ptyHelperPath, {
       isEmergencyStopped: () => Boolean(this.store.getKv('security.emergencyStopped', false)),
@@ -145,6 +178,7 @@ export class Orchestrator {
       onTaskSettled: (taskId, outcome) => this.handleTaskSettled(taskId, outcome),
       onEngineStatusChanged: () => undefined,
       onNotify: (input) => this.notifyListener?.(input),
+      resolveMcpTransport: (transport) => resolveMcpTransportSecrets(transport, this.store, this.secretCipher),
       onAudit: (input) => {
         const ev = this.store.addAudit(input);
         this.turnEngine.emitStream({ kind: 'audit_event', projectId: ev.projectId, data: ev });
@@ -153,7 +187,7 @@ export class Orchestrator {
 
     this.routines = new RoutineScheduler(
       this.store,
-      async (routine) => this.runRoutineTask(routine, false),
+      async (routine, scheduledAt) => this.runRoutineTask(routine, false, scheduledAt),
       (routine, _at, reason) => {
         this.turnEngine.emitStream({ kind: 'routine_upsert', projectId: routine.projectId, data: this.store.getRoutine(routine.id) });
         this.store.setKv(`routine.lastMissed.${routine.id}`, { at: nowIso(), reason });
@@ -322,42 +356,63 @@ export class Orchestrator {
     return { ...info, branches };
   }
 
-  private resolveRepoCwd(repoId: string, cwd?: string, worktreeId?: string): string {
+  private async resolveRepoCwd(repoId: string, cwd?: string, worktreeId?: string): Promise<{ path: string; branch: string | null; worktreeId: string | null }> {
     const repo = this.store.getRepo(repoId);
     if (!repo) throw new AppError('NOT_FOUND', 'Repository not found');
     if (worktreeId) {
       const wt = this.store.getWorktree(worktreeId);
       if (!wt || wt.repoId !== repoId) throw new AppError('SCOPE_VIOLATION', 'Worktree does not belong to this repository');
-      return canonicalExisting(wt.path);
+      if (!fs.existsSync(wt.path)) throw new AppError('WORKTREE_MISSING', 'Selected worktree directory no longer exists; refusing to fall back to main checkout');
+      const canonicalWt = canonicalExisting(wt.path);
+      const registered = await listRegisteredWorktreePaths(repo.canonicalPath);
+      if (!registered.includes(canonicalWt)) {
+        throw new AppError('WORKTREE_UNREGISTERED', 'Selected worktree is not a registered git worktree of this repository');
+      }
+      if (cwd && canonicalExisting(cwd) !== canonicalWt) {
+        throw new AppError('SCOPE_VIOLATION', 'cwd and worktreeId refer to different directories');
+      }
+      const info = await inspectGitRepo(canonicalWt);
+      return { path: canonicalWt, branch: info.branch ?? wt.branch, worktreeId: wt.id };
     }
-    if (cwd) return canonicalExisting(assertWithinScope(cwd, [repo.canonicalPath]));
-    return repo.canonicalPath;
+    if (cwd) {
+      const target = canonicalExisting(cwd);
+      assertWithinScope(target, [repo.canonicalPath]);
+      return { path: target, branch: (await inspectGitRepo(target)).branch, worktreeId: null };
+    }
+    // Explicit main-checkout default only when neither worktreeId nor cwd was supplied.
+    const canonicalMain = canonicalExisting(repo.canonicalPath);
+    return { path: canonicalMain, branch: (await inspectGitRepo(canonicalMain)).branch ?? repo.branch, worktreeId: null };
   }
 
   async repoDiff(input: { repoId: string; cwd?: string; baseRef?: string; worktreeId?: string }) {
-    const cwd = this.resolveRepoCwd(input.repoId, input.cwd, input.worktreeId);
+    const target = await this.resolveRepoCwd(input.repoId, input.cwd, input.worktreeId);
+    const cwd = target.path;
     const status = await inspectGitRepo(cwd);
     const d = await getRepoDiff(cwd, input.baseRef);
-    return { cwd, branch: status.branch, dirty: status.dirty, statusSummary: status.statusSummary, changedFiles: status.changedFiles, ...d };
+    const repo = this.store.getRepo(input.repoId);
+    return { cwd, branch: status.branch, remoteUrl: repo?.remoteUrl ?? status.remoteUrl, worktreeId: target.worktreeId, dirty: status.dirty, statusSummary: status.statusSummary, changedFiles: status.changedFiles, ...d };
   }
 
-  async repoCommit(input: { repoId: string; cwd?: string; message: string; includeAllTracked: boolean; confirmed: true }) {
+  async repoCommit(input: { repoId: string; cwd?: string; worktreeId?: string; message: string; includeAllTracked: boolean; confirmed: true }) {
     if (input.confirmed !== true) throw new AppError('CONFIRMATION_REQUIRED', 'Commit requires explicit confirmation');
-    const cwd = this.resolveRepoCwd(input.repoId, input.cwd);
+    const target = await this.resolveRepoCwd(input.repoId, input.cwd, input.worktreeId);
+    const cwd = target.path;
     const res = await commitInDir(cwd, input.message, input.includeAllTracked);
-    this.store.addAudit({ projectId: this.store.getRepo(input.repoId)?.projectId ?? null, actionClass: 'git_commit', target: cwd, outcome: res.commit.slice(0, 12) });
-    return res;
+    this.store.addAudit({ projectId: this.store.getRepo(input.repoId)?.projectId ?? null, actionClass: 'git_commit', target: cwd, outcome: res.commit.slice(0, 12), metadata: { branch: target.branch, worktreeId: target.worktreeId } });
+    return { ...res, cwd, branch: target.branch, worktreeId: target.worktreeId };
   }
 
-  async repoCreateDraftPr(input: { repoId: string; cwd?: string; title: string; body: string; base?: string; confirmed: true }) {
+  async repoCreateDraftPr(input: { repoId: string; cwd?: string; worktreeId?: string; title: string; body: string; base?: string; confirmed: true }) {
     if (input.confirmed !== true) throw new AppError('CONFIRMATION_REQUIRED', 'Draft PR creation requires explicit confirmation');
     const repo = this.store.getRepo(input.repoId);
     if (!repo) throw new AppError('NOT_FOUND', 'Repository not found');
     if (!repo.remoteUrl) throw new AppError('NO_REMOTE', 'Repository has no origin remote configured');
-    const cwd = this.resolveRepoCwd(input.repoId, input.cwd);
-    const res = await pushAndCreateDraftPr(cwd, input.title, input.body, input.base);
-    this.store.addAudit({ projectId: repo.projectId, actionClass: 'git_push_draft_pr', target: cwd, outcome: res.prUrl });
-    return res;
+    const target = await this.resolveRepoCwd(input.repoId, input.cwd, input.worktreeId);
+    const cwd = target.path;
+    const defaultBranch = repo.defaultRef ? repo.defaultRef.replace(/^origin\//, '') : undefined;
+    const res = await pushAndCreateDraftPr(cwd, input.title, input.body, input.base, defaultBranch);
+    this.store.addAudit({ projectId: repo.projectId, actionClass: 'git_push_draft_pr', target: cwd, outcome: res.prUrl, metadata: { branch: res.branch, worktreeId: target.worktreeId } });
+    return { ...res, cwd, worktreeId: target.worktreeId };
   }
 
   worktreeList(opts?: { repoId?: string; projectId?: string }) {
@@ -511,6 +566,10 @@ ${input.description}`;
     const cur = this.store.getAgent(input.agentId);
     if (!cur) throw new AppError('NOT_FOUND', 'Agent not found');
     const p = input.patch;
+    const nextScope = p.scope ? AgentScopeSchema.parse({ ...cur.scope, ...p.scope }) : cur.scope;
+    const nextToolSettings = p.toolSettings ? ToolSettingsSchema.parse({ ...cur.toolSettings, ...p.toolSettings }) : cur.toolSettings;
+    const scopeChanged = JSON.stringify(nextScope) !== JSON.stringify(cur.scope);
+    const mcpAllowedChanged = JSON.stringify(nextToolSettings.allowedMcpServerIds) !== JSON.stringify(cur.toolSettings.allowedMcpServerIds);
     const modePref = p.modePref === undefined ? cur.modePref : p.modePref && ['default', 'plan'].includes(p.modePref) ? p.modePref : null;
     this.store.updateAgent(cur.id, {
       name: p.name,
@@ -522,9 +581,16 @@ ${input.description}`;
       modePref,
       pinned: p.pinned,
       archivedAt: p.archived === undefined ? cur.archivedAt : p.archived ? nowIso() : null,
-      scope: p.scope ? AgentScopeSchema.parse({ ...cur.scope, ...p.scope }) : undefined,
-      toolSettings: p.toolSettings ? ToolSettingsSchema.parse({ ...cur.toolSettings, ...p.toolSettings }) : undefined,
+      scope: p.scope ? nextScope : undefined,
+      toolSettings: p.toolSettings ? nextToolSettings : undefined,
     });
+    if (scopeChanged || mcpAllowedChanged) {
+      // Immediately invalidate existing gateway tokens and close live sessions so stale scope/MCP tools cannot be used.
+      this.gateway.revokeForAgent(cur.id);
+      void this.turnEngine.closeSessionsForAgent(cur.id).then(() => {
+        this.turnEngine.emitStream({ kind: 'run_event', data: { type: 'sessions_reloaded_for_scope', agentId: cur.id } });
+      }).catch(() => undefined);
+    }
     return this.decorateAgents(cur.projectId).find((a) => a.id === cur.id)!;
   }
 
@@ -599,6 +665,8 @@ ${input.description}`;
     const project = this.store.getProject(conv.projectId);
     if (!project) throw new AppError('NOT_FOUND', 'Project not found');
     if (!input.text.trim() && input.attachmentIds.length === 0) throw new AppError('EMPTY_MESSAGE', 'Message text cannot be empty');
+    const validatedAtt = this.resolveValidatedAttachments(project.id, input.attachmentIds);
+    const promptWithAttachments = validatedAtt.contextText ? `${input.text.trim() || 'Review the attached file(s).'}\n\n${validatedAtt.contextText}` : input.text;
 
     // Idempotency check before any side effects
     const res = this.store.insertMessage({
@@ -660,11 +728,12 @@ ${input.description}`;
         const t = await this.taskCreate({
           projectId: project.id,
           agentId: aid,
-          brief: input.text,
+          brief: promptWithAttachments,
           priority: 50,
           dependsOnIds: [],
           useWorktree: false,
           conversationId: conv.id,
+          attachmentIds: input.attachmentIds,
         });
         taskIds.push(t.id);
       } else {
@@ -673,7 +742,7 @@ ${input.description}`;
           conversationId: conv.id,
           agentId: aid,
           projectId: project.id,
-          text: input.text,
+          text: promptWithAttachments,
           attachmentBlocks: attachmentBlocks.length ? attachmentBlocks : undefined,
           taskId: null,
           priority: 50,
@@ -725,8 +794,9 @@ ${input.description}`;
       ? 'Delegate to these specialists in parallel using delegate_task calls so they run concurrently within concurrency limits, then gather their results and summarize a unified outcome.'
       : 'Delegate to these specialists sequentially (wait for each result before delegating the next) and summarize the combined outcome.';
     const directive = `User delegation request:\n${input.brief}\n\nDelegate real subtasks to: ${names.join(', ')}. ${modeLine} Verify reported results and reference task IDs in your final summary.`;
-    this.store.updateAgent(coord.id, {
-      scope: AgentScopeSchema.parse({ ...coord.scope, allowDelegation: true, maxDelegationDepth: Math.max(2, coord.scope.maxDelegationDepth) }),
+    this.agentUpdate({
+      agentId: coord.id,
+      patch: { scope: { allowDelegation: true, maxDelegationDepth: Math.max(2, coord.scope.maxDelegationDepth) } },
     });
     const msg = this.store.insertMessage({
       conversationId: conv.id,
@@ -793,6 +863,7 @@ ${input.description}`;
     conversationId?: string | null;
     clientRequestId?: string | null;
     depth?: number;
+    attachmentIds?: string[];
   }): Promise<Task> {
     const project = this.store.getProject(input.projectId);
     if (!project) throw new AppError('NOT_FOUND', 'Project not found');
@@ -848,6 +919,8 @@ ${input.description}`;
     }
 
     const status: TaskStatus = depsMet ? 'QUEUED' : 'WAITING_FOR_DEPENDENCY';
+    const attIds = input.attachmentIds ?? [];
+    if (attIds.length) this.resolveValidatedAttachments(project.id, attIds);
     const task = this.store.createTask({
       id: taskId,
       projectId: project.id,
@@ -866,6 +939,7 @@ ${input.description}`;
       dependsOnIds: input.dependsOnIds,
     });
     this.emitTask(task);
+    if (attIds.length) this.store.setArtifactsTaskId(attIds, task.id);
 
     if (depsMet) {
       this.turnEngine.enqueueJob({
@@ -873,10 +947,12 @@ ${input.description}`;
         conversationId: convId!,
         agentId: task.agentId,
         projectId: project.id,
-        text: task.brief,
+        text: this.taskBriefWithAttachments(task),
+        attachmentBlocks: this.attachmentBlocksForTask(task.id),
         taskId: task.id,
         priority: task.priority,
         groupMode: false,
+        childLane: task.depth > 0 || Boolean(task.parentId),
       });
     }
     this.pumpBlockedTasks();
@@ -921,10 +997,12 @@ ${input.description}`;
       conversationId: updated.conversationId ?? this.ensureTaskConversation(updated),
       agentId: updated.agentId,
       projectId: updated.projectId,
-      text: updated.brief,
+      text: this.taskBriefWithAttachments(updated),
+      attachmentBlocks: this.attachmentBlocksForTask(updated.id),
       taskId: updated.id,
       priority: updated.priority,
       groupMode: false,
+      childLane: updated.depth > 0 || Boolean(updated.parentId),
     });
     return updated;
   }
@@ -984,10 +1062,12 @@ ${input.description}`;
             conversationId: upd.conversationId ?? this.ensureTaskConversation(upd),
             agentId: upd.agentId,
             projectId: upd.projectId,
-            text: upd.brief,
+            text: this.taskBriefWithAttachments(upd),
+            attachmentBlocks: this.attachmentBlocksForTask(upd.id),
             taskId: upd.id,
             priority: upd.priority,
             groupMode: false,
+            childLane: upd.depth > 0 || Boolean(upd.parentId),
           });
         }
       }
@@ -995,6 +1075,8 @@ ${input.description}`;
   }
 
   private handleTaskSettled(taskId: string, outcome: { status: 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'rate_limited'; stopReason: string | null; resultSummary: string | null; error: string | null }): void {
+    const dl = this.routineDeadlines.get(taskId);
+    if (dl) { clearTimeout(dl.timer); this.routineDeadlines.delete(taskId); }
     const t = this.store.getTask(taskId);
     if (!t) return;
     // Persist routine run outcome if this task came from a routine
@@ -1010,7 +1092,7 @@ ${input.description}`;
     if (cur.status === 'NEEDS_REVIEW') {
       this.postParentReceipt(cur, 'NEEDS_REVIEW');
       this.notifyListener?.({ title: 'Task ready for review', body: cur.brief.slice(0, 120), kind: 'complete' });
-    } else if (['FAILED', 'INTERRUPTED'].includes(cur.status)) {
+    } else if (['FAILED', 'INTERRUPTED', 'CANCELLED'].includes(cur.status)) {
       this.postParentReceipt(cur, cur.status);
     }
     if (cur.status !== 'COMPLETED') {
@@ -1067,6 +1149,11 @@ ${input.description}`;
 
   async securityEmergencyStop(input?: { reason?: string }) {
     this.store.setKv('security.emergencyStopped', true);
+    this.gateway.revokeAll();
+    this.cu.stopLease();
+    this.browserBridge?.stopAllAgentLeases?.();
+    for (const dl of this.routineDeadlines.values()) clearTimeout(dl.timer);
+    this.routineDeadlines.clear();
     await this.turnEngine.cancelAllForEmergencyStop();
     this.routines.stop();
     this.cu.stopLease();
@@ -1224,14 +1311,23 @@ ${input.description}`;
   async routineRunNow(input: { routineId: string }) {
     const r = this.store.getRoutine(input.routineId);
     if (!r) throw new AppError('NOT_FOUND', 'Routine not found');
-    const taskId = await this.runRoutineTask(r, true);
-    const updated = this.store.getRoutine(r.id)!;
-    this.turnEngine.emitStream({ kind: 'routine_upsert', projectId: r.projectId, data: updated });
-    return { routine: updated, taskId };
+    const scheduledAt = new Date().toISOString();
+    const claim = this.store.claimRoutineRun({ routineId: r.id, scheduledAt, nextAt: r.nextAt, status: 'started' });
+    if (!claim.claimed) throw new AppError('ROUTINE_DUPLICATE_CLAIM', 'Manual routine run collided with an existing claim; retry in a moment');
+    try {
+      const taskId = await this.runRoutineTask(r, true, scheduledAt);
+      this.store.attachRoutineRunTask(r.id, scheduledAt, taskId);
+      this.store.updateRoutine(r.id, { lastRunAt: nowIso(), lastStatus: 'started' });
+      const updated = this.store.getRoutine(r.id)!;
+      this.turnEngine.emitStream({ kind: 'routine_upsert', projectId: r.projectId, data: updated });
+      return { routine: updated, taskId };
+    } catch (err) {
+      this.store.failRoutineRunOccurrence(r.id, scheduledAt, (err as Error).message || String(err));
+      throw err;
+    }
   }
 
-  private async runRoutineTask(routine: import('@kimi-bot/protocol').Routine, manual: boolean): Promise<string> {
-    const scheduledAt = manual ? new Date().toISOString() : routine.nextAt ?? new Date().toISOString();
+  private async runRoutineTask(routine: import('@kimi-bot/protocol').Routine, _manual: boolean, _scheduledAt?: string): Promise<string> {
     const t = await this.taskCreate({
       projectId: routine.projectId,
       agentId: routine.agentId,
@@ -1240,14 +1336,45 @@ ${input.description}`;
       dependsOnIds: [],
       useWorktree: false,
     });
-    // Link routine_runs to task immediately so onTaskSettled can update its status.
-    this.store.db.run('UPDATE routine_runs SET task_id = ? WHERE routine_id = ? AND scheduled_at = ?', t.id, routine.id, scheduledAt);
-    if (manual) {
-      this.store.recordRoutineRun({ routineId: routine.id, scheduledAt, taskId: t.id, status: 'started' });
-      this.store.db.run('UPDATE routine_runs SET task_id = ? WHERE routine_id = ? AND scheduled_at = ?', t.id, routine.id, scheduledAt);
-      this.store.updateRoutine(routine.id, { lastRunAt: nowIso(), lastStatus: 'started' });
-    }
+    this.scheduleRoutineDeadline(t.id, routine.id, routine.maxRunMinutes, Date.now());
     return t.id;
+  }
+
+  private scheduleRoutineDeadline(taskId: string, routineId: string, maxRunMinutes: number, startedAtMs: number): void {
+    const prev = this.routineDeadlines.get(taskId);
+    if (prev) clearTimeout(prev.timer);
+    const timer = setTimeout(() => {
+      void this.checkRoutineDeadline(taskId);
+    }, maxRunMinutes * 60_000);
+    timer.unref?.();
+    this.routineDeadlines.set(taskId, { timer, routineId, startedAtMs, maxRunMinutes });
+  }
+
+  async checkRoutineDeadline(taskId: string, nowMs = Date.now()): Promise<boolean> {
+    const dl = this.routineDeadlines.get(taskId);
+    if (!dl) return false;
+    if (nowMs - dl.startedAtMs < dl.maxRunMinutes * 60_000) return false;
+    clearTimeout(dl.timer);
+    this.routineDeadlines.delete(taskId);
+    const t = this.store.getTask(taskId);
+    if (!t || ['COMPLETED', 'CANCELLED', 'FAILED', 'NEEDS_REVIEW', 'INTERRUPTED', 'RATE_LIMITED'].includes(t.status)) return false;
+
+    if (t.conversationId) {
+      await this.turnEngine.conversationCancel({ conversationId: t.conversationId, agentId: t.agentId }).catch(() => undefined);
+    }
+    const fresh = this.store.getTask(taskId)!;
+    const reason = `Routine exceeded maxRunMinutes (${dl.maxRunMinutes}); run timed out`;
+    if (!['CANCELLED', 'INTERRUPTED', 'FAILED', 'COMPLETED'].includes(fresh.status)) {
+      try {
+        const updated = this.store.updateTask(fresh.id, { status: 'INTERRUPTED', error: reason, finishedAt: nowIso() });
+        this.emitTask(updated);
+      } catch { /* ignore transition race */ }
+    }
+    this.store.completeRoutineRunByTask(taskId, 'cancelled', reason);
+    const r = this.store.getRoutine(dl.routineId);
+    if (r) this.turnEngine.emitStream({ kind: 'routine_upsert', projectId: r.projectId, data: this.store.getRoutine(r.id) });
+    this.turnEngine.addNoticeMessage(fresh.conversationId ?? this.ensureTaskConversation(fresh), reason, { type: 'routine_max_run_minutes', taskId: fresh.id });
+    return true;
   }
 
   routineRunsList(opts?: { routineId?: string; limit?: number }) {
@@ -1358,7 +1485,7 @@ ${input.description}`;
   }
 
   mcpList(opts?: { projectId?: string }) {
-    return this.store.listMcpServers(opts?.projectId);
+    return this.store.listMcpServers(opts?.projectId).map(publicMcpServer);
   }
 
   mcpUpsert(input: { id?: string; name: string; scope: 'project' | 'global'; projectId?: string | null; transport: McpTransport }) {
@@ -1372,14 +1499,17 @@ ${input.description}`;
     }
 
     const existing = input.id ? this.store.getMcpServer(input.id) : null;
-    const transportChanged = existing ? JSON.stringify(existing.transport) !== JSON.stringify(input.transport) : true;
+    const sealedTransport = sealMcpTransportForStorage({ transport: input.transport, previous: existing?.transport ?? null, store: this.store, cipher: this.secretCipher });
+    const nextPlain = resolveMcpTransportSecrets(sealedTransport, this.store, this.secretCipher);
+    const prevPlain = existing ? resolveMcpTransportSecrets(existing.transport, this.store, this.secretCipher) : null;
+    const transportChanged = prevPlain ? JSON.stringify(sortTransportMaps(prevPlain)) !== JSON.stringify(sortTransportMaps(nextPlain)) : true;
     const def = {
       id: existing?.id ?? input.id ?? newId(),
       name: input.name.trim().slice(0, 100),
       scope: input.scope,
       projectId: input.scope === 'global' ? null : input.projectId ?? null,
-      transport: input.transport,
-      // Any transport edit revokes trust until tested and explicitly approved again.
+      transport: sealedTransport,
+      // Any transport or secret edit revokes trust until tested and explicitly approved again.
       enabled: !existing || transportChanged ? false : existing.enabled,
       trusted: !existing || transportChanged ? false : existing.trusted,
       lastStatus: !existing || transportChanged ? ('never-tested' as const) : existing.lastStatus,
@@ -1387,19 +1517,29 @@ ${input.description}`;
       tools: !existing || transportChanged ? [] : existing.tools,
     };
     const saved = this.store.upsertMcpServer(def);
-    this.turnEngine.emitStream({ kind: 'mcp_upsert', projectId: saved.projectId, data: saved });
-    return saved;
+    if (existing && transportChanged) this.revokeLiveMcpSessions(saved.projectId);
+    const pub = publicMcpServer(saved);
+    this.turnEngine.emitStream({ kind: 'mcp_upsert', projectId: saved.projectId, data: pub });
+    return pub;
   }
 
   mcpDelete(input: { mcpId: string }) {
-    this.store.deleteMcpServer(input.mcpId);
+    const existing = this.store.getMcpServer(input.mcpId);
+    if (existing) {
+      this.store.deleteSecretBlobsForRefs(extractSecretRefs(existing.transport));
+      this.store.deleteMcpServer(input.mcpId);
+      this.revokeLiveMcpSessions(existing.projectId);
+    }
     return { deleted: true };
   }
 
   async mcpTest(input: { mcpId: string }) {
     const def = this.store.getMcpServer(input.mcpId);
     if (!def) throw new AppError('NOT_FOUND', 'MCP server definition not found');
-    const res = await testMcpConnection(def.transport);
+    const resolved = resolveMcpTransportSecrets(def.transport, this.store, this.secretCipher);
+    const secretVals = collectPlaintextSecrets(resolved);
+    const res = await testMcpConnection(resolved);
+    res.error = res.error ? redactSecretsInText(res.error, secretVals) : null;
     const updated = this.store.upsertMcpServer({
       ...def,
       lastStatus: res.ok ? 'ok' : 'failed',
@@ -1407,8 +1547,9 @@ ${input.description}`;
       tools: res.tools,
     });
     this.store.addAudit({ projectId: def.projectId, actionClass: 'mcp_connection_test', target: def.name, outcome: res.ok ? 'ok' : 'failed' });
-    this.turnEngine.emitStream({ kind: 'mcp_upsert', projectId: updated.projectId, data: updated });
-    return { server: updated, result: res };
+    const pub = publicMcpServer(updated);
+    this.turnEngine.emitStream({ kind: 'mcp_upsert', projectId: updated.projectId, data: pub });
+    return { server: pub, result: res };
   }
 
   mcpSetEnabled(input: { mcpId: string; enabled: boolean; trustConfirmed: boolean }) {
@@ -1419,9 +1560,21 @@ ${input.description}`;
       if (input.trustConfirmed !== true) throw new AppError('TRUST_CONFIRMATION_REQUIRED', 'Explicit trust confirmation is required to enable executable MCP code');
     }
     const updated = this.store.upsertMcpServer({ ...def, enabled: input.enabled, trusted: input.enabled ? true : def.trusted });
+    if (!input.enabled) this.revokeLiveMcpSessions(def.projectId);
     this.store.addAudit({ projectId: def.projectId, actionClass: 'mcp_enablement', target: def.name, outcome: input.enabled ? 'enabled' : 'disabled' });
-    this.turnEngine.emitStream({ kind: 'mcp_upsert', projectId: updated.projectId, data: updated });
-    return updated;
+    const pub = publicMcpServer(updated);
+    this.turnEngine.emitStream({ kind: 'mcp_upsert', projectId: updated.projectId, data: pub });
+    return pub;
+  }
+
+  private revokeLiveMcpSessions(projectId: string | null): void {
+    if (projectId) {
+      this.gateway.revokeForProject(projectId);
+      void this.turnEngine.closeSessionsForProject(projectId).catch(() => undefined);
+    } else {
+      this.gateway.revokeAll();
+      for (const p of this.store.listProjects(true)) void this.turnEngine.closeSessionsForProject(p.id).catch(() => undefined);
+    }
   }
 
   // ---------------------------------------------------------------- Browser & Terminal & CU & Files
@@ -1493,6 +1646,40 @@ ${input.description}`;
     if (!t) throw new AppError('TERMINAL_NOT_FOUND', 'User terminal not found');
     this.turnEngine.terminals.kill(input.terminalId);
     return { ok: true };
+  }
+
+  private resolveValidatedAttachments(projectId: string, attachmentIds: string[]) {
+    const artifacts: Artifact[] = [];
+    const blocks: ContentBlock[] = [];
+    const allowedRoot = path.join(canonicalExisting(this.appDataDir), 'attachments', projectId);
+    for (const id of attachmentIds) {
+      const art = this.store.getArtifact(id);
+      if (!art) throw new AppError('ATTACHMENT_INVALID', `Attachment '${id}' does not exist`);
+      if (art.projectId !== projectId) throw new AppError('SCOPE_VIOLATION', 'Attachment belongs to another project');
+      if (!art.canonicalPath || !fs.existsSync(art.canonicalPath)) throw new AppError('ATTACHMENT_FILE_MISSING', `Attachment file for '${art.name}' is missing on disk`);
+      const canonical = canonicalExisting(art.canonicalPath);
+      assertWithinScope(canonical, [allowedRoot]);
+      const st = fs.statSync(canonical);
+      if (!st.isFile()) throw new AppError('ATTACHMENT_INVALID', `Attachment '${art.name}' is not a regular file`);
+      artifacts.push(art);
+      blocks.push({ type: 'resource_link', uri: pathToFileURL(canonical).href, name: art.name, mimeType: art.contentType });
+    }
+    const contextText = artifacts.length
+      ? `Attached files (readable via workspace/attachment file tools):\n${artifacts.map((a) => `- ${canonicalExisting(a.canonicalPath)} (${a.contentType}, ${a.sizeBytes} bytes)`).join('\n')}`
+      : '';
+    return { artifacts, blocks, contextText };
+  }
+
+  private taskBriefWithAttachments(task: Task): string {
+    const arts = this.store.listArtifacts({ taskId: task.id }).filter((a) => a.provenance === 'user-attachment' && fs.existsSync(a.canonicalPath));
+    if (!arts.length) return task.brief;
+    return `${task.brief}\n\nAttached files (readable via workspace/attachment file tools):\n${arts.map((a) => `- ${a.canonicalPath} (${a.contentType}, ${a.sizeBytes} bytes)`).join('\n')}`;
+  }
+
+  private attachmentBlocksForTask(taskId: string): ContentBlock[] | undefined {
+    const arts = this.store.listArtifacts({ taskId }).filter((a) => a.provenance === 'user-attachment' && fs.existsSync(a.canonicalPath));
+    if (!arts.length) return undefined;
+    return arts.map((a) => ({ type: 'resource_link', uri: pathToFileURL(a.canonicalPath).href, name: a.name, mimeType: a.contentType }));
   }
 
   importAttachments(input: { projectId: string; conversationId?: string; paths: string[] }): Artifact[] {
@@ -1623,10 +1810,12 @@ ${input.description}`;
     return this.cuStatus();
   }
 
-  cuStartLease(input: { projectId: string; targetName: string; maxMinutes: number; confirmed: true }) {
+  async cuStartLease(input: { projectId: string; targetName: string; maxMinutes: number; confirmed: true }) {
     if (input.confirmed !== true) throw new AppError('CONFIRMATION_REQUIRED', 'Computer Use requires explicit consent');
-    const lease = this.cu.startLease(input);
-    this.store.addAudit({ projectId: input.projectId, actionClass: 'cu_lease_start', target: input.targetName, outcome: 'active' });
+    if (!this.store.getProject(input.projectId)) throw new AppError('NOT_FOUND', 'Project not found');
+    if (this.store.getKv('security.emergencyStopped', false)) throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop is active');
+    const lease = await this.cu.startLease(input);
+    this.store.addAudit({ projectId: input.projectId, actionClass: 'cu_lease_start', target: input.targetName, outcome: 'active', metadata: { pid: lease.pid, windowId: lease.windowId } });
     this.turnEngine.emitStream({ kind: 'cu_event', data: { type: 'lease_started', lease } });
     return lease;
   }
@@ -1655,7 +1844,8 @@ ${input.description}`;
       launchAtLogin: settings.launchAtLogin,
       activeRuns: this.turnEngine.activeJobSummaries().length,
       activeJobSummaries: this.turnEngine.activeJobSummaries(),
-      queuedJobs: 0,
+      queuedJobs: this.turnEngine.queuedJobCount(),
+      openingJobs: this.turnEngine.openingJobCount(),
       pendingApprovals: this.store.listApprovals({ status: 'pending' }).length,
       emergencyStopped: Boolean(this.store.getKv('security.emergencyStopped', false)),
       latestSeq: Number(this.store.db.get('SELECT COALESCE(MAX(seq),0) AS s FROM events')?.s ?? 0),
@@ -1698,62 +1888,105 @@ ${input.description}`;
   // ---------------------------------------------------------------- MCP gateway tool dispatcher
 
   async executeGatewayTool(identity: GatewayIdentity, toolName: string, args: Record<string, unknown>): Promise<{ text: string; isError?: boolean }> {
+    if (this.store.getKv('security.emergencyStopped', false)) return { text: 'Emergency Stop is active; teammate tools are disabled.', isError: true };
+    const liveAgent = this.store.getAgent(identity.agentId);
+    if (!liveAgent || liveAgent.archivedAt || liveAgent.projectId !== identity.projectId) {
+      return { text: 'Agent scope is revoked or invalid for this project.', isError: true };
+    }
+    if (!identity.enabledTools.includes(toolName) || !this.enabledGatewayToolsForAgent(liveAgent).includes(toolName)) {
+      return { text: `Tool '${toolName}' is disabled in your current or session agent scope.`, isError: true };
+    }
+    // Effective scope is the intersection of the session token grant and the current live DB scope (least privilege).
+    const liveScope = {
+      ...liveAgent.scope,
+      allowDelegation: identity.scope.allowDelegation && liveAgent.scope.allowDelegation,
+      allowBrowser: identity.scope.allowBrowser && liveAgent.scope.allowBrowser,
+      allowMemoryWrite: identity.scope.allowMemoryWrite && liveAgent.scope.allowMemoryWrite,
+      maxDelegationDepth: Math.min(identity.scope.maxDelegationDepth, liveAgent.scope.maxDelegationDepth),
+      maxFanOut: Math.min(identity.scope.maxFanOut, liveAgent.scope.maxFanOut),
+    };
+    const activeTurn = this.turnEngine.getActiveJobForSession(identity.engineSessionKey);
+    const curTaskId = activeTurn
+      ? activeTurn.taskId
+      : (identity.taskId && this.store.getTask(identity.taskId)?.agentId === identity.agentId ? identity.taskId : null);
+    const curTask = curTaskId ? this.store.getTask(curTaskId) : null;
+    const curDepth = curTask ? curTask.depth : (activeTurn ? 0 : identity.depth);
+    const budgetKey = `${identity.conversationId}:${identity.agentId}:${activeTurn?.jobId ?? 'manual'}`;
+
     switch (toolName) {
       case 'list_agents': {
         const agents = this.decorateAgents(identity.projectId).map((a) => ({ id: a.id, name: a.name, role: a.role, status: a.status }));
-        return { text: JSON.stringify({ agents, callerAgentId: identity.agentId, maxDelegationDepth: identity.scope.maxDelegationDepth, note: 'Cannot delegate to yourself or cross-project.' }) };
+        return { text: JSON.stringify({ agents, callerAgentId: identity.agentId, maxDelegationDepth: liveScope.maxDelegationDepth, note: 'Cannot delegate to yourself or cross-project.' }) };
       }
       case 'delegate_task':
-      case 'send_message': {
-        if (!identity.scope.allowDelegation) return { text: 'Delegation is disabled in your scope by the user.', isError: true };
-        const targetAgentId = String(args.agentId ?? '');
-        const briefText = String(args.brief ?? args.message ?? '').trim();
-        if (!briefText) return { text: 'Task brief/message is required', isError: true };
+      case 'send_message':
+      case 'request_review': {
+        if (!liveScope.allowDelegation) return { text: 'Delegation is disabled in your scope by the user.', isError: true };
+        const isReview = toolName === 'request_review';
+        const targetAgentId = String(isReview ? args.reviewerAgentId ?? '' : args.agentId ?? '');
+        const briefText = String(isReview ? args.summary ?? '' : args.brief ?? args.message ?? '').trim();
+        if (!briefText) return { text: isReview ? 'Review summary is required' : 'Task brief/message is required', isError: true };
         const target = this.store.getAgent(targetAgentId);
         if (!target || target.projectId !== identity.projectId || target.archivedAt) {
           return { text: 'Target agent is not an active teammate in this project.', isError: true };
         }
         if (target.id === identity.agentId) return { text: 'Self-delegation is blocked to prevent loops.', isError: true };
-        const maxDepth = Math.min(3, identity.scope.maxDelegationDepth);
-        if (identity.depth + 1 > maxDepth) return { text: `Delegation depth limit reached (max ${maxDepth}).`, isError: true };
+        const maxDepth = Math.min(3, liveScope.maxDelegationDepth);
+        if (curDepth + 1 > maxDepth) return { text: `Delegation depth limit reached (max ${maxDepth}).`, isError: true };
 
-        const budgetKey = `${identity.conversationId}:${identity.agentId}`;
         const count = this.fanoutCounts.get(budgetKey) ?? 0;
-        if (count >= identity.scope.maxFanOut) {
-          return { text: `Fan-out budget exhausted for this conversation session (max ${identity.scope.maxFanOut} delegations). Synthesize with results you already have.`, isError: true };
+        if (count >= liveScope.maxFanOut) {
+          return { text: `Fan-out budget exhausted for this turn (max ${liveScope.maxFanOut}). Synthesize with results you already have.`, isError: true };
         }
 
-        const context = typeof args.context === 'string' && args.context.trim() ? `\n\nContext provided by delegator:\n${args.context.slice(0, 6000)}` : '';
-        const worktreeId: string | null = null;
-        const project = this.store.getProject(identity.projectId)!;
-        const gitRepo = project.repos.find((r) => r.isGit) ?? null;
-        const useWorktree = Boolean(args.useWorktree) && Boolean(gitRepo);
+        let extraContext = '';
+        if (!isReview && typeof args.context === 'string' && args.context.trim()) {
+          extraContext = `\n\nContext provided by delegator:\n${args.context.slice(0, 6000)}`;
+        }
+        if (isReview) {
+          if (args.taskId) {
+            const srcTask = this.store.getTask(String(args.taskId));
+            if (!srcTask || srcTask.projectId !== identity.projectId) {
+              return { text: 'Source task is outside your authorized project.', isError: true };
+            }
+            if (srcTask.resultSummary) extraContext = `\nOriginal task result:\n${srcTask.resultSummary.slice(0, 4000)}`;
+          }
+        }
 
-        // Bounded global child fan-out per coordinator in a rolling window (prevent runaway children).
-        const recentChildren = this.store.listTasks({ projectId: identity.projectId, statuses: ['RUNNING', 'QUEUED', 'WAITING_FOR_APPROVAL', 'NEEDS_REVIEW'], limit: 50 });
+        const recentChildren = this.store.listTasks({ projectId: identity.projectId, statuses: ['RUNNING', 'QUEUED', 'WAITING_FOR_APPROVAL', 'CANCEL_REQUESTED'], limit: 50 });
         if (recentChildren.length >= 24) {
           return { text: 'Too many active delegated tasks in this project right now; wait for existing ones to finish.', isError: true };
         }
 
+        const useWorktree = !isReview && Boolean(args.useWorktree) && Boolean(this.store.getProject(identity.projectId)?.repos.some((r) => r.isGit));
+        const brief = isReview
+          ? `Review request from ${liveAgent.name}:\n${briefText.slice(0, 6000)}${extraContext}\n\nInspect relevant files/diffs in the workspace and return concrete findings (bugs, risks, pass/fail checks). Do not push or merge.`
+          : briefText + extraContext;
+
+        const parentTask = curTask && curTask.projectId === identity.projectId ? curTask : null;
         const t = await this.taskCreate({
           projectId: identity.projectId,
           agentId: target.id,
-          brief: briefText + context,
-          priority: 45,
+          brief,
+          priority: isReview ? 55 : 45,
           dependsOnIds: [],
-          useWorktree: useWorktree,
-          parentId: identity.taskId,
-          depth: identity.depth + 1,
+          useWorktree,
+          parentId: parentTask ? parentTask.id : null,
+          depth: curDepth + 1,
         });
         this.taskOriginConversation.set(t.id, identity.conversationId);
         this.fanoutCounts.set(budgetKey, count + 1);
+        if (this.fanoutCounts.size > 1000) {
+          const oldest = this.fanoutCounts.keys().next().value;
+          if (oldest !== undefined) this.fanoutCounts.delete(oldest);
+        }
         this.store.addAudit({
           projectId: identity.projectId,
           agentId: identity.agentId,
-          actionClass: 'agent_delegation',
+          actionClass: isReview ? 'agent_review_request' : 'agent_delegation',
           target: `task:${t.id}`,
           outcome: 'created',
-          metadata: { toAgent: target.id, depth: t.depth, worktreeId },
+          metadata: { toAgent: target.id, depth: t.depth, worktreeId: t.worktreeId, turnId: activeTurn?.jobId ?? null },
         });
         if (this.store.getConversation(identity.conversationId)) {
           const handoffMsg = this.store.insertMessage({
@@ -1761,13 +1994,13 @@ ${input.description}`;
             senderType: 'system',
             senderId: identity.agentId,
             agentName: null,
-            content: `Delegated to ${target.name}: ${briefText.slice(0, 300)}`,
+            content: `${isReview ? `Review requested from ${target.name}` : `Delegated to ${target.name}`}: ${briefText.slice(0, 300)}`,
             kind: 'handoff',
             threadId: null,
-            turnId: null,
+            turnId: activeTurn?.jobId ?? null,
             externalMessageId: null,
             clientRequestId: `handoff-${t.id}`,
-            metadata: { taskId: t.id, targetAgentId: target.id },
+            metadata: { taskId: t.id, targetAgentId: target.id, fromAgentId: identity.agentId },
           });
           this.turnEngine.emitStream({
             kind: 'message_upsert',
@@ -1777,7 +2010,7 @@ ${input.description}`;
           });
         }
 
-        const waitSeconds = clampNumber(args.waitSeconds, 0, 300, 90);
+        const waitSeconds = clampNumber(args.waitSeconds, 0, 300, isReview ? 120 : 90);
         if (waitSeconds === 0) {
           return { text: JSON.stringify({ taskId: t.id, status: t.status, note: 'Task queued; use read_task_result to poll.' }) };
         }
@@ -1786,6 +2019,7 @@ ${input.description}`;
       }
       case 'get_task':
       case 'read_task_result': {
+        if (!liveScope.allowDelegation) return { text: 'Task lookup tools are disabled because delegation is off for this agent.', isError: true };
         const taskId = String(args.taskId ?? '');
         const task = this.store.getTask(taskId);
         if (!task || task.projectId !== identity.projectId) return { text: 'Task not found in your authorized project scope.', isError: true };
@@ -1795,32 +2029,8 @@ ${input.description}`;
         }
         return { text: JSON.stringify(this.buildTaskToolPayload(task.id)) };
       }
-      case 'request_review': {
-        if (!identity.scope.allowDelegation) return { text: 'Delegation/review requests are disabled in your scope.', isError: true };
-        const reviewer = this.store.getAgent(String(args.reviewerAgentId ?? ''));
-        if (!reviewer || reviewer.projectId !== identity.projectId || reviewer.id === identity.agentId) {
-          return { text: 'Reviewer must be another teammate in this project.', isError: true };
-        }
-        const summary = String(args.summary ?? '').slice(0, 6000);
-        const srcTask = args.taskId ? this.store.getTask(String(args.taskId)) : null;
-        const extra = srcTask?.resultSummary ? `\nOriginal task result:\n${srcTask.resultSummary.slice(0, 4000)}` : '';
-        const brief = `Review request from ${this.store.getAgent(identity.agentId)?.name ?? 'teammate'}:\n${summary}${extra}\n\nInspect relevant files/diffs in the workspace and return concrete findings (bugs, risks, pass/fail checks). Do not push or merge.`;
-        const t = await this.taskCreate({
-          projectId: identity.projectId,
-          agentId: reviewer.id,
-          brief,
-          priority: 55,
-          dependsOnIds: [],
-          useWorktree: false,
-          parentId: identity.taskId,
-        });
-        this.taskOriginConversation.set(t.id, identity.conversationId);
-        const waitSeconds = clampNumber(args.waitSeconds, 0, 300, 120);
-        if (waitSeconds > 0) await this.waitForTaskOutcome(t.id, waitSeconds * 1000);
-        return { text: JSON.stringify(this.buildTaskToolPayload(t.id)) };
-      }
       case 'propose_memory': {
-        if (!identity.scope.allowMemoryWrite) return { text: 'Memory proposals are disabled for this agent.', isError: true };
+        if (!liveScope.allowMemoryWrite) return { text: 'Memory proposals are disabled for this agent.', isError: true };
         const body = String(args.body ?? '').trim();
         if (!body) return { text: 'Memory body is required', isError: true };
         const ownerType = args.ownerType === 'project' ? 'project' : 'agent';
@@ -1843,7 +2053,7 @@ ${input.description}`;
       case 'browser_click':
       case 'browser_type':
       case 'browser_screenshot': {
-        if (!identity.scope.allowBrowser) return { text: 'Browser access is disabled in this agent scope.', isError: true };
+        if (!liveScope.allowBrowser) return { text: 'Browser access is disabled in this agent scope.', isError: true };
         if (!this.browserBridge) return { text: 'Embedded browser is not active right now.', isError: true };
         return this.browserBridge.agentToolCall(
           { agentId: identity.agentId, projectId: identity.projectId },
@@ -1853,6 +2063,9 @@ ${input.description}`;
             const res = await this.turnEngine.requestAppActionApproval({
               projectId: identity.projectId,
               conversationId: identity.conversationId,
+              engineSessionKey: identity.engineSessionKey,
+              taskId: curTask?.id ?? null,
+              turnId: activeTurn?.jobId ?? null,
               title: info.title,
               description: info.description,
               actionClass: 'browser_external_action',
@@ -1874,10 +2087,11 @@ ${input.description}`;
 
   private async waitForTaskOutcome(taskId: string, timeoutMs: number): Promise<void> {
     const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const t = this.store.getTask(taskId);
+    while (Date.now() < deadline && !this.closed) {
+      let t: Task | null = null;
+      try { t = this.store.getTask(taskId); } catch { return; }
       if (!t || TERMINALISH_STATUSES.includes(t.status)) return;
-      await new Promise((r) => setTimeout(r, 800));
+      await new Promise((r) => setTimeout(r, 200));
     }
   }
 
@@ -1907,6 +2121,8 @@ ${input.description}`;
     if (this.closed) return;
     this.closed = true;
     this.routines.stop();
+    for (const dl of this.routineDeadlines.values()) clearTimeout(dl.timer);
+    this.routineDeadlines.clear();
     this.cu.stopLease();
     await this.turnEngine.close();
     await this.gateway.close();
@@ -1939,4 +2155,10 @@ function guessMime(ext: string): string {
     '.csv': 'text/csv',
   };
   return map[ext] ?? 'application/octet-stream';
+}
+
+function sortTransportMaps(t: McpTransport): McpTransport {
+  const sortRec = (r: Record<string, string>) => Object.fromEntries(Object.entries(r).sort(([a], [b]) => a.localeCompare(b)));
+  if (t.type === 'stdio') return { ...t, env: sortRec(t.env) };
+  return { ...t, headers: sortRec(t.headers) };
 }

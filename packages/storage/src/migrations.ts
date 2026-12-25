@@ -349,4 +349,16 @@ CREATE TABLE IF NOT EXISTS browser_history (
 CREATE INDEX IF NOT EXISTS idx_browser_history_time ON browser_history(visited_at DESC);
 `,
   },
+  {
+    version: 4,
+    name: 'encrypted_secret_blobs',
+    sql: `
+CREATE TABLE IF NOT EXISTS secret_blobs (
+  ref TEXT PRIMARY KEY,
+  ciphertext TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`,
+  },
 ];

@@ -114,13 +114,17 @@ export async function createGitWorktree(repoPath: string, worktreesRoot: string,
   const repo = canonicalExisting(repoPath);
   await runGit(repo, ['check-ref-format', '--branch', branch]);
   const fsCheck = await runGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).catch(() => ({ stdout: '', code: 1 }));
+  const baseCandidate = baseRef ?? 'HEAD';
+  const baseCheck = await runGit(repo, ['rev-parse', '--verify', '--quiet', `${baseCandidate}^{commit}`]).catch(() => ({ stdout: '', code: 1 }));
   const dir = path.join(worktreesRoot, safeSlug(path.basename(repo)), `${safeSlug(branch, 32)}-${Date.now().toString(36).slice(-4)}`);
   fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
   if (fsCheck.code === 0) {
     await runGit(repo, ['worktree', 'add', dir, branch]);
   } else {
-    const base = baseRef ?? ((await runGit(repo, ['rev-parse', 'HEAD'])).stdout.trim());
-    await runGit(repo, ['worktree', 'add', '-b', branch, dir, base]);
+    if (baseCheck.code !== 0 || !baseCheck.stdout.trim()) {
+      throw new AppError('REPO_NO_COMMITS', 'Base reference has no commit yet; create an initial commit in the repository before creating a worktree');
+    }
+    await runGit(repo, ['worktree', 'add', '-b', branch, dir, baseCheck.stdout.trim()]);
   }
   const baseCommit = (await runGit(dir, ['rev-parse', 'HEAD'])).stdout.trim();
   return { path: dir, branch, baseCommit };
@@ -146,11 +150,24 @@ export async function commitInDir(cwd: string, message: string, includeAllTracke
   return { commit: sha, summary };
 }
 
-export async function pushAndCreateDraftPr(cwd: string, title: string, body: string, base?: string): Promise<{ prUrl: string; branch: string }> {
+export async function listRegisteredWorktreePaths(repoPath: string): Promise<string[]> {
+  const out = (await runGit(repoPath, ['worktree', 'list', '--porcelain'])).stdout;
+  const paths: string[] = [];
+  for (const line of out.split('\n')) {
+    if (line.startsWith('worktree ')) {
+      const p = line.slice('worktree '.length).trim();
+      if (fs.existsSync(p)) paths.push(canonicalExisting(p));
+    }
+  }
+  return paths;
+}
+
+export async function pushAndCreateDraftPr(cwd: string, title: string, body: string, base?: string, defaultBranch?: string): Promise<{ prUrl: string; branch: string }> {
   const canonical = canonicalExisting(cwd);
   const branch = (await runGit(canonical, ['rev-parse', '--abbrev-ref', 'HEAD'])).stdout.trim();
-  if (!branch || branch === 'HEAD' || branch === 'main' || branch === 'master') {
-    throw new AppError('UNSAFE_PR_BRANCH', 'Refusing to push directly from default/detached branch without a feature branch');
+  const protectedBranches = new Set(['main', 'master', ...(defaultBranch ? [defaultBranch] : [])]);
+  if (!branch || branch === 'HEAD' || protectedBranches.has(branch)) {
+    throw new AppError('UNSAFE_PR_BRANCH', `Refusing to push directly from default/detached branch '${branch || 'HEAD'}' without a feature branch`);
   }
   await runGit(canonical, ['push', '-u', 'origin', branch], 90000);
   const args = ['pr', 'create', '--draft', '--title', title, '--body', body];
