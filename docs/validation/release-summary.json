@@ -2,8 +2,8 @@
   "artifact": {
     "fileName": "KimiBot-arm64.dmg",
     "path": "/Users/example-dev/Downloads/kimi-bot/release/KimiBot-arm64.dmg",
-    "sha256": "26c4c2caac331c85c2c46505ac1bdf1f08220e069b37daa7d81b44f648dc8bcc",
-    "sizeBytes": 131260527
+    "sha256": "32c351af4a1f50eb2da35a3da662ed47b19fe0f3f78585d389833b7ec3a8afd2",
+    "sizeBytes": 131294221
   },
   "installedApp": {
     "path": "/Users/example-dev/Applications/Kimi Bot.app",
@@ -30,8 +30,8 @@
   "gatesObserved": {
     "vitest": {
       "state": "PASS",
-      "files": 9,
-      "tests": 53
+      "files": 11,
+      "tests": 63
     },
     "liveAcpSmoke": {
       "state": "PASS",
@@ -42,7 +42,7 @@
     },
     "e2eFixtureUi": {
       "state": "PASS",
-      "passed": 23,
+      "passed": 24,
       "failed": 0,
       "pageErrors": 0,
       "evidence": "docs/validation/e2e-fixture-results.json"
@@ -75,40 +75,13 @@
       "reason": "No Apple Developer ID credentials provided"
     },
     "githubCi": {
+      "state": "RUNNING_FOR_PREMERGE_HEAD",
+      "note": "Previous run 51703581757 PASS recorded for earlier head; latest pre-merge CI run link is recorded in PR #2 body after completion."
+    },
+    "legacyMigrationRealKeychain": {
       "state": "PASS",
-      "workflowRunId": 51701585404,
-      "workflowRunUrl": "https://github.com/Mohammad-Alipour/kimi-bot/actions/runs/51701585404",
-      "validatedHeadSha": "558846a",
-      "runnerLabel": "macos-15 (arm64)",
-      "vitest": {
-        "filesPassed": 9,
-        "testsPassed": 53
-      },
-      "e2e": {
-        "pass": 23,
-        "fail": 0
-      },
-      "jobs": [
-        {
-          "name": "Lint, typecheck, unit/integration tests and build",
-          "result": "pass",
-          "duration": "2m13s",
-          "url": "https://github.com/Mohammad-Alipour/kimi-bot/actions/runs/51701585404/job/159824021649"
-        },
-        {
-          "name": "Build unsigned arm64 DMG smoke artifact",
-          "result": "pass",
-          "duration": "1m34s",
-          "url": "https://github.com/Mohammad-Alipour/kimi-bot/actions/runs/51701585404/job/159829156287"
-        }
-      ],
-      "uploadedArtifact": {
-        "id": 17816276630,
-        "name": "KimiBot-arm64-unsigned-dev",
-        "sizeInBytesZip": 131035062,
-        "expired": false,
-        "note": "Unsigned/unnotarized CI development artifact"
-      }
+      "evidence": "docs/validation/legacy-migration-safe-storage.json",
+      "note": "Packaged app Electron safeStorage encrypted legacy plaintext MCP row into secret_blobs; API masked and SQLite contained only secret-ref"
     }
   },
   "computerUseTcc": {

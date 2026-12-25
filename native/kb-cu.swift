@@ -47,18 +47,45 @@ func largestWindowForPid(_ pid: pid_t) -> (Int, CGRect)? {
   return best
 }
 
-func requireFrontmostWindow(_ args: [String]) -> Int {
-  guard AXIsProcessTrusted() else { fail(3, "accessibility not granted") }
+func parseExpectedBounds(_ raw: String?) -> CGRect? {
+  guard let raw = raw else { return nil }
+  let parts = raw.split(separator: ",").compactMap { Double($0) }
+  guard parts.count == 4 else { return nil }
+  return CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
+}
+
+func boundsApproxEqual(_ a: CGRect, _ b: CGRect, tol: CGFloat = 2.0) -> Bool {
+  return abs(a.origin.x - b.origin.x) <= tol && abs(a.origin.y - b.origin.y) <= tol && abs(a.width - b.width) <= tol && abs(a.height - b.height) <= tol
+}
+
+func requireTargetWindow(_ args: [String]) -> (Int, pid_t, CGRect) {
+  guard AXIsProcessTrusted() else { fail(3, "accessibility permission is not granted") }
   guard let widStr = argValue("--window-id", in: args), let wid = Int(widStr) else { fail(2, "--window-id required") }
-  guard let info = findWindowInfo(windowId: wid), let ownerPidNum = info[kCGWindowOwnerPID as String] as? NSNumber else {
+  guard let info = findWindowInfo(windowId: wid), let rect = windowBoundsRect(info), let ownerPidNum = info[kCGWindowOwnerPID as String] as? NSNumber else {
     fail(7, "leased target window is no longer on screen")
   }
   let targetPid = ownerPidNum.int32Value
+  if let pidStr = argValue("--pid", in: args), let expectedPid = Int32(pidStr), expectedPid != targetPid {
+    fail(9, "leased window owner process changed (expected pid \(expectedPid), got \(targetPid))")
+  }
+  return (wid, targetPid, rect)
+}
+
+func checkExpectedFrame(_ args: [String], _ rect: CGRect) {
+  if let expected = parseExpectedBounds(argValue("--expected-bounds", in: args)), !boundsApproxEqual(rect, expected) {
+    fail(8, "leased window moved or resized since last screenshot; capture a fresh screenshot before acting")
+  }
+}
+
+func ensureTargetFrontmost(_ targetPid: pid_t) {
+  if NSWorkspace.shared.frontmostApplication?.processIdentifier != targetPid {
+    _ = NSRunningApplication(processIdentifier: targetPid)?.activate(options: [])
+    usleep(180_000)
+  }
   let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
   if frontPid != targetPid {
-    fail(6, "target application (pid \(targetPid)) is not frontmost (frontmost pid \(frontPid)); refusing global input outside target")
+    fail(6, "target application (pid \(targetPid)) is not frontmost (frontmost pid \(frontPid)); refusing input")
   }
-  return wid
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
@@ -117,29 +144,40 @@ case "screenshot":
     fail(1, "screenshot failed: \(error.localizedDescription)")
   }
 
-case "move":
-  let wid = requireFrontmostWindow(args)
-  guard let info = findWindowInfo(windowId: wid), let rect = windowBoundsRect(info),
-        let xs = argValue("--x", in: args), let ys = argValue("--y", in: args),
-        let x = Double(xs), let y = Double(ys), rect.contains(CGPoint(x: x, y: y)) else {
-    fail(7, "point is outside current leased window bounds")
+case "window-info":
+  guard let widStr = argValue("--window-id"), let wid = Int(widStr) else { exit(2) }
+  guard let info = findWindowInfo(windowId: wid), let rect = windowBoundsRect(info), let ownerPid = info[kCGWindowOwnerPID as String] as? NSNumber else {
+    fail(7, "window not on screen")
   }
+  let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == ownerPid.int32Value
+  print("{\"pid\":\(ownerPid.intValue),\"windowId\":\(wid),\"bounds\":\(printBounds(rect)),\"frontmost\":\(front ? "true" : "false")}")
+
+case "move":
+  let (_, _, rect) = requireTargetWindow(args)
+  checkExpectedFrame(args, rect)
+  guard let xs = argValue("--x", in: args), let ys = argValue("--y", in: args),
+        let x = Double(xs), let y = Double(ys) else { exit(2) }
   let pt = CGPoint(x: x, y: y)
+  guard rect.contains(pt) else { fail(10, "point is outside current leased window bounds") }
   CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
   usleep(30_000)
 
 case "click":
-  let wid = requireFrontmostWindow(args)
-  guard let info = findWindowInfo(windowId: wid), let rect = windowBoundsRect(info),
-        let xs = argValue("--x", in: args), let ys = argValue("--y", in: args),
-        let x = Double(xs), let y = Double(ys), rect.contains(CGPoint(x: x, y: y)) else {
-    fail(7, "click point is outside current leased window bounds")
+  let (wid, targetPid, rectBefore) = requireTargetWindow(args)
+  checkExpectedFrame(args, rectBefore)
+  ensureTargetFrontmost(targetPid)
+  guard let infoAfter = findWindowInfo(windowId: wid), let rectAfter = windowBoundsRect(infoAfter) else {
+    fail(7, "leased target window disappeared during activation")
   }
+  checkExpectedFrame(args, rectAfter)
+  guard let xs = argValue("--x", in: args), let ys = argValue("--y", in: args),
+        let x = Double(xs), let y = Double(ys) else { exit(2) }
+  let pt = CGPoint(x: x, y: y)
+  guard rectAfter.contains(pt) else { fail(10, "click point is outside current leased window bounds") }
   let buttonName = argValue("--button", in: args) ?? "left"
   let button: CGMouseButton = buttonName == "right" ? .right : .left
   let downType: CGEventType = buttonName == "right" ? .rightMouseDown : .leftMouseDown
   let upType: CGEventType = buttonName == "right" ? .rightMouseUp : .leftMouseUp
-  let pt = CGPoint(x: x, y: y)
   CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: button)?.post(tap: .cghidEventTap)
   usleep(30_000)
   CGEvent(mouseEventSource: nil, mouseType: downType, mouseCursorPosition: pt, mouseButton: button)?.post(tap: .cghidEventTap)
@@ -147,7 +185,9 @@ case "click":
   CGEvent(mouseEventSource: nil, mouseType: upType, mouseCursorPosition: pt, mouseButton: button)?.post(tap: .cghidEventTap)
 
 case "type":
-  _ = requireFrontmostWindow(args)
+  let (_, targetPid, rect) = requireTargetWindow(args)
+  checkExpectedFrame(args, rect)
+  ensureTargetFrontmost(targetPid)
   guard let text = argValue("--text", in: args), !text.isEmpty else { exit(2) }
   for scalar in text.unicodeScalars {
     var ch = UniChar(scalar.value)
@@ -163,7 +203,9 @@ case "type":
   }
 
 case "key":
-  _ = requireFrontmostWindow(args)
+  let (_, targetPid, rect) = requireTargetWindow(args)
+  checkExpectedFrame(args, rect)
+  ensureTargetFrontmost(targetPid)
   guard let keyArg = argValue("--key", in: args) else { exit(2) }
   let parts = keyArg.lowercased().split(separator: "+").map(String.init)
   let keyName = parts.last ?? ""

@@ -136,11 +136,14 @@ describe('Issue 5: Conservative browser action policy, lease ownership and post-
     const args = {
       identity: { agentId: 'agentA', projectId: 'p1' },
       beforeUrl: 'https://a.example/form',
-      approvedScope: 'https://a.example',
+      approvedScope: 'https://a.example/form',
       beforeDesc: baseDesc,
       emergencyStopped: false,
     };
     expect(verifyPostApprovalExecution({ ...args, tabAfter: tab, afterDesc: baseDesc }).ok).toBe(true);
+    expect(verifyPostApprovalExecution({ ...args, tabAfter: { ...tab, url: 'https://a.example/other-page' }, afterDesc: baseDesc }).ok).toBe(false);
+    expect(verifyPostApprovalExecution({ ...args, tabAfter: { ...tab, url: 'https://a.example/form?step=2' }, afterDesc: baseDesc }).ok).toBe(false);
+    expect(verifyPostApprovalExecution({ ...args, tabAfter: { ...tab, url: 'https://a.example/form#section' }, afterDesc: baseDesc }).ok).toBe(true);
     expect(verifyPostApprovalExecution({ ...args, tabAfter: { ...tab, url: 'https://evil.example/' }, afterDesc: baseDesc }).ok).toBe(false);
     expect(verifyPostApprovalExecution({ ...args, tabAfter: { ...tab, controller: 'user' as const }, afterDesc: baseDesc }).ok).toBe(false);
     expect(verifyPostApprovalExecution({ ...args, tabAfter: tab, afterDesc: { ...baseDesc, formAction: 'https://other.example/pay' } }).ok).toBe(false);

@@ -1,9 +1,9 @@
-import { AppError, type McpTransport, type McpServerDef } from '@kimi-bot/protocol';
+import { AppError, MCP_SECRET_MASK, type McpTransport, type McpServerDef } from '@kimi-bot/protocol';
+export { MCP_SECRET_MASK };
 import { randomUUID } from 'node:crypto';
 import type { RepositoryStore } from '@kimi-bot/storage';
 import type { SecretCipher } from './secrets.js';
 
-export const MCP_SECRET_MASK = '__KB_SECRET_SET__';
 export const SECRET_REF_PREFIX = 'secret-ref:';
 
 const SENSITIVE_KEY = /token|secret|password|passwd|api[-_]?key|apikey|authorization|auth|credential|cookie|private[-_]?key|bearer|session[-_]?key/i;
@@ -31,11 +31,11 @@ export function extractSecretRefs(transport: McpTransport | null | undefined): s
 export function publicMcpTransport<T extends McpTransport>(transport: T): T {
   if (transport.type === 'stdio') {
     const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(transport.env)) env[k] = isMcpSecretRef(v) ? MCP_SECRET_MASK : v;
+    for (const [k, v] of Object.entries(transport.env)) env[k] = isMcpSecretRef(v) || isSensitiveMcpKey(k) ? MCP_SECRET_MASK : v;
     return { ...transport, env } as T;
   }
   const headers: Record<string, string> = {};
-  for (const [k, v] of Object.entries(transport.headers)) headers[k] = isMcpSecretRef(v) ? MCP_SECRET_MASK : v;
+  for (const [k, v] of Object.entries(transport.headers)) headers[k] = isMcpSecretRef(v) || isSensitiveMcpKey(k) ? MCP_SECRET_MASK : v;
   return { ...transport, headers } as T;
 }
 
@@ -58,11 +58,23 @@ function sealEntryMap(
       if (isMcpSecretRef(prev)) {
         sealed[k] = prev;
         usedRefs.add(secretRefOf(prev));
-      } else {
-        throw new AppError('MCP_SECRET_MISSING', `No previously stored secret exists for '${k}'`);
+        continue;
       }
-      continue;
+      // Legacy plaintext row kept via masked UI field: encrypt it now rather than throwing or persisting plaintext.
+      if (prev && isSensitiveMcpKey(k) && prev !== MCP_SECRET_MASK) {
+        if (!cipher || !cipher.isAvailable()) {
+          throw new AppError('SECRET_STORE_UNAVAILABLE', `Secure secret storage is unavailable to seal legacy secret '${k}'`);
+        }
+        const ref = randomUUID();
+        store.putSecretBlob(ref, cipher.encrypt(prev));
+        usedRefs.add(ref);
+        sealed[k] = `${SECRET_REF_PREFIX}${ref}`;
+        continue;
+      }
+      throw new AppError('MCP_SECRET_MISSING', `No previously stored secret exists for '${k}'`);
     }
+    // Explicitly setting KEY= deletes/revokes the stored secret for that key (and blob cleanup below removes it).
+    if (value === '') continue;
     if (!isSensitiveMcpKey(k)) {
       sealed[k] = value;
       continue;
@@ -94,18 +106,30 @@ export function sealMcpTransportForStorage<T extends McpTransport>(input: {
   cipher: SecretCipher | undefined;
 }): T {
   const { transport, previous, store, cipher } = input;
-  if (transport.type === 'stdio') {
-    const prevEnv = previous?.type === 'stdio' ? previous.env : {};
-    const { sealed, usedRefs } = sealEntryMap(transport.env, prevEnv, store, cipher);
+  // Transactional so rotated/replaced/deleted secret blobs and the server row commit or roll back together.
+  return store.db.tx(() => {
     const prevRefs = extractSecretRefs(previous);
+    if (transport.type === 'stdio') {
+      const prevEnv = previous?.type === 'stdio' ? previous.env : {};
+      const { sealed, usedRefs } = sealEntryMap(transport.env, prevEnv, store, cipher);
+      store.deleteSecretBlobsForRefs(prevRefs.filter((r) => !usedRefs.has(r)));
+      return { type: 'stdio', command: transport.command, args: [...transport.args], env: sealed } as T;
+    }
+    const prevHeaders = previous?.type === 'http' ? previous.headers : {};
+    const { sealed, usedRefs } = sealEntryMap(transport.headers, prevHeaders, store, cipher);
     store.deleteSecretBlobsForRefs(prevRefs.filter((r) => !usedRefs.has(r)));
-    return { type: 'stdio', command: transport.command, args: [...transport.args], env: sealed } as T;
+    return { type: 'http', url: transport.url, headers: sealed } as T;
+  });
+}
+
+export function findPlaintextMcpSecrets(transport: McpTransport | null | undefined): Array<{ key: string; value: string }> {
+  if (!transport) return [];
+  const out: Array<{ key: string; value: string }> = [];
+  const map = transport.type === 'stdio' ? transport.env : transport.headers;
+  for (const [k, v] of Object.entries(map)) {
+    if (isSensitiveMcpKey(k) && v && !isMcpSecretRef(v) && v !== MCP_SECRET_MASK) out.push({ key: k, value: v });
   }
-  const prevHeaders = previous?.type === 'http' ? previous.headers : {};
-  const { sealed, usedRefs } = sealEntryMap(transport.headers, prevHeaders, store, cipher);
-  const prevRefs = extractSecretRefs(previous);
-  store.deleteSecretBlobsForRefs(prevRefs.filter((r) => !usedRefs.has(r)));
-  return { type: 'http', url: transport.url, headers: sealed } as T;
+  return out;
 }
 
 export function resolveMcpTransportSecrets(

@@ -82,8 +82,11 @@ export function verifyPostApprovalExecution(args: {
   if (!own.ok) return { ok: false, reason: `Lease changed after approval: ${own.reason}` };
   const originNow = safeOrigin(args.tabAfter!.url);
   const originBefore = safeOrigin(args.beforeUrl);
-  if (!originNow || originNow !== originBefore || args.approvedScope !== originBefore) {
-    return { ok: false, reason: 'Page origin changed while waiting for approval; action aborted.' };
+  if (!originNow || originNow !== originBefore || normalizeApprovalUrl(args.approvedScope) !== normalizeApprovalUrl(args.beforeUrl)) {
+    return { ok: false, reason: 'Approved scope does not match original page URL; action aborted.' };
+  }
+  if (normalizeApprovalUrl(args.tabAfter!.url) !== normalizeApprovalUrl(args.beforeUrl)) {
+    return { ok: false, reason: 'Page URL (path or query) changed while waiting for approval; fresh approval required.' };
   }
   if (!args.afterDesc || !args.afterDesc.found) return { ok: false, reason: 'Target element no longer exists after approval.' };
   if (
@@ -95,6 +98,16 @@ export function verifyPostApprovalExecution(args: {
     return { ok: false, reason: 'Target element changed after approval; action aborted.' };
   }
   return { ok: true };
+}
+
+export function normalizeApprovalUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    u.hash = '';
+    return u.toString();
+  } catch {
+    return url.split('#')[0];
+  }
 }
 
 function safeOrigin(url: string): string {

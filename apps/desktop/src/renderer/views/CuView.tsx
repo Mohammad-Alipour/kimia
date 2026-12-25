@@ -7,7 +7,7 @@ import { useApp } from '../store.js';
 export function CuView(): React.ReactElement {
   const { projectId, showToast } = useApp();
   const [status, setStatus] = useState<any>(null);
-  const [targetName, setTargetName] = useState('Desktop test target');
+  const [targetName, setTargetName] = useState('');
   const [maxMinutes, setMaxMinutes] = useState(5);
   const [consent, setConsent] = useState(false);
   const [x, setX] = useState('500');
@@ -40,9 +40,9 @@ export function CuView(): React.ReactElement {
         key: action === 'key' ? 'return' : undefined,
       });
       showToast(`CU ${action}: ${r.message}`);
-      if (r.outputPath) {
-        // Read via workspace? File is inside appData; use artifact-less local preview via helper output path -> use appRevealPath
-        void api('appRevealPath', { path: r.outputPath });
+      if (action === 'screenshot' && r.dataUrl) {
+        setShotData(r.dataUrl);
+        showToast('Window screenshot captured and frame anchored. Click on the image to pick a target point.');
       }
       await load();
     } catch (err) {
@@ -114,7 +114,7 @@ export function CuView(): React.ReactElement {
             <div className="card-title">Exclusive desktop lease</div>
             <p className="small muted">Only one controller may hold the desktop lease. Starting a lease is explicit user consent for this session window; each step is logged below.</p>
             <div className="form-grid">
-              <input className="input" value={targetName} onChange={(e) => setTargetName(e.target.value)} placeholder="Target description" />
+              <input className="input" value={targetName} onChange={(e) => setTargetName(e.target.value)} placeholder="Running app name (e.g. Safari)" />
               <input className="input" type="number" min={1} max={30} value={maxMinutes} onChange={(e) => setMaxMinutes(Number(e.target.value))} />
             </div>
             <label className="check-row mt-8">
@@ -124,7 +124,7 @@ export function CuView(): React.ReactElement {
             {!status?.lease && (
               <button
                 className="btn btn-primary mt-8"
-                disabled={!projectId || !consent}
+                disabled={!projectId || !consent || !targetName.trim()}
                 onClick={async () => {
                   try {
                     await api('cuStartLease', { projectId, targetName, maxMinutes, confirmed: true });
@@ -145,6 +145,7 @@ export function CuView(): React.ReactElement {
               <div className="card-title">
                 <MousePointer size={14} /> Execute scoped action (user-driven test)
               </div>
+              <div className="small dim">Window anchor bounds: {status.lease.bounds ? `x=${status.lease.bounds.x}, y=${status.lease.bounds.y}, ${status.lease.bounds.width}×${status.lease.bounds.height}` : '—'} (if window moves/resizes, take a fresh Screenshot before clicking)</div>
               <div className="row-wrap mt-8">
                 <label className="small">
                   x <input className="input" style={{ width: 80 }} value={x} onChange={(e) => setX(e.target.value)} />
@@ -154,6 +155,7 @@ export function CuView(): React.ReactElement {
                 </label>
                 <input className="input grow" style={{ minWidth: 180 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="Text to type (avoid passwords)" />
               </div>
+              <div className="small dim">Window anchor bounds: {status.lease.bounds ? `x=${status.lease.bounds.x}, y=${status.lease.bounds.y}, ${status.lease.bounds.width}×${status.lease.bounds.height}` : '—'} (if window moves/resizes, take a fresh Screenshot before clicking)</div>
               <div className="row-wrap mt-8">
                 <button className="btn btn-sm" onClick={() => void step('screenshot')}>Screenshot</button>
                 <button className="btn btn-sm" onClick={() => void step('move')}>Move pointer</button>
@@ -175,8 +177,26 @@ export function CuView(): React.ReactElement {
       </div>
 
       {shotData && (
-        <Modal title="Screenshot" onClose={() => setShotData(null)}>
-          <img src={shotData} alt="screenshot" style={{ maxWidth: '100%' }} />
+        <Modal
+          title="Window screenshot — click to select x, y"
+          onClose={() => setShotData(null)}
+          wide
+          footer={<><span className="small muted fill">Selected point: {x}, {y} (screen coordinates inside anchored window)</span><button className="btn btn-primary btn-sm" onClick={() => setShotData(null)}>Use this point</button></>}
+        >
+          <img
+            src={shotData}
+            alt="Leased window screenshot"
+            style={{ width: '100%', display: 'block', borderRadius: 8, cursor: 'crosshair' }}
+            onClick={(e) => {
+              const b = status?.lease?.bounds;
+              if (!b) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const px = (e.clientX - rect.left) / rect.width;
+              const py = (e.clientY - rect.top) / rect.height;
+              setX(String(Math.round(b.x + px * b.width)));
+              setY(String(Math.round(b.y + py * b.height)));
+            }}
+          />
         </Modal>
       )}
     </div>

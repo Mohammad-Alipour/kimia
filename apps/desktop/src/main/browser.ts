@@ -508,58 +508,75 @@ export class BrowserWorkspace implements BrowserBridge {
       const selector = args.selector ? String(args.selector) : null;
       if (!ref && !selector) return { text: 'Provide ref (from browser_snapshot) or CSS selector.', isError: true };
 
-      const desc = await this.inspectElement(rec!, ref, selector);
-      if (!desc.found) return { text: `Element not found on page (${ref ? `ref=${ref}` : `selector=${selector}`})`, isError: true };
-      if (desc.isPassword) return { text: 'Password fields cannot be filled by agents. User must enter credentials manually.', isError: true };
-
-      const beforeUrl = rec!.view.webContents.getURL();
-      const origin = safeOriginString(beforeUrl);
-      const scopeUrl = origin || beforeUrl;
-      const policy = tool === 'browser_click'
-        ? classifyBrowserClickApproval(desc)
-        : (args.submit === true
-            ? { requiresApproval: true, reason: 'Form submission requested (submit=true)' }
-            : { requiresApproval: false, reason: 'Field text entry without submission' });
-
-      if (policy.requiresApproval) {
-        const allowed = await requestApproval({
-          title: tool === 'browser_click' ? 'Approve browser action' : 'Confirm form submission',
-          description: tool === 'browser_click'
-            ? `Teammate wants to click "${desc.label}" (${policy.reason}) on ${beforeUrl}`
-            : `Teammate wants to submit the form containing "${desc.label}" on ${origin || beforeUrl}`,
-          argumentsSummary: JSON.stringify({ url: beforeUrl, element: desc.label, tag: desc.tag, type: desc.type, inForm: desc.inForm, formAction: desc.formAction, policyReason: policy.reason, textLength: tool === 'browser_type' ? String(args.text ?? '').length : 0 }),
-          scope: scopeUrl,
-        });
-        if (!allowed) return { text: 'User denied this browser action.', isError: true };
-
-        // Re-validate lease, ownership, origin, target element and emergency state AFTER user approval.
-        const recAfter = this.tabs.get(rec!.id) ?? null;
-        const afterDesc = recAfter ? await this.inspectElement(recAfter, ref, selector).catch(() => null) : null;
-        const post = verifyPostApprovalExecution({
-          identity,
-          tabAfter: recAfter ? { id: recAfter.id, projectId: recAfter.projectId, controller: recAfter.controller, agentId: recAfter.agentId, url: recAfter.view.webContents.getURL() } : null,
-          beforeUrl,
-          approvedScope: scopeUrl,
-          beforeDesc: desc,
-          afterDesc,
-          emergencyStopped: this.safetyHooks.isEmergencyStopped(),
-        });
-        if (!post.ok) return { text: post.reason!, isError: true };
-      }
-
-      if (tool === 'browser_click') {
-        await this.clickElement(rec!, ref, selector);
-        return { text: `Clicked "${desc.label}"${policy.requiresApproval ? ' with user approval' : ''}` };
-      }
-
-      const text = String(args.text ?? '');
+      const text = tool === 'browser_type' ? String(args.text ?? '') : '';
       if (text.length > 4000) return { text: 'Text too long (max 4000 chars)', isError: true };
-      await this.typeIntoElement(rec!, ref, selector, text);
-      if (args.submit === true) {
-        await rec!.view.webContents.executeJavaScript('(() => { const el = window.__kbLastTarget; if (el && el.form) el.form.requestSubmit(); else if (el) el.blur(); })()', true);
-        return { text: 'Text entered and form submitted with user approval.' };
+
+      const bindToken = crypto.randomUUID();
+      try {
+        // Bind the exact DOM node now; both inspection and post-approval execution use this exact node reference.
+        const desc = await this.inspectAndBindElement(rec!, ref, selector, bindToken);
+        if (!desc.found) return { text: `Element not found on page (${ref ? `ref=${ref}` : `selector=${selector}`})`, isError: true };
+        if (desc.isPassword) return { text: 'Password fields cannot be filled by agents. User must enter credentials manually.', isError: true };
+
+        const beforeUrl = rec!.view.webContents.getURL();
+        const policy = tool === 'browser_click'
+          ? classifyBrowserClickApproval(desc)
+          : (args.submit === true
+              ? { requiresApproval: true, reason: 'Form submission requested (submit=true)' }
+              : { requiresApproval: false, reason: 'Field text entry without submission' });
+
+        if (policy.requiresApproval) {
+          const textSha256 = text ? crypto.createHash('sha256').update(text, 'utf8').digest('hex') : null;
+          const allowed = await requestApproval({
+            title: tool === 'browser_click' ? 'Approve browser action' : 'Confirm form submission',
+            description: tool === 'browser_click'
+              ? `Teammate wants to click "${desc.label}" (${policy.reason}) on ${beforeUrl}`
+              : `Teammate wants to type "${text.slice(0, 80)}${text.length > 80 ? '…' : ''}"${args.submit ? ' and submit form' : ''} on ${beforeUrl}`,
+            argumentsSummary: JSON.stringify({
+              url: beforeUrl, element: desc.label, tag: desc.tag, type: desc.type, inForm: desc.inForm, formAction: desc.formAction,
+              policyReason: policy.reason, textLength: text.length, textSha256, textPreview: text ? text.slice(0, 200) : undefined,
+            }),
+            scope: beforeUrl,
+          });
+          if (!allowed) return { text: 'User denied this browser action.', isError: true };
+
+          // Post-approval re-check on the SAME bound DOM node reference (cannot be redirected by DOM re-ordering or data-ref changes).
+          const recAfter = this.tabs.get(rec!.id) ?? null;
+          const afterDesc = recAfter ? await this.readBoundElementDescriptor(recAfter, bindToken).catch(() => null) : null;
+          const post = verifyPostApprovalExecution({
+            identity,
+            tabAfter: recAfter ? { id: recAfter.id, projectId: recAfter.projectId, controller: recAfter.controller, agentId: recAfter.agentId, url: recAfter.view.webContents.getURL() } : null,
+            beforeUrl,
+            approvedScope: beforeUrl,
+            beforeDesc: desc,
+            afterDesc,
+            emergencyStopped: this.safetyHooks.isEmergencyStopped(),
+          });
+          if (!post.ok) return { text: post.reason!, isError: true };
+          if (crypto.createHash('sha256').update(text, 'utf8').digest('hex') !== textSha256) {
+            return { text: 'Typed text changed after approval; action aborted.', isError: true };
+          }
+        }
+
+        if (tool === 'browser_click') {
+          await this.runBoundElementAction(rec!, bindToken, 'click');
+          return { text: `Clicked "${desc.label}"${policy.requiresApproval ? ' with user approval' : ''}` };
+        }
+
+        await this.runBoundElementAction(rec!, bindToken, 'type', text);
+        if (args.submit === true) {
+          await rec!.view.webContents.executeJavaScript(`(() => {
+            if (window.__kbBoundToken !== ${JSON.stringify(bindToken)} || !window.__kbBoundElement || !window.__kbBoundElement.isConnected) throw new Error('Bound element invalid');
+            const el = window.__kbBoundElement;
+            if (el.form) el.form.requestSubmit(); else el.blur();
+            return true;
+          })()`, true);
+          return { text: 'Text entered and form submitted with user approval.' };
+        }
+        return { text: `Entered ${text.length} characters into ${desc.label}` };
+      } finally {
+        await this.clearBoundElement(rec!, bindToken).catch(() => undefined);
       }
-      return { text: `Entered ${text.length} characters into ${desc.label}` };
     }
 
     return { text: `Unknown browser tool ${tool}`, isError: true };
@@ -574,31 +591,78 @@ export class BrowserWorkspace implements BrowserBridge {
     return `document.querySelector(${JSON.stringify(selector)})`;
   }
 
-  private async inspectElement(rec: TabRecord, ref: number | null, selector: string | null): Promise<BrowserElementDescriptor & { formMethod?: string; formaction?: string; role?: string; ariaExpanded?: boolean | null; href?: string; isPassword?: boolean }> {
-    const script = `(() => {
+  private async inspectAndBindElement(rec: TabRecord, ref: number | null, selector: string | null, token: string): Promise<BrowserElementDescriptor> {
+    return await rec.view.webContents.executeJavaScript(`(() => {
       const el = ${this.elementSelectorExpr(ref, selector)};
       if (!el) return { found: false };
-      const tag = el.tagName.toLowerCase();
-      const type = (el.getAttribute('type') || '').toLowerCase();
-      const label = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || tag).trim().slice(0, 80);
-      const form = el.form || (el.closest ? el.closest('form') : null);
-      const role = el.getAttribute('role') || '';
-      const ae = el.getAttribute('aria-expanded');
+      window.__kbBoundElement = el;
+      window.__kbBoundToken = ${JSON.stringify(token)};
+      return ${this.elementDescriptorExpr('el')};
+    })()`, true);
+  }
+
+  private async readBoundElementDescriptor(rec: TabRecord, token: string): Promise<BrowserElementDescriptor> {
+    return await rec.view.webContents.executeJavaScript(`(() => {
+      if (window.__kbBoundToken !== ${JSON.stringify(token)} || !window.__kbBoundElement || !window.__kbBoundElement.isConnected) return { found: false };
+      const el = window.__kbBoundElement;
+      return ${this.elementDescriptorExpr('el')};
+    })()`, true);
+  }
+
+  private elementDescriptorExpr(varName: string): string {
+    const el = varName;
+    return `(() => {
+      const tag = ${el}.tagName.toLowerCase();
+      const type = (${el}.getAttribute('type') || '').toLowerCase();
+      const label = (${el}.innerText || ${el}.getAttribute('aria-label') || ${el}.getAttribute('placeholder') || ${el}.name || tag).trim().slice(0, 80);
+      const form = ${el}.form || (${el}.closest ? ${el}.closest('form') : null);
+      const role = ${el}.getAttribute('role') || '';
+      const ae = ${el}.getAttribute('aria-expanded');
       return {
         found: true, tag, type, label,
         isPassword: type === 'password',
         formAction: form ? (form.action || '') : '',
         inForm: Boolean(form),
         formMethod: form ? String(form.getAttribute('method') || 'get').toLowerCase() : '',
-        formaction: el.getAttribute('formaction') || '',
+        formaction: ${el}.getAttribute('formaction') || '',
         role,
         ariaExpanded: ae === null ? null : ae === 'true',
-        href: tag === 'a' ? (el.getAttribute('href') || '') : ''
+        href: tag === 'a' ? (${el}.getAttribute('href') || '') : ''
       };
     })()`;
-    return await rec.view.webContents.executeJavaScript(script, true) as BrowserElementDescriptor & { formMethod?: string; formaction?: string; role?: string; ariaExpanded?: boolean | null; href?: string; isPassword?: boolean };
   }
 
+  private async runBoundElementAction(rec: TabRecord, token: string, kind: 'click' | 'type', text = ''): Promise<void> {
+    await rec.view.webContents.executeJavaScript(`(() => {
+      if (window.__kbBoundToken !== ${JSON.stringify(token)} || !window.__kbBoundElement || !window.__kbBoundElement.isConnected) {
+        throw new Error('Bound target element changed or disconnected');
+      }
+      const el = window.__kbBoundElement;
+      if ((${JSON.stringify(kind)}) === 'click') {
+        el.scrollIntoView({ block: 'center' });
+        el.click();
+        return true;
+      }
+      if ((el.getAttribute('type') || '').toLowerCase() === 'password') throw new Error('Password entry restricted');
+      el.focus();
+      const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      const val = ${JSON.stringify(text)};
+      if (setter) setter.call(el, val); else el.value = val;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`, true);
+  }
+
+  private async clearBoundElement(rec: TabRecord, token: string): Promise<void> {
+    await rec.view.webContents.executeJavaScript(`(() => {
+      if (window.__kbBoundToken === ${JSON.stringify(token)}) { window.__kbBoundElement = null; window.__kbBoundToken = null; }
+      return true;
+    })()`, true);
+  }
+
+  // Kept for legacy workflow replay helpers below.
   private async clickElement(rec: TabRecord, ref: number | null, selector: string | null): Promise<void> {
     await rec.view.webContents.executeJavaScript(`(() => { const el = ${this.elementSelectorExpr(ref, selector)}; if (!el) throw new Error('Element not found'); el.scrollIntoView({block:'center'}); el.click(); })()`, true);
   }
@@ -718,8 +782,4 @@ function workflowInjectScript(): string {
     };
     return true;
   })()`;
-}
-
-function safeOriginString(u: string): string {
-  try { return new URL(u).origin; } catch { return ''; }
 }

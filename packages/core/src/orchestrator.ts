@@ -46,6 +46,7 @@ import type { SecretCipher } from './secrets.js';
 import {
   collectPlaintextSecrets,
   extractSecretRefs,
+  findPlaintextMcpSecrets,
   publicMcpServer,
   redactSecretsInText,
   resolveMcpTransportSecrets,
@@ -201,6 +202,7 @@ export class Orchestrator {
   }
 
   async init(opts?: { autoProbeEngine?: boolean; startRoutines?: boolean }): Promise<void> {
+    this.migrateLegacyMcpSecrets();
     await this.gateway.start();
     if (opts?.startRoutines !== false) this.routines.start();
     if (opts?.autoProbeEngine !== false) {
@@ -1488,6 +1490,50 @@ ${input.description}`;
     return this.store.listMcpServers(opts?.projectId).map(publicMcpServer);
   }
 
+  /** Idempotent startup migration of plaintext MCP env/header secrets written by older versions into Keychain-backed blobs. */
+  migrateLegacyMcpSecrets(): { migratedServers: number; migratedSecrets: number; deferred: boolean } {
+    const rows = this.store.db.all('SELECT id, project_id, transport_json, last_error FROM mcp_servers');
+    let migratedServers = 0;
+    let migratedSecrets = 0;
+    let deferred = false;
+    for (const r of rows) {
+      let transport: McpTransport;
+      try { transport = JSON.parse(String(r.transport_json)) as McpTransport; } catch { continue; }
+      const plainEntries = findPlaintextMcpSecrets(transport);
+      if (!plainEntries.length) continue;
+      if (!this.secretCipher || !this.secretCipher.isAvailable()) {
+        deferred = true;
+        continue; // publicMcpTransport still masks these sensitive keys in IPC/UI while deferred
+      }
+      const plaintextValues = plainEntries.map((x) => x.value);
+      const oldError = (r.last_error as string | null) ?? null;
+      this.store.db.tx(() => {
+        // sealMcpTransportForStorage runs in a nested savepoint inside this outer tx, keeping row + blobs atomic.
+        const sealed = sealMcpTransportForStorage({ transport, previous: null, store: this.store, cipher: this.secretCipher });
+        const newError = oldError ? redactSecretsInText(oldError, plaintextValues) : null;
+        this.store.db.run('UPDATE mcp_servers SET transport_json = ?, last_error = ?, updated_at = ? WHERE id = ?', JSON.stringify(sealed), newError, nowIso(), String(r.id));
+      });
+      migratedServers++;
+      migratedSecrets += plainEntries.length;
+    }
+    if (migratedServers > 0) {
+      // Purge freelist / WAL remnants of overwritten plaintext pages so binary DB and fresh backups contain no old secrets.
+      try {
+        this.store.db.exec('PRAGMA secure_delete = ON;');
+        this.store.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+        this.store.db.exec('VACUUM;');
+        this.store.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      } catch (err) {
+        this.store.addAudit({ actionClass: 'mcp_secret_vacuum_warning', target: 'mcp_servers', outcome: 'vacuum_deferred', metadata: { message: String((err as Error).message).slice(0, 200) } });
+      }
+      this.store.addAudit({ actionClass: 'mcp_legacy_secrets_migrated', target: 'mcp_servers', outcome: 'migrated_to_encrypted_store', metadata: { servers: migratedServers, secrets: migratedSecrets } });
+    }
+    if (deferred) {
+      this.store.addAudit({ actionClass: 'mcp_legacy_secrets_migration', target: 'mcp_servers', outcome: 'deferred_cipher_unavailable' });
+    }
+    return { migratedServers, migratedSecrets, deferred };
+  }
+
   mcpUpsert(input: { id?: string; name: string; scope: 'project' | 'global'; projectId?: string | null; transport: McpTransport }) {
     if (input.scope === 'project' && !input.projectId) throw new AppError('PROJECT_REQUIRED', 'Project MCP server requires projectId');
     if (input.transport.type === 'stdio') {
@@ -1499,24 +1545,27 @@ ${input.description}`;
     }
 
     const existing = input.id ? this.store.getMcpServer(input.id) : null;
-    const sealedTransport = sealMcpTransportForStorage({ transport: input.transport, previous: existing?.transport ?? null, store: this.store, cipher: this.secretCipher });
-    const nextPlain = resolveMcpTransportSecrets(sealedTransport, this.store, this.secretCipher);
     const prevPlain = existing ? resolveMcpTransportSecrets(existing.transport, this.store, this.secretCipher) : null;
-    const transportChanged = prevPlain ? JSON.stringify(sortTransportMaps(prevPlain)) !== JSON.stringify(sortTransportMaps(nextPlain)) : true;
-    const def = {
-      id: existing?.id ?? input.id ?? newId(),
-      name: input.name.trim().slice(0, 100),
-      scope: input.scope,
-      projectId: input.scope === 'global' ? null : input.projectId ?? null,
-      transport: sealedTransport,
-      // Any transport or secret edit revokes trust until tested and explicitly approved again.
-      enabled: !existing || transportChanged ? false : existing.enabled,
-      trusted: !existing || transportChanged ? false : existing.trusted,
-      lastStatus: !existing || transportChanged ? ('never-tested' as const) : existing.lastStatus,
-      lastError: !existing || transportChanged ? null : existing.lastError,
-      tools: !existing || transportChanged ? [] : existing.tools,
-    };
-    const saved = this.store.upsertMcpServer(def);
+    let transportChanged = true;
+    const saved = this.store.db.tx(() => {
+      const sealedTransport = sealMcpTransportForStorage({ transport: input.transport, previous: existing?.transport ?? null, store: this.store, cipher: this.secretCipher });
+      const nextPlain = resolveMcpTransportSecrets(sealedTransport, this.store, this.secretCipher);
+      transportChanged = prevPlain ? JSON.stringify(sortTransportMaps(prevPlain)) !== JSON.stringify(sortTransportMaps(nextPlain)) : true;
+      const def = {
+        id: existing?.id ?? input.id ?? newId(),
+        name: input.name.trim().slice(0, 100),
+        scope: input.scope,
+        projectId: input.scope === 'global' ? null : input.projectId ?? null,
+        transport: sealedTransport,
+        // Any transport or secret edit revokes trust until tested and explicitly approved again.
+        enabled: !existing || transportChanged ? false : existing.enabled,
+        trusted: !existing || transportChanged ? false : existing.trusted,
+        lastStatus: !existing || transportChanged ? ('never-tested' as const) : existing.lastStatus,
+        lastError: !existing || transportChanged ? null : existing.lastError,
+        tools: !existing || transportChanged ? [] : existing.tools,
+      };
+      return this.store.upsertMcpServer(def);
+    });
     if (existing && transportChanged) this.revokeLiveMcpSessions(saved.projectId);
     const pub = publicMcpServer(saved);
     this.turnEngine.emitStream({ kind: 'mcp_upsert', projectId: saved.projectId, data: pub });
@@ -1526,8 +1575,10 @@ ${input.description}`;
   mcpDelete(input: { mcpId: string }) {
     const existing = this.store.getMcpServer(input.mcpId);
     if (existing) {
-      this.store.deleteSecretBlobsForRefs(extractSecretRefs(existing.transport));
-      this.store.deleteMcpServer(input.mcpId);
+      this.store.db.tx(() => {
+        this.store.deleteSecretBlobsForRefs(extractSecretRefs(existing.transport));
+        this.store.deleteMcpServer(input.mcpId);
+      });
       this.revokeLiveMcpSessions(existing.projectId);
     }
     return { deleted: true };
@@ -1802,7 +1853,14 @@ ${input.description}`;
   }
 
   async cuStatus() {
-    return { ...(await this.cu.status()), lease: this.cu.getLease(), log: this.cu.getLog() };
+    const st = await this.cu.status();
+    if (this.cu.getLease() && (!st.accessibility || !st.screenRecording)) {
+      const l = this.cu.getLease()!;
+      this.cu.stopLease();
+      this.store.addAudit({ projectId: l.projectId, actionClass: 'cu_lease_revoked', target: l.targetName, outcome: 'macos_permission_revoked' });
+      this.turnEngine.emitStream({ kind: 'cu_event', data: { type: 'lease_revoked', reason: 'macOS permission revoked' } });
+    }
+    return { ...st, lease: this.cu.getLease(), log: this.cu.getLog() };
   }
 
   async cuRequestAccess(input: { kind: 'accessibility' | 'screen' }) {
@@ -1828,9 +1886,25 @@ ${input.description}`;
   }
 
   async cuStep(input: { action: 'screenshot' | 'move' | 'click' | 'type' | 'key'; x?: number; y?: number; text?: string; button?: 'left' | 'right'; key?: string }) {
-    const res = await this.cu.executeStep(input.action, input, path.join(this.appDataDir, 'screenshots', 'cu'));
-    this.turnEngine.emitStream({ kind: 'cu_event', data: { type: 'step', action: input.action, result: res.message, log: this.cu.getLog() } });
-    return res;
+    if (this.store.getKv('security.emergencyStopped', false)) {
+      this.cu.stopLease();
+      throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop is active; Computer Use lease revoked and actions are disabled.');
+    }
+    try {
+      const res = await this.cu.executeStep(input.action, input, path.join(this.appDataDir, 'screenshots', 'cu'));
+      let dataUrl: string | undefined;
+      if (res.outputPath && fs.existsSync(res.outputPath)) {
+        const buf = fs.readFileSync(res.outputPath);
+        dataUrl = `data:image/png;base64,${buf.toString('base64')}`;
+      }
+      const lease = this.cu.getLease();
+      this.turnEngine.emitStream({ kind: 'cu_event', data: { type: 'step', action: input.action, result: res.message, log: this.cu.getLog(), lease } });
+      return { ...res, dataUrl, bounds: lease?.bounds ?? null };
+    } catch (err) {
+      const lease = this.cu.getLease();
+      this.turnEngine.emitStream({ kind: 'cu_event', data: { type: 'step_error', action: input.action, error: (err as Error).message, log: this.cu.getLog(), lease } });
+      throw err;
+    }
   }
 
   // ---------------------------------------------------------------- Diagnostics, backup, lifecycle
@@ -2076,7 +2150,11 @@ ${input.description}`;
                 { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' },
               ],
             });
-            return res.approved;
+            if (!res.approved) return false;
+            const nowJob = this.turnEngine.getActiveJobForSession(identity.engineSessionKey);
+            if (!nowJob || nowJob.cancelRequested) return false;
+            if (activeTurn && nowJob.jobId !== activeTurn.jobId) return false;
+            return true;
           },
         );
       }

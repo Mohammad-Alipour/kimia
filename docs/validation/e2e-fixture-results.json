@@ -1,6 +1,6 @@
 {
   "mode": "fixture ACP subprocess (FakeKimiForTests) + real Electron UI + real PTY + real MCP server + real sandboxed browser view",
-  "passed": 23,
+  "passed": 24,
   "failed": 0,
   "results": [
     {
@@ -114,7 +114,12 @@
       "detail": ""
     },
     {
-      "name": "23 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session",
+      "name": "23 MCP key rotate and delete via real Edit modal UI with mask display and no duplicate servers",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "24 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session",
       "state": "PASS",
       "detail": ""
     }

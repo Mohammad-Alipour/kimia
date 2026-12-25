@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Upload, Plus, CheckCircle2, PlugZap, ShieldCheck, Play } from 'lucide-react';
-import type { McpServerDef, McpTransport, SkillInfo } from '@kimi-bot/protocol';
+import { MCP_SECRET_MASK, type McpServerDef, type McpTransport, type SkillInfo } from '@kimi-bot/protocol';
 import { api } from '../api.js';
-import { Badge, EmptyState, Modal, StatusBadge } from '../components/common.js';
+import { Badge, ConfirmModal, EmptyState, Modal, StatusBadge } from '../components/common.js';
 import { useApp } from '../store.js';
 
 export function SkillsMcpView(): React.ReactElement {
@@ -283,6 +283,8 @@ function McpPane(): React.ReactElement {
   const { projectId, showToast } = useApp();
   const [servers, setServers] = useState<McpServerDef[]>([]);
   const [editOpen, setEditOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<McpServerDef | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<McpServerDef | null>(null);
   const [trustServer, setTrustServer] = useState<McpServerDef | null>(null);
   const [testingIds, setTestingIds] = useState<Record<string, boolean>>({});
 
@@ -317,7 +319,7 @@ function McpPane(): React.ReactElement {
       <div className="content-wrap">
         <div className="row space-between mb-12">
           <div className="small muted">MCP servers are passed to Kimi sessions over ACP only when enabled AND trusted. Editing transport resets trust.</div>
-          <button className="btn btn-primary btn-sm" onClick={() => setEditOpen(true)}>
+          <button className="btn btn-primary btn-sm" onClick={() => { setEditTarget(null); setEditOpen(true); }}>
             <Plus size={13} /> Add MCP server
           </button>
         </div>
@@ -361,6 +363,7 @@ function McpPane(): React.ReactElement {
             )}
 
             <div className="row-wrap mt-8">
+              <button className="btn btn-sm" onClick={() => { setEditTarget(s); setEditOpen(true); }} data-testid="edit-mcp-btn">Edit</button>
               <button className="btn btn-sm" disabled={Boolean(testingIds[s.id])} onClick={() => void test(s)}>
                 <PlugZap size={12} /> {testingIds[s.id] ? 'Testing…' : 'Test connection'}
               </button>
@@ -384,10 +387,7 @@ function McpPane(): React.ReactElement {
               )}
               <button
                 className="btn btn-sm btn-danger"
-                onClick={async () => {
-                  await api('mcpDelete', { mcpId: s.id });
-                  await load();
-                }}
+                onClick={() => setDeleteTarget(s)}
               >
                 Delete
               </button>
@@ -399,11 +399,34 @@ function McpPane(): React.ReactElement {
       {editOpen && (
         <McpEditModal
           projectId={projectId}
+          existing={editTarget}
           onClose={() => setEditOpen(false)}
-          onSaved={async () => {
+          onSaved={async (wasEdit, transportChanged) => {
             setEditOpen(false);
             await load();
-            showToast('MCP definition saved (untrusted & disabled until tested and approved)');
+            showToast(wasEdit
+              ? (transportChanged ? 'MCP updated — transport/secret changed so trust was reset; run Test connection before enabling' : 'MCP settings updated')
+              : 'MCP definition saved (untrusted & disabled until tested and approved)');
+          }}
+        />
+      )}
+
+      {deleteTarget && (
+        <ConfirmModal
+          title={`Delete MCP server ${deleteTarget.name}?`}
+          body="Deletes this connection definition and its encrypted secret entries from local storage and closes live sessions that had its tools loaded. Files and external accounts are unaffected."
+          confirmLabel="Delete server"
+          danger
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={async () => {
+            try {
+              await api('mcpDelete', { mcpId: deleteTarget.id });
+              setDeleteTarget(null);
+              await load();
+              showToast('MCP server and its stored secrets deleted');
+            } catch (err) {
+              showToast(`Delete failed: ${(err as Error).message}`);
+            }
           }}
         />
       )}
@@ -444,24 +467,36 @@ function McpPane(): React.ReactElement {
   );
 }
 
-function McpEditModal({ projectId, onClose, onSaved }: { projectId: string | null; onClose: () => void; onSaved: () => void }): React.ReactElement {
+const MASK_DISPLAY = '••••••••';
+
+function formatKvForEdit(map: Record<string, string> | undefined): string {
+  if (!map) return '';
+  return Object.entries(map).map(([k, v]) => `${k}=${v === MCP_SECRET_MASK ? MASK_DISPLAY : v}`).join('\n');
+}
+
+function McpEditModal({ projectId, existing, onClose, onSaved }: { projectId: string | null; existing?: McpServerDef | null; onClose: () => void; onSaved: (wasEdit: boolean, transportChanged: boolean) => void }): React.ReactElement {
   const { showToast } = useApp();
-  const [name, setName] = useState('');
-  const [scope, setScope] = useState<'project' | 'global'>('project');
-  const [kind, setKind] = useState<'stdio' | 'http'>('stdio');
-  const [command, setCommand] = useState('');
-  const [argsText, setArgsText] = useState('');
-  const [envText, setEnvText] = useState('');
-  const [url, setUrl] = useState('');
-  const [headersText, setHeadersText] = useState('');
+  const [name, setName] = useState(existing?.name ?? '');
+  const [scope, setScope] = useState<'project' | 'global'>(existing?.scope ?? 'project');
+  const [kind, setKind] = useState<'stdio' | 'http'>(existing?.transport.type ?? 'stdio');
+  const [command, setCommand] = useState(existing?.transport.type === 'stdio' ? existing.transport.command : '');
+  const [argsText, setArgsText] = useState(existing?.transport.type === 'stdio' ? existing.transport.args.join(' ') : '');
+  const [envText, setEnvText] = useState(existing?.transport.type === 'stdio' ? formatKvForEdit(existing.transport.env) : '');
+  const [url, setUrl] = useState(existing?.transport.type === 'http' ? existing.transport.url : '');
+  const [headersText, setHeadersText] = useState(existing?.transport.type === 'http' ? formatKvForEdit(existing.transport.headers) : '');
+  const [busy, setBusy] = useState(false);
 
   const parseKv = (txt: string): Record<string, string> => {
     const out: Record<string, string> = {};
     for (const line of txt.split('\n')) {
-      const t = line.trim();
-      if (!t) continue;
+      const t = line.trimEnd();
+      if (!t.trim()) continue;
       const i = t.indexOf('=');
-      if (i > 0) out[t.slice(0, i).trim()] = t.slice(i + 1);
+      if (i > 0) {
+        const k = t.slice(0, i).trim();
+        const rawVal = t.slice(i + 1);
+        out[k] = rawVal === MASK_DISPLAY ? MCP_SECRET_MASK : rawVal;
+      }
     }
     return out;
   };
@@ -471,57 +506,69 @@ function McpEditModal({ projectId, onClose, onSaved }: { projectId: string | nul
       kind === 'stdio'
         ? { type: 'stdio', command: command.trim(), args: argsText.match(/(?:[^\s"]+|"[^"]*")+/g)?.map((s) => s.replace(/^"|"$/g, '')) ?? [], env: parseKv(envText) }
         : { type: 'http', url: url.trim(), headers: parseKv(headersText) };
+    setBusy(true);
     try {
-      await api('mcpUpsert', { name: name.trim(), scope, projectId: scope === 'project' ? projectId : null, transport });
-      onSaved();
+      const saved: McpServerDef = await api('mcpUpsert', { id: existing?.id, name: name.trim(), scope, projectId: scope === 'project' ? projectId : null, transport });
+      onSaved(Boolean(existing), Boolean(existing && !saved.enabled));
     } catch (err) {
       showToast((err as Error).message);
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
     <Modal
-      title="Add MCP server definition"
+      title={existing ? `Edit MCP server — ${existing.name}` : 'Add MCP server definition'}
       onClose={onClose}
       wide
+      testId="mcp-edit-modal"
       footer={
         <>
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn btn-primary" disabled={!name.trim() || (kind === 'stdio' ? !command.trim() : !url.trim())} onClick={() => void save()}>
-            Save definition
+          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy || !name.trim() || (kind === 'stdio' ? !command.trim() : !url.trim())} onClick={() => void save()} data-testid="save-mcp-def-btn">
+            {busy ? 'Saving…' : existing ? 'Save changes' : 'Save definition'}
           </button>
         </>
       }
     >
       <div className="form-grid-1">
         <div className="row-wrap">
-          <input className="input grow" style={{ minWidth: 220 }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Server name (e.g. local-fs)" />
+          <input className="input grow" style={{ minWidth: 220 }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Server name (e.g. local-fs)" data-testid="mcp-name-input" />
           <select className="select" style={{ width: 'auto' }} value={scope} onChange={(e) => setScope(e.target.value as 'project' | 'global')}>
             <option value="project">Project scope</option>
             <option value="global">Global (all projects)</option>
           </select>
-          <button className={`btn btn-sm ${kind === 'stdio' ? 'btn-primary' : ''}`} onClick={() => setKind('stdio')}>
+          <button type="button" className={`btn btn-sm ${kind === 'stdio' ? 'btn-primary' : ''}`} onClick={() => setKind('stdio')}>
             stdio
           </button>
-          <button className={`btn btn-sm ${kind === 'http' ? 'btn-primary' : ''}`} onClick={() => setKind('http')}>
+          <button type="button" className={`btn btn-sm ${kind === 'http' ? 'btn-primary' : ''}`} onClick={() => setKind('http')}>
             http
           </button>
         </div>
 
         {kind === 'stdio' ? (
           <>
-            <input className="input" value={command} onChange={(e) => setCommand(e.target.value)} placeholder="Absolute command (e.g. /opt/homebrew/bin/node or npx)" />
+            <input className="input" value={command} onChange={(e) => setCommand(e.target.value)} placeholder="Absolute command (e.g. /opt/homebrew/bin/node or npx)" data-testid="mcp-command-input" />
             <input className="input" value={argsText} onChange={(e) => setArgsText(e.target.value)} placeholder="Arguments separated by spaces (e.g. /path/server.js /path/dir)" />
-            <textarea className="textarea" rows={3} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder="KEY=value per line — TOKEN/KEY/SECRET values encrypted in macOS Keychain" />
+            <div>
+              <label className="field-label">Environment variables</label>
+              <textarea className="textarea" rows={3} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder="KEY=value per line — TOKEN/KEY/SECRET values encrypted in macOS Keychain" data-testid="mcp-env-textarea" />
+            </div>
           </>
         ) : (
           <>
             <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://127.0.0.1:… or https://mcp.example.com/mcp" />
-            <textarea className="textarea" rows={3} value={headersText} onChange={(e) => setHeadersText(e.target.value)} placeholder="Header-Name=value per line — Authorization/Token encrypted in Keychain" />
+            <div>
+              <label className="field-label">HTTP headers</label>
+              <textarea className="textarea" rows={3} value={headersText} onChange={(e) => setHeadersText(e.target.value)} placeholder="Header-Name=value per line — Authorization/Token encrypted in Keychain" data-testid="mcp-headers-textarea" />
+            </div>
           </>
         )}
+        <div className="small muted">
+          {existing ? 'Sensitive values are shown masked. Enter a new value to rotate/replace; clear the value (KEY=) or delete the line to remove that secret. ' : 'TOKEN/KEY/SECRET values are encrypted in macOS Keychain. '}
+          Secret or transport changes revoke trust and reload affected live sessions; re-test and enable again afterwards. Press Delete on the card to remove the server and its stored secrets.
+        </div>
       </div>
     </Modal>
   );

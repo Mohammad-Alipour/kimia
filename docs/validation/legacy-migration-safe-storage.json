@@ -1,0 +1,6 @@
+{
+  "test": "Real packaged Electron safeStorage Keychain legacy MCP secret migration",
+  "maskedInApi": true,
+  "encryptedRefInSqlite": true,
+  "state": "PASS"
+}

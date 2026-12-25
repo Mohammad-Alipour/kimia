@@ -560,8 +560,52 @@ try {
     await page.screenshot({ path: path.join(evidenceDir, 'ui-09-after-restart.png') });
   });
 
+  await step('23 MCP key rotate and delete via real Edit modal UI with mask display and no duplicate servers', async () => {
+    await openAccountNav('nav-tools', 'overlay-tools');
+    await page.click('.tab-btn:has-text("MCP Servers")');
+    await page.waitForSelector('[data-testid="mcp-card-Fixture Math MCP"]');
+
+    const openEdit = async () => {
+      await page.locator('[data-testid="mcp-card-Fixture Math MCP"] [data-testid="edit-mcp-btn"]').click();
+      await page.waitForSelector('[data-testid="mcp-edit-modal"]');
+    };
+    // Rotate/add API key on existing server via Edit modal (same id -> no duplicate).
+    await openEdit();
+    await page.fill('[data-testid="mcp-env-textarea"]', 'SAFE_MODE=fixture\nAPI_TOKEN=ui-first-secret-111');
+    await page.click('[data-testid="save-mcp-def-btn"]');
+    await page.waitForSelector('[data-testid="mcp-edit-modal"]', { state: 'detached' });
+    await page.waitForTimeout(300);
+
+    let servers = await invoke('mcpList', { projectId });
+    assert(servers.filter((s) => s.name === 'Fixture Math MCP').length === 1, 'Edit updates same server id without duplicate card');
+    let srv = servers.find((s) => s.name === 'Fixture Math MCP');
+    assert(srv.transport.env.API_TOKEN === '__KB_SECRET_SET__' && srv.enabled === false && srv.trusted === false, 'rotated secret masked and trust reset');
+
+    // Rotate to a new value via Edit modal, then open Edit to confirm mask bullet display (not plaintext and not internal token).
+    await openEdit();
+    const shown1 = await page.inputValue('[data-testid="mcp-env-textarea"]');
+    assert(shown1.includes('API_TOKEN=••••••••') && !shown1.includes('ui-first-secret-111'), `secret shown masked in edit UI, got ${shown1}`);
+    await page.fill('[data-testid="mcp-env-textarea"]', 'SAFE_MODE=fixture\nAPI_TOKEN=ui-second-secret-222');
+    await page.click('[data-testid="save-mcp-def-btn"]');
+    await page.waitForSelector('[data-testid="mcp-edit-modal"]', { state: 'detached' });
+    await page.waitForTimeout(300);
+
+    await openEdit();
+    const shown2 = await page.inputValue('[data-testid="mcp-env-textarea"]');
+    assert(shown2.includes('API_TOKEN=••••••••') && !shown2.includes('ui-second-secret-222'), 'second rotated value masked too');
+    // Delete key by setting KEY= empty and Save.
+    await page.fill('[data-testid="mcp-env-textarea"]', 'SAFE_MODE=fixture\nAPI_TOKEN=');
+    await page.click('[data-testid="save-mcp-def-btn"]');
+    await page.waitForSelector('[data-testid="mcp-edit-modal"]', { state: 'detached' });
+    await page.waitForTimeout(300);
+    servers = await invoke('mcpList', { projectId });
+    srv = servers.find((s) => s.name === 'Fixture Math MCP');
+    assert(srv.transport.env.API_TOKEN === undefined && srv.transport.env.SAFE_MODE === 'fixture', `deleted key absent from stored env: ${JSON.stringify(srv.transport.env)}`);
+    await page.click('[data-testid="close-workspace-overlay-btn"]');
+  });
+
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));
-  record('23 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
+  record('24 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
 } catch (err) {
   record('E2E fatal harness error', 'FAIL', (err && err.stack ? err.stack : String(err)).slice(0, 600));
 } finally {

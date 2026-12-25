@@ -26,6 +26,7 @@ export class AppDatabase {
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA synchronous = NORMAL;');
+    this.db.exec('PRAGMA secure_delete = ON;');
     this.migrate();
   }
 
@@ -50,6 +51,10 @@ export class AppDatabase {
   get schemaVersion(): number {
     const row = this.db.prepare('SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations').get() as { v: number };
     return Number(row.v);
+  }
+
+  exec(sql: string): void {
+    this.db.exec(sql);
   }
 
   tx<T>(fn: () => T): T {

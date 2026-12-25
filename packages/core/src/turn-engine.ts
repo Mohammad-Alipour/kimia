@@ -107,6 +107,7 @@ export class TurnEngine {
   private permissionWriteHints = new Map<string, { sessionKey: string; paths: Array<{ path: string; contentHash: string | null }> }>();
   private contextHashes = new Map<string, string>();
   private pendingAppActionResolvers = new Map<string, (result: { approved: boolean; optionId?: string | null; data?: Record<string, unknown> | null }) => void>();
+  private appActionTurnJobIds = new Map<string, string>();
   private approvalSweepTimer: NodeJS.Timeout;
   private loginTerminalId: string | null = null;
   private gatewayScriptPath: string;
@@ -1159,7 +1160,7 @@ export class TurnEngine {
     runId?: string | null;
     turnId?: string | null;
     toolCallId?: string | null;
-  }): Promise<{ approved: boolean; optionId?: string | null; data?: Record<string, unknown> | null }> {
+  }): Promise<{ approved: boolean; approvalId: string; digest: string; optionId?: string | null; data?: Record<string, unknown> | null }> {
     const id = newId();
     const engineSessionKey = input.engineSessionKey ?? 'app-local';
     const digest = crypto.createHash('sha256').update(JSON.stringify({
@@ -1195,15 +1196,20 @@ export class TurnEngine {
     });
     this.emitStream({ kind: 'approval_upsert', projectId: input.projectId, conversationId: approval.conversationId, data: approval });
     this.callbacks.onNotify({ title: input.title, body: input.description.slice(0, 140), kind: 'approval' });
+    if (input.turnId) this.appActionTurnJobIds.set(id, input.turnId);
     return new Promise((resolve) => {
+      const finish = (res: { approved: boolean; optionId?: string | null; data?: Record<string, unknown> | null }) => {
+        this.appActionTurnJobIds.delete(id);
+        resolve({ ...res, approvalId: id, digest });
+      };
       const timer = setTimeout(() => {
         this.pendingAppActionResolvers.delete(id);
-        resolve({ approved: false, optionId: null });
+        finish({ approved: false, optionId: null });
       }, (input.expiresMs ?? 10 * 60_000) + 500);
       timer.unref?.();
       this.pendingAppActionResolvers.set(id, (res) => {
         clearTimeout(timer);
-        resolve(res);
+        finish(res);
       });
     });
   }
@@ -1226,7 +1232,8 @@ export class TurnEngine {
     if (willApprove && current.engineSessionKey && current.engineSessionKey !== 'app-local') {
       const live = this.runtime.getSessionInfo(current.engineSessionKey);
       const activeJob = this.activeBySession.get(current.engineSessionKey);
-      if (!live?.alive || (activeJob && activeJob.cancelRequested) || (current.kind === 'app_action' && activeJob?.cancelRequested)) {
+      const boundTurnJobId = this.appActionTurnJobIds.get(current.id);
+      if (!live?.alive || !activeJob || activeJob.cancelRequested || (boundTurnJobId && activeJob.jobId !== boundTurnJobId)) {
         const cancelled = this.store.expireApproval(current.id, 'cancelled');
         this.pendingAppActionResolvers.get(current.id)?.({ approved: false });
         this.pendingAppActionResolvers.delete(current.id);
@@ -1602,7 +1609,7 @@ export class TurnEngine {
     const contentHash = crypto.createHash('sha256').update(content).digest('hex');
     const approvedMap = this.preApprovedWrites.get(sessionKey);
     const pre = approvedMap?.get(canonical);
-    if (pre && pre.uses > 0 && (pre.contentHash === null || pre.contentHash === contentHash) && (pre.turnJobId === null || pre.turnJobId === activeBefore?.jobId)) {
+    if (pre && pre.uses > 0 && pre.contentHash !== null && pre.contentHash === contentHash && activeBefore && pre.turnJobId === activeBefore.jobId) {
       if (pre.uses === 1) approvedMap!.delete(canonical);
       else approvedMap!.set(canonical, { ...pre, uses: pre.uses - 1 });
       this.writeFileAtomic(canonical, content);
@@ -1636,6 +1643,15 @@ export class TurnEngine {
     if (!res.approved) {
       this.callbacks.onAudit({ projectId, actionClass: 'fs_write_denied', target: canonical, outcome: 'denied_by_user_or_expired' });
       throw new RequestError(-32603, 'File write denied by user or expired in Kimi Bot', { path: canonical });
+    }
+
+    // Re-read approval row from storage and verify it is exactly the approved, unexpired record for this digest.
+    const storedApproval = this.store.getApproval(res.approvalId);
+    const chosenOpt = storedApproval?.options.find((o) => o.optionId === storedApproval.decisionOptionId);
+    const decisionIsAllow = Boolean(chosenOpt?.kind.startsWith('allow') || storedApproval?.decisionOptionId === 'allow_once');
+    if (!storedApproval || storedApproval.status !== 'approved' || storedApproval.digest !== res.digest || !decisionIsAllow || Date.parse(storedApproval.expiresAt) <= Date.now()) {
+      this.callbacks.onAudit({ projectId, actionClass: 'fs_write_denied', target: canonical, outcome: 'stored_approval_invalid' });
+      throw new RequestError(-32603, 'File write aborted: approval record is invalid, mismatched or expired', { path: canonical });
     }
 
     // Post-approval re-verification: turn must still be active and not cancelled; path must not have swapped via symlink.

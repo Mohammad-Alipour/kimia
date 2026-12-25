@@ -64,6 +64,8 @@ export class ComputerUseBridge {
   }
 
   async startLease(input: { projectId: string; targetName: string; maxMinutes: number }): Promise<{ projectId: string; targetName: string; pid: number; windowId: number; bounds: CuBounds; expiresAt: string; startedAt: string }> {
+    // Never leave a stale previous lease active if starting the new target lease fails.
+    this.stopLease();
     if (!fs.existsSync(this.helperPath)) throw new AppError('CU_HELPER_MISSING', 'Computer Use helper is not built');
     const r = await runCuHelper(this.helperPath, ['resolve-target', '--name', input.targetName.slice(0, 120)], 10000);
     assertHelperOk(r, 'Resolve target window');
@@ -94,7 +96,7 @@ export class ComputerUseBridge {
       targetName: this.lease.targetName,
       pid: this.lease.pid,
       windowId: this.lease.windowId,
-      bounds: this.lease.bounds,
+      bounds: { ...this.lease.bounds },
       expiresAt: new Date(this.lease.expiresAt).toISOString(),
       startedAt: this.lease.startedAt,
       active: true,
@@ -114,54 +116,83 @@ export class ComputerUseBridge {
     return [...this.actionLog];
   }
 
-  async executeStep(action: 'screenshot' | 'move' | 'click' | 'type' | 'key', params: { x?: number; y?: number; text?: string; button?: 'left' | 'right'; key?: string }, outDir: string): Promise<{ ok: boolean; outputPath?: string; message: string }> {
+  private async runScopedHelper(args: string[], label: string, timeoutMs = 10000, revokeCodes: number[] = [3, 7, 9]) {
+    const r = await runCuHelper(this.helperPath, args, timeoutMs);
+    if (r.code !== 0 && revokeCodes.includes(r.code)) {
+      this.log('lease_revoked', `${label}: lease invalidated (helper exit ${r.code})`);
+      this.stopLease();
+    }
+    assertHelperOk(r, label);
+    return r;
+  }
+
+  async executeStep(action: 'screenshot' | 'move' | 'click' | 'type' | 'key', params: { x?: number; y?: number; text?: string; button?: 'left' | 'right'; key?: string }, outDir: string): Promise<{ ok: boolean; outputPath?: string; bounds?: CuBounds; message: string }> {
     const lease = this.getLease();
     if (!lease) throw new AppError('CU_LEASE_REQUIRED', 'No active Computer Use lease; start one explicitly first');
     const st = await this.status();
-    if (!st.accessibility && action !== 'screenshot') throw new AppError('CU_ACCESSIBILITY_DENIED', 'macOS Accessibility permission not granted');
-    if (action === 'screenshot' && !st.screenRecording) throw new AppError('CU_SCREEN_DENIED', 'macOS Screen Recording permission not granted');
+    if (!st.accessibility && action !== 'screenshot') {
+      this.log('lease_revoked', 'Accessibility permission missing or revoked during step');
+      this.stopLease();
+      throw new AppError('CU_ACCESSIBILITY_DENIED', 'macOS Accessibility permission not granted or revoked; Computer Use lease has been revoked');
+    }
+    if (action === 'screenshot' && !st.screenRecording) {
+      this.log('lease_revoked', 'Screen Recording permission missing or revoked during step');
+      this.stopLease();
+      throw new AppError('CU_SCREEN_DENIED', 'macOS Screen Recording permission not granted or revoked; Computer Use lease has been revoked');
+    }
 
     const wid = String(lease.windowId);
+    const pidArg = String(lease.pid);
+    const expectedBounds = `${lease.bounds.x},${lease.bounds.y},${lease.bounds.width},${lease.bounds.height}`;
+    const frameArgs = ['--window-id', wid, '--pid', pidArg, '--expected-bounds', expectedBounds];
+
     switch (action) {
       case 'screenshot': {
         fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
         const out = `${outDir}/cu-${Date.now()}-${lease.windowId}.png`;
-        const r = await runCuHelper(this.helperPath, ['screenshot', '--out', out, '--window-id', wid]);
-        assertHelperOk(r, 'Window screenshot');
+        await this.runScopedHelper(['screenshot', '--out', out, '--window-id', wid], 'Window screenshot', 10000, [7]);
         if (!fs.existsSync(out)) throw new AppError('CU_SCREENSHOT_MISSING', 'Helper exited 0 but screenshot file was not created');
-        this.log(action, `Window ${wid} captured`);
-        return { ok: true, outputPath: out, message: out };
+        // Fresh screenshot re-anchors the lease window bounds for subsequent click coordinates.
+        const info = await runCuHelper(this.helperPath, ['window-info', '--window-id', wid], 5000);
+        if (info.code === 0) {
+          try {
+            const parsed = JSON.parse(info.stdout) as { pid?: number; bounds?: CuBounds };
+            if (parsed.pid && parsed.pid !== lease.pid) {
+              this.stopLease();
+              throw new AppError('CU_TARGET_CHANGED', 'Window owner process changed during screenshot; Computer Use lease revoked');
+            }
+            if (parsed.pid === lease.pid && parsed.bounds && this.lease) this.lease.bounds = parsed.bounds;
+          } catch { /* keep lease bounds */ }
+        }
+        this.log(action, `Window ${wid} captured and frame anchored`);
+        return { ok: true, outputPath: out, bounds: this.lease ? { ...this.lease.bounds } : undefined, message: out };
       }
       case 'move': {
         if (!Number.isFinite(params.x) || !Number.isFinite(params.y)) throw new AppError('INVALID_COORD', 'x and y required');
         const x = String(Math.round(params.x!));
         const y = String(Math.round(params.y!));
-        const r = await runCuHelper(this.helperPath, ['move', '--window-id', wid, '--x', x, '--y', y]);
-        assertHelperOk(r, 'Move pointer');
+        await this.runScopedHelper(['move', ...frameArgs, '--x', x, '--y', y], 'Move pointer');
         this.log(action, `${x},${y} in window ${wid}`);
-        return { ok: true, message: 'Moved pointer inside leased window' };
+        return { ok: true, message: 'Moved pointer inside leased target window' };
       }
       case 'click': {
         if (!Number.isFinite(params.x) || !Number.isFinite(params.y)) throw new AppError('INVALID_COORD', 'x and y required');
         const x = String(Math.round(params.x!));
         const y = String(Math.round(params.y!));
-        const r = await runCuHelper(this.helperPath, ['click', '--window-id', wid, '--x', x, '--y', y, '--button', params.button ?? 'left']);
-        assertHelperOk(r, 'Click');
+        await this.runScopedHelper(['click', ...frameArgs, '--x', x, '--y', y, '--button', params.button ?? 'left'], 'Click');
         this.log(action, `click ${x},${y} (${params.button ?? 'left'}) in window ${wid}`);
         return { ok: true, message: 'Clicked inside leased target window' };
       }
       case 'type': {
         const text = (params.text ?? '').slice(0, 2000);
         if (!text) throw new AppError('INVALID_TEXT', 'Text required');
-        const r = await runCuHelper(this.helperPath, ['type', '--window-id', wid, '--text', text], 15000);
-        assertHelperOk(r, 'Type text');
+        await this.runScopedHelper(['type', ...frameArgs, '--text', text], 'Type text', 15000);
         this.log(action, `Typed ${text.length} characters into window ${wid} (content redacted)`);
         return { ok: true, message: `Typed ${text.length} characters` };
       }
       case 'key': {
         if (!params.key) throw new AppError('INVALID_KEY', 'Key name required');
-        const r = await runCuHelper(this.helperPath, ['key', '--window-id', wid, '--key', params.key]);
-        assertHelperOk(r, 'Key press');
+        await this.runScopedHelper(['key', ...frameArgs, '--key', params.key], 'Key press');
         this.log(action, `key ${params.key} in window ${wid}`);
         return { ok: true, message: `Pressed ${params.key}` };
       }
