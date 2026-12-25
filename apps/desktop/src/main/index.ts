@@ -77,7 +77,8 @@ function buildAppMenu(): void {
     {
       label: 'File',
       submenu: [
-        { label: 'New Conversation', accelerator: 'CmdOrCtrl+N', click: sendMenu('new-chat') },
+        { label: 'New Bot', accelerator: 'CmdOrCtrl+N', click: sendMenu('new-bot') },
+        { label: 'New Group Chat', accelerator: 'CmdOrCtrl+Shift+N', click: sendMenu('new-group') },
         { label: 'Quick Switch…', accelerator: 'CmdOrCtrl+K', click: sendMenu('quick-switch') },
         { type: 'separator' },
         {
@@ -239,7 +240,7 @@ async function createWindow(): Promise<BrowserWindow> {
     minWidth: 1024,
     minHeight: 720,
     title: 'Kimi Bot',
-    backgroundColor: '#141c22',
+    backgroundColor: '#000000',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 15 },
     show: false,

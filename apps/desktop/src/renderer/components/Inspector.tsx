@@ -7,6 +7,14 @@ import { useApp } from '../store.js';
 
 export type InspectorTab = 'changes' | 'files' | 'activity';
 
+export function GitWorktreePanel(): React.ReactElement {
+  return <div className="git-worktree-panel" data-testid="git-worktree-panel"><ChangesTab /></div>;
+}
+
+export function WorkspaceFilesPanel({ conversationId }: { conversationId: string | null }): React.ReactElement {
+  return <FilesTab conversationId={conversationId} />;
+}
+
 export function Inspector({ tab, setTab }: { tab: InspectorTab; setTab: (t: InspectorTab) => void }): React.ReactElement {
   const { project, activeConversationId, activities } = useApp();
   return (
@@ -47,9 +55,9 @@ function ChangesTab(): React.ReactElement {
   const load = async () => {
     if (!project) return;
     const wtList = await api('worktreeList', { projectId: project.id });
-    setWorktrees(wtList);
     const targetRepo = project.repos.find((r) => r.id === repoId)?.id ?? project.repos[0]?.id;
-    if (targetRepo) setRepoId(targetRepo);
+    setWorktrees(wtList.filter((w: { repoId: string }) => w.repoId === targetRepo));
+    if (targetRepo && targetRepo !== repoId) setRepoId(targetRepo);
     if (targetRepo) {
       setLoading(true);
       try {
@@ -75,7 +83,7 @@ function ChangesTab(): React.ReactElement {
       <div className="form-grid-1">
         <div>
           <label className="field-label">Repository</label>
-          <select className="select" value={repoId} onChange={(e) => setRepoId(e.target.value)}>
+          <select className="select" value={repoId} onChange={(e) => { setRepoId(e.target.value); setSelectedWt(''); }} data-testid="git-repo-select">
             {project.repos.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.canonicalPath.split('/').pop()} ({r.branch ?? 'non-git'})
@@ -109,6 +117,13 @@ function ChangesTab(): React.ReactElement {
               ))}
             </select>
           </div>
+          {diffData && (
+            <div className="kb-target-box mt-8 small" data-testid="git-target-box" dir="ltr">
+              <div><strong>Target path:</strong> {diffData.cwd}</div>
+              <div><strong>Branch:</strong> {diffData.branch ?? 'unknown'} {selectedWt ? '(selected worktree)' : '(main checkout)'}</div>
+              <div><strong>Remote:</strong> {diffData.remoteUrl ?? 'none'}</div>
+            </div>
+          )}
           <div className="row mt-8">
             <input className="input" style={{ fontSize: 12, minHeight: 28 }} placeholder="branch name e.g. kb/feature" value={branchName} onChange={(e) => setBranchName(e.target.value)} />
             <button
@@ -185,13 +200,13 @@ function ChangesTab(): React.ReactElement {
         )}
       </div>
 
-      {commitOpen && <CommitModal repoId={repoId} defaultCwd={selectedWt ? undefined : undefined} onClose={() => setCommitOpen(false)} onDone={() => { setCommitOpen(false); void load(); }} />}
-      {prOpen && <PrModal repoId={repoId} onClose={() => setPrOpen(false)} />}
+      {commitOpen && <CommitModal repoId={repoId} worktreeId={selectedWt || undefined} target={diffData} onClose={() => setCommitOpen(false)} onDone={() => { setCommitOpen(false); void load(); }} />}
+      {prOpen && <PrModal repoId={repoId} worktreeId={selectedWt || undefined} target={diffData} defaultBranch={project.repos.find((r) => r.id === repoId)?.defaultRef?.replace(/^origin\//, '') || 'main'} onClose={() => setPrOpen(false)} />}
     </div>
   );
 }
 
-function CommitModal({ repoId, onClose, onDone }: { repoId: string; defaultCwd?: string; onClose: () => void; onDone: () => void }): React.ReactElement {
+function CommitModal({ repoId, worktreeId, target, onClose, onDone }: { repoId: string; worktreeId?: string; target: { cwd?: string; branch?: string | null; remoteUrl?: string | null } | null; onClose: () => void; onDone: () => void }): React.ReactElement {
   const { showToast } = useApp();
   const [message, setMessage] = useState('');
   const [includeAll, setIncludeAll] = useState(true);
@@ -199,7 +214,7 @@ function CommitModal({ repoId, onClose, onDone }: { repoId: string; defaultCwd?:
   const submit = async () => {
     setBusy(true);
     try {
-      const r = await api('repoCommit', { repoId, message, includeAllTracked: includeAll, confirmed: true });
+      const r = await api('repoCommit', { repoId, worktreeId, message, includeAllTracked: includeAll, confirmed: true });
       showToast(`Committed ${String(r.commit).slice(0, 8)}`);
       onDone();
     } catch (err) {
@@ -211,19 +226,24 @@ function CommitModal({ repoId, onClose, onDone }: { repoId: string; defaultCwd?:
   return (
     <Modal
       title="Create local commit (no push)"
+      testId="commit-modal"
       onClose={onClose}
       footer={
         <>
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn btn-primary" disabled={busy || !message.trim()} onClick={() => void submit()}>
+          <button className="btn btn-primary" disabled={busy || !message.trim()} onClick={() => void submit()} data-testid="confirm-commit-btn">
             {busy ? 'Committing…' : 'Commit locally'}
           </button>
         </>
       }
     >
       <div className="form-grid-1">
+        <div className="kb-target-box small" dir="ltr">
+          <div><strong>Commit target:</strong> {target?.cwd ?? worktreeId ?? repoId}</div>
+          <div><strong>Branch:</strong> {target?.branch ?? 'unknown'}</div>
+        </div>
         <div>
           <label className="field-label">Commit message</label>
           <input className="input" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="feat: describe change" />
@@ -238,18 +258,18 @@ function CommitModal({ repoId, onClose, onDone }: { repoId: string; defaultCwd?:
   );
 }
 
-function PrModal({ repoId, onClose }: { repoId: string; onClose: () => void }): React.ReactElement {
+function PrModal({ repoId, worktreeId, target, defaultBranch, onClose }: { repoId: string; worktreeId?: string; target: { cwd?: string; branch?: string | null; remoteUrl?: string | null } | null; defaultBranch: string; onClose: () => void }): React.ReactElement {
   const { showToast } = useApp();
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [base, setBase] = useState('main');
+  const [base, setBase] = useState(defaultBranch);
   const [busy, setBusy] = useState(false);
   const [prUrl, setPrUrl] = useState<string | null>(null);
 
   const submit = async () => {
     setBusy(true);
     try {
-      const r = await api('repoCreateDraftPr', { repoId, title, body, base: base || undefined, confirmed: true });
+      const r = await api('repoCreateDraftPr', { repoId, worktreeId, title, body, base: base || undefined, confirmed: true });
       setPrUrl(r.prUrl);
       showToast('Draft PR created');
     } catch (err) {
@@ -262,6 +282,7 @@ function PrModal({ repoId, onClose }: { repoId: string; onClose: () => void }): 
   return (
     <Modal
       title="Push branch and create draft GitHub PR"
+      testId="pr-modal"
       onClose={onClose}
       footer={
         <>
@@ -269,7 +290,7 @@ function PrModal({ repoId, onClose }: { repoId: string; onClose: () => void }): 
             {prUrl ? 'Close' : 'Cancel'}
           </button>
           {!prUrl && (
-            <button className="btn btn-primary" disabled={busy || !title.trim()} onClick={() => void submit()}>
+            <button className="btn btn-primary" disabled={busy || !title.trim()} onClick={() => void submit()} data-testid="confirm-draft-pr-btn">
               {busy ? 'Pushing…' : 'Approve push & create draft PR'}
             </button>
           )}
@@ -286,6 +307,11 @@ function PrModal({ repoId, onClose }: { repoId: string; onClose: () => void }): 
         </div>
       ) : (
         <div className="form-grid-1">
+          <div className="kb-target-box small" dir="ltr">
+            <div><strong>Target path:</strong> {target?.cwd ?? worktreeId ?? repoId}</div>
+            <div><strong>Push branch:</strong> {target?.branch ?? 'unknown'}</div>
+            <div><strong>Remote:</strong> {target?.remoteUrl ?? 'origin'}</div>
+          </div>
           <div className="banner warn small">Explicit action: pushes the current feature branch to origin (never force-pushes, refuses default branch) and runs `gh pr create --draft`.</div>
           <div>
             <label className="field-label">PR title</label>

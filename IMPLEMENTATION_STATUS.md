@@ -1,115 +1,101 @@
 # Implementation status — Kimi Bot
 
-Last updated: 2026-12-25.
-Live provider Slice 0 smoke **PASSED** on real Kimi Code CLI 2.11.0. Slices 1–4 are **IMPLEMENTED** for local trusted-host scope and verified through unit/integration tests, fixture E2E and live packaged-app runs. Slice 5 packaging is **IMPLEMENTED** as an unsigned development DMG and verified on this Mac, while signed/notarized distribution and automatic CU execution are blocked on Apple credentials and user TCC consent. Slice 6 (remote runner / extra providers / collaboration) is **NOT STARTED** by design. Remote GitHub creation and push are held pending explicit owner confirmation of **`Mohammad-Alipour` / `kimi-bot` / `Private`**.
+Last updated: 2026-12-25 (reference-aligned UI redesign and 10-item security/lifecycle hardening cycle).
+Repository: **https://github.com/Mohammad-Alipour/kimi-bot** (**PRIVATE**, confirmed by owner; `visibility: PRIVATE` verified via `gh`).
+Active review PR: **#2** on branch `feat/desktop-kimi-chat` (includes Slice 0 commit `c782602`; duplicate parallel PR #1 closed unmerged as superseded after branch inclusion verified). **Nothing has been merged; merge requires explicit owner approval.**
 
-- Requested visibility: **PRIVATE** (confirmed in original request).
-- Repository name: `kimi-bot`; owner: **PENDING explicit confirmation** — authenticated `gh` account is `Mohammad-Alipour` (`repo` scope present); `Mohammad-Alipour/kimi-bot` confirmed absent.
-- Local target: Apple Silicon macOS. Verified on Apple M4 Pro, macOS 27.2.1 (`arm64`), Node `v26.15.1` (build/test), Electron `45.8.2` (bundled Node `v24.24.0`), npm `11.21.3`.
-- Kimi engine: official CLI `2.11.0` Mach-O `arm64` at `/Users/example-dev/.kimi-code/bin/kimi` (symlink `~/.local/bin/kimi`), installed via official `https://code.kimi.ai/kimi-code/install.sh` with `KIMI_NO_MODIFY_PATH=1`. `kimi doctor` PASS. Existing official `~/.kimi-code` OAuth login reused; no token read/copied, no global `config.toml` modification.
+- Requested visibility: **PRIVATE** (owner confirmed and explicitly authorized remote creation/push on 2026-12-25).
+- Repository name: `kimi-bot`; owner: **`Mohammad-Alipour`** (confirmed by owner).
+- Local target: Apple Silicon macOS. Verified on Apple M4 Pro, macOS 27.2.1 (`arm64`), Node `v26.15.1` (build/test), Electron `45.8.2` (bundled Node `v24.24.0`), npm `11.21.3`, Swift `arm64` helpers compiled and ad-hoc signed by `scripts/build-cu-helper.sh`.
+- Kimi engine: official CLI `2.11.0` Mach-O `arm64` at `/Users/example-dev/.kimi-code/bin/kimi` (symlink `~/.local/bin/kimi`). `kimi doctor` PASS. Existing official `~/.kimi-code` OAuth login reused; no token read/copied, no global `config.toml` modification.
 - ACP: `@agentclientprotocol/sdk@1.9.0`, negotiated `protocolVersion: 1`, `agentInfo: Kimi Code CLI@2.11.0`.
 
 ## Slice summary
 
 | Slice | State | Evidence | Owner / next action |
 | --- | --- | --- | --- |
-| 0 Provider and repo proof | IMPLEMENTED (local proof PASS; GitHub owner confirmation PENDING) | Branch `feat/phase-0-capability-proof` (`c782602`); `docs/validation/phase-0.md`, `docs/validation/smoke-evidence.json` (15 PASS / 0 FAIL / 0 BLOCKED) | Owner confirms `Mohammad-Alipour/kimi-bot` before `gh repo create` / push |
-| 1 Real desktop chat | IMPLEMENTED (with documented ENG-06 / AGT-03 UI gaps noted below) | `packages/core/src/turn-engine.ts`, `apps/desktop`; E2E 17 PASS (`docs/validation/e2e-fixture-results.json`); packaged live GUI 9 PASS (`docs/validation/live-gui-evidence.json`) | Optional follow-up: surface context-usage numbers in chat header; expose delete/export buttons in conversation menu |
-| 2 Agents/tasks/Git | IMPLEMENTED (PR via `gh` draft approval; Linear/Jira via user MCP connectors) | Live delegation + model draft 2 PASS (`docs/validation/delegation-draft-evidence.json`); E2E steps 2, 6, 7, 8; `packages/core/src/orchestrator.ts`, `packages/tools/src/git.ts` | Linear/Jira OAuth wizard not built in-house (uses approved user-configured MCP route) |
-| 3 Memory/background/routines | IMPLEMENTED (local-awake background only) | E2E steps 9, 10; memory FTS5 + candidates, cron routines paused by default, launch-at-login opt-in, tray/lifecycle, proactive inbox monitor in `packages/core` | Cloud 24/7 execution explicitly out of scope for local app |
-| 4 Browser/terminal/MCP/skills | IMPLEMENTED | E2E steps 11–14 (real xterm PTY, sandboxed `WebContentsView` with zero Node/bridge, skills staging/symlink lifecycle, real stdio MCP inventory/trust); native render capture `docs/validation/evidence/browser-native-content-capture.png` | Browser agent tool coverage verified via native view + CDP-backed controls |
-| 5 Computer Use / DMG / hardening | PARTIAL | `release/KimiBot-arm64.dmg` (arm64, `Kimi Bot.app`, SHA256 `63fb9ac2…9803a`), `npm run verify:dist` PASS, Finder-like minimal env launch PASS; CU Swift helpers built and gated by TCC checks | BLOCKED on Apple Developer ID credentials (sign/notarize) and user TCC consent for live CU click/type; `SEC-03` OS/VM isolation not implemented |
-| 6 Optional remote/mobile | NOT STARTED | None (no remote socket exposed) | Separate scope and owner authorization (R3) |
+| 0 Provider and repo proof | IMPLEMENTED | Branch `feat/phase-0-capability-proof` (`c782602`); `docs/validation/phase-0.md`, `docs/validation/smoke-evidence.json` (15 PASS / 0 FAIL / 0 BLOCKED on 2026-12-25 after all hardening changes) | Included in PR #2 |
+| 1 Real desktop chat | IMPLEMENTED | Reference-faithful pure-black UI; 23/23 E2E (`docs/validation/e2e-fixture-results.json`); packaged real-Kimi GUI 9/9 (`docs/validation/live-gui-evidence.json`) | `ENG-06` persistent header usage widget remains a documented minor PARTIAL (usage event emitted and throttled states shown) |
+| 2 Agents/tasks/Git | IMPLEMENTED | Live model draft + Tech Lead `delegate_task` 2/2 (`delegation-draft-evidence.json`); worktree-scoped commit isolation verified in unit/integration and E2E step 18 | Linear/Jira use user-configured approved MCP connectors (no built-in OAuth wizard claimed) |
+| 3 Memory/background/routines | IMPLEMENTED | Atomic occurrence claim, restart/sleep missed policies and enforced `maxRunMinutes` tested (`test/unit/security-regressions.test.ts`, `test/integration/security-fixes.test.ts`); E2E steps 12–13 | Local-awake background only (not cloud 24/7); `AUT-04` full screen-record teaching UX remains PARTIAL |
+| 4 Browser/terminal/MCP/skills | IMPLEMENTED | E2E steps 14–17 (PTY, sandboxed browser + CDP screenshots, skills symlink lifecycle, MCP real test/trust + Keychain secret handling); `ui-03` / `live-computer-dark.png` | Enabled per Kimi's local session model; MCP edits close affected live sessions to prevent stale tools |
+| 5 Computer Use / DMG / hardening | PARTIAL (DMG IMPLEMENTED and live-verified; signed release & TCC CU execution BLOCKED externally) | `release/KimiBot-arm64.dmg` (SHA256 `26c4c2ca…8bcc`), `npm run verify:dist` PASS; target-locked CU lease & helper verified with deterministic helper tests | Signed/notarized release BLOCKED on Apple Developer ID credentials; native CU input BLOCKED on user TCC consent; `SEC-03` OS/VM isolation not implemented |
+| 6 Optional remote/mobile | NOT STARTED | None (no remote socket exposed) | Separate R3 scope |
 
-## Live acceptance ledger
+## Audit of the 10 reported technical/security issues (all reproduced in source, fixed and regression-tested)
 
-States use `PASS` / `FAIL` / `BLOCKED` / `NOT RUN` for checks and `IMPLEMENTED` / `PARTIAL` / `BLOCKED` / `NOT STARTED` for features. Nothing unobserved is marked `PASS`.
+| # | Issue | State | What changed and test evidence |
+| --- | --- | --- | --- |
+| 1 | Scheduler concurrency race before session registration; cancel/stop missing opening jobs | FIXED | `openingBySession` reservation inserted synchronously before `void runOpeningJob` and counts toward `concurrencyLimit` together with active jobs; same `sessionKey` excluded from concurrent start; task moves to `RUNNING` only right before `submitPrompt` after re-reading task state. Cancel & Emergency Stop cover `queued`, `opening` and `running` and re-check cancel after every sensitive `await`. Tests: `security-fixes.test.ts` deterministic slow-handshake limit 1/2 and cancel-during-open tests (limit occupancy never exceeded, `maxPerSession=1`, zero prompts after cancel). |
+| 2 | Delegation deadlock when parent holds execution slot and waits for child; inconsistent review limits | FIXED | Dedicated child lane (bounded at `max(2, 2×concurrencyLimit)`) for delegated child/review tasks (`task.depth > 0` or `parentId`) lets children run while parent holds root slot at `concurrencyLimit=1`. `delegate_task`, `send_message` and `request_review` now share live `maxDelegationDepth`, per-turn `maxFanOut`, active-child cap and project checks; `request_review` validates `srcTask.projectId === identity.projectId`. Tests: `security-fixes.test.ts` concurrencyLimit=1 live fixture parent `SLOW_TURN` + child `delegate_task` and `request_review` complete to `NEEDS_REVIEW`, cross-project `taskId` denied, fan-out/depth limits enforced. |
+| 3 | Worktree selection lost between diff and commit/push/PR; silent fallback to main checkout | FIXED | `worktreeId` added to `repoCommit`/`repoCreateDraftPr` IPC schemas and UI modals (`Inspector.tsx` passes selected worktree to diff, commit and PR and shows target path, branch and remote before confirm). Backend validates `wt.repoId`, existence and `git worktree list --porcelain` registration; mismatched `cwd`/`worktreeId` or missing worktree directory throws without touching main checkout. Tests: `security-fixes.test.ts` worktree A commit leaves worktree B dirty and main HEAD/files unchanged; E2E step 18 real UI worktree commit. |
+| 4 | Stale scope/enabled tools after agent update or MCP disable; Emergency Stop misses gateway and leases | FIXED | Gateway `processLine` calls live authorizer (token grant ∩ current DB agent scope, project active, not archived, emergency flag). `executeGatewayTool` re-checks live scope and resolves taskId/depth from current active turn instead of stale session-open token fields. `agentUpdate` scope/`allowedMcpServerIds` change and `mcpSetEnabled(false)`/`mcpUpsert`/`mcpDelete` synchronously revoke gateway tokens and close affected live sessions so next turn opens fresh MCP config. Emergency Stop revokes all gateway tokens, stops CU lease, resets all browser agent leases, clears routine deadlines and terminates live engine processes. Tests: `security-fixes.test.ts` real Unix-socket token call denied immediately after `agentUpdate` and live sessions closed after scope change / MCP disable; Emergency Stop test. |
+| 5 | Browser lease/agent mismatch and regex-only external action detection; native CU targetName-only global input & non-zero helper exit reported as success; approval not bound to turn/data | FIXED | Browser agent tools require `controller === 'agent'` and matching `agentId` (or atomically claim unclaimed released lease). Approval decision uses conservative DOM/form structure policy (`packages/core/src/browser-policy.ts` — form membership, submit/formaction, input types, plain http links vs JS links, disclosure/aria-expanded). After approval, browser re-verifies tab exists, lease ownership, origin, element tag/label/formAction and emergency stop. Native CU Swift helper now resolves a concrete `pid`+`windowId`, checks window on-screen, app frontmost and click point inside current window bounds, captures only the leased window (`screencapture -l`), and `cu.ts` throws `CU_HELPER_FAILED` on every non-zero exit. Approvals bind digest to nonce + session + turn + action + scope + args, consume once, and post-approval writes re-check active uncancelled turn and canonical path. Tests: `security-regressions.test.ts` browser policy/ownership/post-approval cases and fake CU helper exit-code tests; real `kb-cu-helper resolve-target` negative check; E2E step 08 Take control / Hand back. |
+| 6 | MCP env and headers secrets stored in plaintext in SQLite, UI and backups | FIXED | Electron `safeStorage` (macOS Keychain-backed) cipher injected into `Orchestrator` (`apps/desktop/src/main/secrets.ts`). Sensitive keys (`TOKEN`, `SECRET`, `PASSWORD`, `KEY`, `Authorization`, etc.) encrypted into `secret_blobs` (migration v4) and `transport_json` stores only `secret-ref:<uuid>` pointers. IPC and `mcp_upsert` stream return `__KB_SECRET_SET__` masks; saving mask keeps secret without resetting trust when plaintext unchanged; removing key deletes blob. Without cipher available, `mcpUpsert` throws `SECRET_STORE_UNAVAILABLE` (never writes plaintext). Test errors redact secret values. Tests: `security-regressions.test.ts` and `security-fixes.test.ts` verify raw `transport_json`, `secret_blobs` JSON and `.sqlite` backup file bytes do NOT contain plaintext secret; E2E step 17 verifies masked-or-refused behavior on any Keychain environment. |
+| 7 | Attachment blocks drop prompt text; asTask loses attachments; invalid attachments silently ignored | FIXED | `buildPromptBlocks` always emits text block (preamble + prompt text) plus attachment blocks; `conversationSend` validates every attachment before inserting user message (existence, project ownership, canonical path inside project attachment root, regular file). `asTask` and `taskCreate` link artifacts to `taskId` and append scoped attachment path context to job text (retries and blocked-task pump preserve it). Attachment root added to session `additionalDirectories` and `allowedRootsForSession` for that project's sessions only. Tests: `security-fixes.test.ts` verifies `.fake-last-prompt.json` contains both `text` and `resource_link` and text contains prompt + attachment path; task attachment run; cross-project read `-32603`; invalid/cross-project/missing-file rejections with no orphan message. E2E step 19 real native-dialog picker flow. |
+| 8 | Browser download artifact insert with `projectId: ''` FK failure and uncaught callback crash | FIXED | `will-download` resolves exact initiating tab via `webContents` (cancels downloads from untracked tabs), saves under `downloads/<projectId>/` and delegates registration to `recordBrowserDownloadArtifact` (`packages/core/src/download-artifacts.ts`) validating non-empty existing project and real file; completion/failure/cancellation wrapped in `try/catch` with audit and stream events (never uncaught). Tests: `security-regressions.test.ts` FK-valid insert, invalid/empty project and missing file clean `AppError`s. |
+| 9 | Routine occurrence claimed after task creation (non-idempotent), restart overwrites missed `nextAt`, `maxRunMinutes` unenforced | FIXED | `store.claimRoutineRun` inserts `routine_runs` row (`UNIQUE(routine_id, scheduled_at)`) and advances `next_at` in one transaction BEFORE `onTrigger` runs; `onTrigger` result linked via `attachRoutineRunTask` (manual `routineRunNow` uses the same claim path and produces exactly one run row). `reconcileNextTimes` only fills null `nextAt` and persists `routines.lastTickAtMs` so restart/sleep missed policies work (`catch_up_once` fires at most one catch-up, `skip` records missed and advances past backlog). `maxRunMinutes` deadlines cancel running turn and mark task `INTERRUPTED` and run `cancelled` with reason. Tests: concurrent two-scheduler single-claim test, controlled-clock restart `catch_up_once` and `skip` tests, live slow-turn `maxRunMinutes` deadline test. |
+| 10 | Session/process leaks on failed `openSession`, unbounded close, stale gateway tokens and hung `capturePage` | FIXED | `KimiRuntime.openSession` single-flight per `sessionKey` via `openInFlight`; on any failure after spawn, cleans `sessions`/`byExternalId`, removes from `processes` and awaits bounded `proc.stop()`; `AcpProcess.start` failure rejects pending callbacks and escalates SIGTERM→SIGKILL. `close()` uses bounded `session/close` timeout and `Promise.allSettled` on stops. `onSessionClosed` hook in `TurnEngine` revokes session gateway token, pre-approved writes, context hash and pending app approvals. `TurnEngine` tracks `backgroundTasks` and awaits them on close; late `process_exit` after close ignored. Browser `browserScreenshot` switched from hanging `capturePage` on unattached views to bounded CDP `Page.captureScreenshot`. Tests: full `npm test` run completes with 0 unhandled errors and scope-reload tests open/close real sessions cleanly. |
+
+## Live acceptance ledger (observed results)
 
 | Check | State | Version / environment | Evidence / notes |
 | --- | --- | --- | --- |
-| CLI path/version architecture | PASS | Kimi CLI 2.11.0, Mach-O arm64, `~/.kimi-code/bin/kimi` | `kimi doctor` OK; auto-discovery also works with Finder-like `PATH=/usr/bin:/bin` |
-| ACP negotiation | PASS | `protocolVersion=1`, `@agentclientprotocol/sdk@1.9.0` | Capabilities recorded in `smoke-evidence.json` |
-| Official login and real prompt | PASS | Existing official `~/.kimi-code` OAuth reused; in-app terminal supports `kimi login` | Real prompt `end_turn` and codeword recall; auth never bypassed |
-| Real stream | PASS | CLI 2.11.0 | `agent_message_chunk`, `tool_call`, `tool_call_update`, plan and mode updates rendered live |
-| Permission reject/allow (ACP Bash and file writes) | PASS | CLI 2.11.0, mode `default` + client `fs` boundary | Reject leaves file absent/unchanged; Allow-once writes exact content (`SMOKE_APPROVED_WRITE` in smoke; `PELICAN_OK` in packaged live GUI). See ADR `docs/decisions/0002-always-ask-client-fs-boundary.md` for `git-cwd-write-approve` finding |
-| Cancel/cleanup | PASS | CLI 2.11.0 | Cancel `stopReason=cancelled` (11 ms in smoke); post-cancel prompt succeeds; clean process exit on shutdown; pending `app_action` approvals cancelled on Stop |
-| Reload/resume | PASS | CLI 2.11.0 | `session/resume` after full app quit and process restart recalled prior context (`pelican-77`) without duplicate history; `session/load` replay verified in smoke |
-| Supported model/option configuration | PASS | Negotiated `configOptions` (`model`, `thinking`, `mode`) | Live model switch `k3.2-flash -> kimi-for-coding -> restored` PASS; invalid option rejected (`-32603`); `auto`/`yolo` blocked (`UNSAFE_MODE_BLOCKED`) |
-| Two-session concurrency | PASS | 2 independent `kimi acp` processes in separate cwd subdirs | A=11, B=22, `temporalOverlap=true`; parent delegation to child does not deadlock (dedicated child process per session) |
-| Live agent draft generation (`AGT-02`) | PASS | Real Kimi 2.11.0 via packaged app | Generated `SQL Performance Reviewer` (role `backend`, 1236-char instructions); `docs/validation/delegation-draft-evidence.json` |
-| Live Tech Lead delegation (`AGT-05`) | PASS | Real Kimi 2.11.0, scoped team MCP gateway | Tech Lead called `delegate_task`; specialist wrote exact `PEER_DONE` file; child status `NEEDS_REVIEW` at depth 1; receipt returned to Lead |
-| Fixture E2E UI suite | PASS | Real Electron + fixture ACP subprocess + real PTY/MCP/browser view | `node scripts/run-e2e.mjs` → 17 PASS / 0 FAIL, 0 renderer page errors |
-| Unit + integration tests | PASS | Vitest | 6 test files, 35 tests passed |
-| Actual Mac app / DMG build, install & Finder launch | PASS | `KimiBot-arm64.dmg` (131,155,627 bytes), arm64, `ai.kimibot.desktop` v0.1.0 | `npm run verify:dist` PASS; installed at `~/Applications/Kimi Bot.app`; opened via LaunchServices; SHA256 `63fb9ac2b4eff2228766b810e0d5cc06bf28b7996663ee5a458205d5efb9803a`; summary in `docs/validation/release-summary.json` |
-| Packaged GUI end-to-end with real Kimi | PASS | `~/Applications/Kimi Bot.app` with `PATH=/usr/bin:/bin` | `scripts/verify-live-gui.mjs` → 9 PASS / 0 FAIL, `pageErrors: []` (`live-gui-evidence.json`) |
-| Computer Use automatic click/type with macOS consent | BLOCKED | macOS TCC Accessibility = false, Screen Recording = false on this Mac | Helper binaries built and consent checks work without prompting; automated CU action execution requires owner granting TCC in System Settings |
-| Signed / notarized release | BLOCKED | No Apple Developer ID certificate or notarization credentials provided | DMG is an unsigned/adhoc development artifact; Gatekeeper bypass is neither performed nor documented |
-| GitHub remote & GitHub Actions CI | BLOCKED (creation/push) / NOT RUN (CI execution) | `gh` authenticated as `Mohammad-Alipour`; `.github/workflows/ci.yml` pinned to official action SHAs | Awaiting explicit owner confirmation of `Mohammad-Alipour/kimi-bot` (Private). Local branch `feat/desktop-kimi-chat` has not been merged to `main` |
+| CLI path/version architecture & auto-discovery | PASS | Kimi CLI 2.11.0 Mach-O arm64 | Works with Finder-like `PATH=/usr/bin:/bin` in packaged app |
+| ACP negotiation & model/option switching | PASS | `protocolVersion=1`, SDK `1.9.0` | `smoke-evidence.json` (model switch, invalid value `-32603`, unsafe modes blocked) |
+| Official login & real prompt/stream/multi-turn context | PASS | Existing `~/.kimi-code` OAuth reused | `4242` and `8484` multi-turn recall; streamed chunks in UI |
+| Permission reject/allow (ACP and client fs) | PASS | CLI 2.11.0 | Smoke 2 checks; packaged live GUI `LIVE-4` Allow (`PELICAN_OK`) and `LIVE-5` Reject (file absent) via real UI card clicks |
+| Cancel / Stop / process cleanup | PASS | CLI 2.11.0 | Smoke cancel 13ms latency & recovery; live GUI `LIVE-6` Stop real essay turn and session stays usable |
+| Reload / resume after full app restart | PASS | Packaged `~/Applications/Kimi Bot.app` | Live GUI `LIVE-8` preserves history count without duplicates and recalls `pelican-77` post-restart |
+| Live ACP smoke suite | PASS | `npm run smoke:acp` on Kimi 2.11.0 | **15 PASS / 0 FAIL / 0 BLOCKED** |
+| Unit + integration + security regression tests | PASS | Vitest | **53 PASS / 0 FAIL across 9 files** (10 issues each covered by deterministic tests) |
+| Fixture Electron E2E UI suite | PASS | Real Electron + fixture ACP + PTY/MCP/browser | **23 PASS / 0 FAIL**, zero renderer page errors (`e2e-fixture-results.json`) — covers all prompt UI acceptance scenarios plus skills/MCP/worktree/terminal/routines/memory |
+| Packaged GUI with real Kimi 2.11.0 | PASS | Installed `~/Applications/Kimi Bot.app` via Finder-like env | **9 PASS / 0 FAIL** (`live-gui-evidence.json`) |
+| Live model draft & Tech Lead delegation | PASS | Packaged app, real Kimi 2.11.0 | **2 PASS / 0 FAIL** — model draft (`instructionsLength=1368`), child file `PEER_DONE` (`fileContentOK=true`) and Lead summary (`delegation-draft-evidence.json`) |
+| Real-Kimi screenshot capture in new UI | PASS | Packaged app, real Kimi responses | **5 PASS / 0 FAIL** (`live-screenshots-evidence.json`): dark direct chat, group chat, Computer panel with real browser & routines, profile Overview/Routines, Light via real account menu |
+| DMG build, arm64 verification, install & Finder launch | PASS | `KimiBot-arm64.dmg` | SHA256 `26c4c2caac331c85c2c46505ac1bdf1f08220e069b37daa7d81b44f648dc8bcc`, 131,260,527 bytes; `lipo` arm64; installed to `~/Applications/Kimi Bot.app`; LaunchServices launch verified |
+| Computer Use native input with macOS consent | BLOCKED | macOS TCC Accessibility=false, Screen Recording=false | Target-locked helper and lease logic implemented and unit-tested; real click/type requires owner TCC grants (not auto-prompted) |
+| Signed / notarized release | BLOCKED | No Apple Developer ID certificate | Unsigned/adhoc development DMG; no Gatekeeper bypass performed or documented |
+| GitHub Actions CI on PR #2 | (see dated section below for final observed run) | `.github/workflows/ci.yml` on `macos-15` arm64 runners | Earlier failures were: retired `macos-14` label, missing Electron binary due to npm 11 postinstall policy (both fixed and pushed), and GitHub macOS arm64 capacity queue timeouts (no steps executed). Latest run status recorded below once observed. |
 
 ## Requirement matrix summary (from `docs/02-product.md`)
 
-- **IMPLEMENTED (verified locally):** `ENG-01`, `ENG-02`, `ENG-03`, `ENG-04`, `ENG-05`, `PRJ-01`, `AGT-01`, `AGT-02`, `AGT-04`, `AGT-05`, `AGT-06`, `JOB-01`, `JOB-02`, `JOB-03`, `GIT-01`, `MEM-01`, `MEM-02`, `SEC-01`, `SEC-02`, `AUT-01`, `AUT-02`, `AUT-03`, `WEB-01`, `WEB-02`, `DES-01`, `EXT-01`, `EXT-02`, `EXT-03`, `DEV-01`, `DEV-02`.
-- **PARTIAL (explicit remaining gaps, no overclaiming):**
-  - `ENG-06` — rate-limit/capacity events emitted and surfaced; no hidden auto-retry storm and never switches to API billing. Numeric context-usage indicator is emitted as an event but not rendered as a persistent widget in the main chat header.
-  - `AGT-03` — persistent direct chat, pins/archive flags, FTS search, attachments and rename are present; `conversationDelete` exists in IPC/storage. Exposing a conversation delete button and Markdown chat export in the sidebar menu UI are not wired.
-  - `GIT-02` — local branch/commit and `gh` draft PR creation behind explicit approval are implemented; GitLab links supported; Linear/Jira work through user-configured approved MCP connectors rather than a built-in OAuth wizard.
-  - `AUT-04` — workflow draft skill and scoped replay groundwork exist; full screen-action recording/redaction teaching UX is not complete.
-  - `DES-02` — consent checks, visible action log, exclusive per-target lease and takeover/stop controls are implemented; live automatic click/type requires macOS TCC grants from the user on the target Mac.
-  - `DEV-03` — versioned arm64 `KimiBot-arm64.dmg` with original icon and drag-to-Applications layout works and is verified; release asset upload, auto-update feed with signature verification and signed/notarized distribution are pending remote creation and Apple credentials.
-  - `SEC-03` — trusted-local mode is honestly labelled; OS/VM isolation for untrusted automation is **not implemented** and never implied by worktrees or IPC checks.
-- **NOT STARTED:** `REM-01`, `REM-02`, `REM-03` (Slice 6 / R3 optional remote runner, multi-provider and collaboration).
-
-## Important security findings on Kimi CLI 2.11.0 (recorded upstream discrepancy)
-
-1. `session/new` reports `currentModeId: "default"` without recording `permission.set_mode` in `wire.jsonl`. Unless `session/set_mode` is called explicitly, write tools can execute without prompting. `KimiRuntime.openSession` now always sends explicit `session/set_mode` and restricts modes to `default` and `plan`.
-2. Kimi's built-in `git-cwd-write-approve` policy auto-approves `Write`/`Edit` inside a git repository even in `manual` mode, emitting no `session/request_permission`. Kimi Bot therefore advertises `fs.readTextFile` and `fs.writeTextFile` client capabilities and enforces approvals at the client filesystem boundary:
-   - Reads restricted to granted workspace roots via canonical `realpath` checks; non-workspace reads return `RequestError(-32603)` (never `-32002`, which would trigger local disk fallback).
-   - Writes consume a pre-approved path digest after an ACP permission grant (to avoid double prompts); otherwise they raise an `app_action` approval card with content preview, expiry and single-use scope, writing atomically via temp+rename only after Allow.
-   - Writes outside workspace show a red `OUTSIDE WORKSPACE` card. Stop/Emergency Stop cancels all pending `app_action` requests immediately.
-   - Statically read-only shell commands and workspace reads still run without prompts under Kimi's own policy; this behaviour is disclosed in README and UI.
-
-## How to update
-
-Use `PASS` / `FAIL` / `BLOCKED` / `NOT RUN` per check. For features use `IMPLEMENTED` / `PARTIAL` / `BLOCKED` / `NOT STARTED`, linked to actual tests and requirements. No unobserved claims. Keep sanitized live validation details in `docs/validation/` and never commit secrets or real user logs.
+- **IMPLEMENTED locally (with observed tests):** `ENG-01`..`ENG-05`, `PRJ-01`, `AGT-01`..`AGT-06` (including `AGT-03` conversation rename/pin/archive/export Markdown/delete group & delete bot UI now wired to real IPC), `JOB-01`..`JOB-03`, `GIT-01`, `GIT-02` (`gh` draft PR + user MCP connectors for trackers), `MEM-01`, `MEM-02`, `SEC-01`, `SEC-02`, `AUT-01`..`AUT-03`, `WEB-01`, `WEB-02`, `DES-01`, `EXT-01`..`EXT-03`, `DEV-01`, `DEV-02`.
+- **PARTIAL / BLOCKED (explicit):**
+  - `ENG-06` (PARTIAL): rate-limit events and no-auto-retry enforced; numeric context-usage header widget not persistent in main UI.
+  - `AUT-04` (PARTIAL): browser click/input workflow recording to draft skill and approved replay exist; full screen-action teaching/redaction UX not complete.
+  - `DES-02` (BLOCKED on TCC for live native actions): target-locked window lease, action log, non-zero exit error reporting and stop implemented; macOS Accessibility/Screen Recording consent not granted on this Mac.
+  - `SEC-03` (NOT IMPLEMENTED): no OS/VM sandbox claimed; app runs trusted-local under user account.
+  - `DEV-03` (PARTIAL on release distribution): arm64 DMG works and is verified locally; signed/notarized distribution and remote release feed blocked on Apple credentials (notarization) and release publishing scope.
+- **NOT STARTED:** `REM-01`, `REM-02`, `REM-03` (Slice 6 / R3 optional remote runner, extra ACP providers and collaboration).
 
 ---
 
 ## Dated slice updates
 
 ### 2026-12-25 — Phase 0 live capability proof (branch `feat/phase-0-capability-proof`, commit `c782602`)
+- Commands: `npm run build`, `npm run smoke:acp`. Environment: Apple M4 Pro, macOS 27.2.1 arm64, Kimi CLI 2.11.0, ACP SDK 1.9.0.
+- Result: 15 PASS / 0 FAIL / 0 BLOCKED (`docs/validation/smoke-evidence.json`, `docs/validation/phase-0.md`).
 
-- Commands: `npm run build`, `npm run smoke:acp` (`tsx scripts/smoke-acp.ts`).
-- Environment: Apple M4 Pro, macOS 27.2.1 arm64, Kimi Code CLI 2.11.0 arm64, ACP SDK 1.9.0, Node 26.15.1.
-- Results: 15 PASS / 0 FAIL / 0 BLOCKED (`docs/validation/smoke-evidence.json`, `docs/validation/phase-0.md`). Verified real prompt, stream, reject/allow permissions, cancel (11 ms), clean shutdown, `session/resume` after full restart, `session/load` replay, negotiated model switching, invalid-option rejection and 2-session temporal overlap.
-- Decision: proceed to desktop slices; do not create remote until owner confirms GitHub owner.
+### 2026-12-25 — Slices 1–5 initial desktop implementation and packaging (commits `3b76721`, `e7eb3f7`, `78753c8`)
+- Added orchestrator, turn engine, scoped team MCP gateway, tasks/DAG/worktrees, memory FTS, routines, browser workspace, PTY terminal, skills/MCP managers, Electron UI and DMG packaging.
+- Live packaged tests passed on original UI (9/9 live GUI, 2/2 delegation). CI initially failed on `macos-14` label (`The configuration 'macos-14-arm64-us-default' is not supported`) and then on Electron binary `ENOENT` (npm 11 blocking `postinstall`); both fixed in commits `87b5b1b` and `74c8f7e`. Subsequent CI attempt hit GitHub-hosted macOS arm64 runner capacity queue timeout without executing steps.
 
-### 2026-12-25 — Slices 1–5 desktop implementation, packaging and live verification (branch `feat/desktop-kimi-chat`, commits `3b76721`, `e7eb3f7` plus final release-hardening commit on the same branch)
-
-- Environment: Apple M4 Pro, macOS 27.2.1 arm64, Node v26.15.1, npm 11.21.3, Electron 45.8.2, React 19, Vite, `node:sqlite` (WAL + FTS5 + online `backup()`), `@agentclientprotocol/sdk@1.9.0`, Kimi Code CLI 2.11.0.
-- Toolchain decision: npm + `package-lock.json` instead of pnpm because IPv6 on this network blackholes pnpm registry connections; `NODE_OPTIONS=--dns-result-order=ipv4first` used for registry access. `node:sqlite` built into Electron avoids native ABI rebuilds (ADR `docs/decisions/0001-toolchain-and-sqlite.md`).
-- Commands run and observed results:
-  - `npm run lint`, `npm run typecheck`, `npm test` → PASS (35/35 tests across 6 files).
-  - `npm run smoke:acp` → 15 PASS / 0 FAIL.
-  - `node scripts/run-e2e.mjs` (after `npm run build`) → 17 PASS / 0 FAIL, 0 renderer page errors (`e2e-fixture-results.json`).
-  - `npm run smoke:live-gui` / `node scripts/verify-live-gui.mjs` against installed `~/Applications/Kimi Bot.app` → 9 PASS / 0 FAIL with real Kimi 2.11.0 (`live-gui-evidence.json`).
-  - `node scripts/verify-live-delegation.mjs` against installed packaged app → 2 PASS / 0 FAIL (`delegation-draft-evidence.json`).
-  - `npm run perf:baseline` → cold start 591 ms (fixture engine), prompt-to-persisted fixture p50 52 ms / p95 121 ms, RSS ~518 MB idle (4 Electron processes) and ~540–544 MB with multiple sessions (`perf-baseline.json`). These are local fixture baselines, not LLM latency guarantees.
-  - `npm run dist` (`electron-builder@26.18.0`, `identity: null`, `notarize: false`) and `npm run verify:dist` → PASS; DMG mounted, `Kimi Bot.app` verified arm64, installed to `~/Applications/Kimi Bot.app` and launched via LaunchServices.
-  - `node scripts/secret-scan.mjs` and `git diff --check` → clean (see commit status).
+### 2026-12-25 — Approved reference UI redesign and 10-item security/lifecycle hardening (branch `feat/desktop-kimi-chat`, PR #2)
+- Reviewed `AGENTS.md`, README, docs, Git state, PR #1/#2 overlap, reference HTML in real Chrome (Dark, Computer, Profile, Light and 1024 widths) and public Grok Bot design notes/guides (`grok.com/news/designing-grok-bot`, `docs.grok.com/grok-bot/bots`). Reproduced all 10 reported issues against source and fixed each with regression tests (table above).
+- Rebuilt renderer into reference-faithful messenger layout (tokens and bubble radii/colors from reference, geometric blob face avatars with two eyes and working wiggle, 45px chat header, 18px bubbles, capsule composer, slide-over detail panels, account menu and workspace overlays) rather than embedding reference HTML or mock data. No microphone button is rendered (voice not implemented); Computer panel shows real sandbox browser screenshots/live view instead of fake terminal wallpaper; Plugins/Settings/Tasks/Terminal/Browser workflows remain real IPC-backed.
+- Verification commands executed on this Mac (Apple M4 Pro, macOS 27.2.1, Node 26.15.1, Electron 45.8.2, Kimi 2.11.0):
+  - `npm run lint` → PASS; `npm run typecheck` → PASS.
+  - `npm test` → **53 PASS / 0 FAIL (9 files)** with zero unhandled errors.
+  - `npm run build` → PASS; `node scripts/run-e2e.mjs` (`npm run test:e2e`) → **23 PASS / 0 FAIL**, zero renderer page errors (`docs/validation/e2e-fixture-results.json`).
+  - `npm run smoke:acp` → **15 PASS / 0 FAIL / 0 BLOCKED** (`smoke-evidence.json` refreshed).
+  - `npm run dist` and `npm run verify:dist` → PASS; installed to `~/Applications/Kimi Bot.app` and launched via LaunchServices.
+  - Packaged live GUI (`LIVE_APP_EXECUTABLE=.../Kimi Bot.app ... node scripts/verify-live-gui.mjs`) → **9 PASS / 0 FAIL** with real Kimi 2.11.0 and new UI (`live-gui-evidence.json`, screenshots `packaged-chat-dark.png`, `packaged-permission-card.png`, `packaged-chat-light.png`).
+  - Live draft + delegation (`node scripts/verify-live-delegation.mjs`) → **2 PASS / 0 FAIL** (`delegation-draft-evidence.json`).
+  - Real-Kimi screenshot run (`node scripts/capture-live-screenshots.mjs`) → **5 PASS / 0 FAIL** (`live-screenshots-evidence.json`, `live-*.png`).
+  - `npm run secret:scan` → PASS (0 credential patterns); `git diff --check` clean.
 - Final DMG:
-  - Path: `release/KimiBot-arm64.dmg` (`/Users/example-dev/Downloads/kimi-bot/release/KimiBot-arm64.dmg`)
-  - Size: `131155627` bytes
-  - SHA256: `63fb9ac2b4eff2228766b810e0d5cc06bf28b7996663ee5a458205d5efb9803a`
-  - Summary file: `docs/validation/release-summary.json`
-- Local performance/reliability fixes completed during hardening:
-  - Dedicated `kimi acp` child process per live session (idle cap 8, LRU eviction) eliminating parent/child `delegate_task` deadlock.
-  - Always-explicit `session/set_mode` on open; client `fs` boundary approval enforcement with path-digest pre-approval consumption and Stop cancellation of pending app actions.
-  - Live streaming messages keyed by turn ID (`jobId`) rather than non-unique provider `messageId` (`msg_0_2` reuse); storage ordering by SQLite `rowid` to tolerate wall-clock jumps.
-  - Engine probe single-flight promise (`activeProbePromise`) and `authState: 'checking'` gating so UI never falsely claims CLI missing during startup probe.
-- Known limitations and blockers (unchanged from ledger above):
-  1. Remote GitHub repository and CI runs are **BLOCKED / NOT RUN** until owner confirms account `Mohammad-Alipour` and repo `kimi-bot` (Private).
-  2. Signed/notarized distribution is **BLOCKED** until owner supplies authorized Apple Developer ID credentials.
-  3. Live CU click/type is **BLOCKED** until user grants Accessibility and Screen Recording in macOS System Settings. Trusted-local mode is not an OS sandbox (`SEC-03` not implemented).
-  4. Local background mode runs only while the Mac is awake and the app/worker is alive.
-  5. Partial items `ENG-06` (header usage widget), `AGT-03` (UI delete/export buttons), `AUT-04` (full recording UX) and Slice 6 `REM-*` remain as listed above.
-- Next step: obtain owner's explicit confirmation of `Mohammad-Alipour/kimi-bot` (Private); then create the private repository, push `feat/phase-0-capability-proof` and `feat/desktop-kimi-chat`, open PR(s), and observe GitHub Actions CI without merging to `main` without explicit approval.
+  - Path: `/Users/example-dev/Downloads/kimi-bot/release/KimiBot-arm64.dmg`
+  - Size: `131260527` bytes
+  - SHA256: `26c4c2caac331c85c2c46505ac1bdf1f08220e069b37daa7d81b44f648dc8bcc`
+- GitHub CI status on final head: **PENDING OBSERVATION** — updated after CI run completes (see next section or final commit on PR #2). Never merged without explicit owner approval.

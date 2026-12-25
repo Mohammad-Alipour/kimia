@@ -150,6 +150,21 @@ async function dispatch(
       return orch.conversationUpdate(p as never);
     case 'conversationDelete':
       return orch.conversationDelete(p as never);
+    case 'conversationExportMarkdown': {
+      const conv = orch.store.getConversation(String(p.conversationId));
+      if (!conv) throw new AppError('NOT_FOUND', 'Conversation not found');
+      const msgs = orch.messagesGet({ conversationId: conv.id, limit: 500 });
+      const lines = [`# ${conv.title}`, '', `Exported: ${new Date().toISOString()}`, ''];
+      for (const m of msgs) {
+        if (m.kind === 'notice') continue;
+        const who = m.senderType === 'user' ? 'You' : m.agentName ?? 'Teammate';
+        lines.push(`### ${who} · ${m.createdAt}`, '', m.content, '');
+      }
+      const r = await dialog.showSaveDialog(win, { title: 'Export conversation as Markdown', defaultPath: `${conv.title.replace(/[^A-Za-z0-9._-]+/g, '-')}.md`, filters: [{ name: 'Markdown', extensions: ['md'] }] });
+      if (r.canceled || !r.filePath) return null;
+      fs.writeFileSync(r.filePath, lines.join('\n'), { encoding: 'utf8', mode: 0o600 });
+      return { exportedTo: r.filePath };
+    }
     case 'messagesGet':
       return orch.messagesGet(p as never);
     case 'activitiesGet':

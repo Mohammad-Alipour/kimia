@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Plus, RefreshCw, Check, Square, RotateCw, GitBranch, X } from 'lucide-react';
 import type { Task, TaskStatus } from '@kimi-bot/protocol';
 import { api, fmtDateTime, fmtTime } from '../api.js';
-import { Badge, EmptyState, GeometricAvatar, Markdown, Modal, StatusBadge } from '../components/common.js';
+import { Badge, EmptyState, Markdown, Modal, StatusBadge } from '../components/common.js';
+import { BotAvatar } from '../components/BotAvatar.js';
 import { useApp } from '../store.js';
 
 const STATUS_FILTERS: Array<{ key: string; label: string; statuses?: TaskStatus[] }> = [
@@ -84,7 +85,7 @@ export function TasksView(): React.ReactElement {
                 <div key={t.id} className={`list-item-row ${selectedTaskId === t.id ? 'selected' : ''}`} onClick={() => setSelectedTaskId(t.id)} data-testid={`task-row-${t.id.slice(0, 8)}`}>
                   <div className="row space-between">
                     <div className="row grow">
-                      {a && <GeometricAvatar seed={a.avatarSeed} size={26} />}
+                      {a && <BotAvatar agent={a} size={26} showPresence={false} />}
                       <div className="grow truncate">
                         <div className="truncate" style={{ fontWeight: 600 }}>
                           {t.brief}

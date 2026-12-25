@@ -514,12 +514,12 @@ function McpEditModal({ projectId, onClose, onSaved }: { projectId: string | nul
           <>
             <input className="input" value={command} onChange={(e) => setCommand(e.target.value)} placeholder="Absolute command (e.g. /opt/homebrew/bin/node or npx)" />
             <input className="input" value={argsText} onChange={(e) => setArgsText(e.target.value)} placeholder="Arguments separated by spaces (e.g. /path/server.js /path/dir)" />
-            <textarea className="textarea" rows={3} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder="Environment KEY=value per line (redact secrets from logs)" />
+            <textarea className="textarea" rows={3} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder="KEY=value per line — TOKEN/KEY/SECRET values encrypted in macOS Keychain" />
           </>
         ) : (
           <>
             <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://127.0.0.1:… or https://mcp.example.com/mcp" />
-            <textarea className="textarea" rows={3} value={headersText} onChange={(e) => setHeadersText(e.target.value)} placeholder="Header-Name=value per line" />
+            <textarea className="textarea" rows={3} value={headersText} onChange={(e) => setHeadersText(e.target.value)} placeholder="Header-Name=value per line — Authorization/Token encrypted in Keychain" />
           </>
         )}
       </div>

@@ -202,7 +202,7 @@ export class BrowserWorkspace implements BrowserBridge {
         webSecurity: true,
         allowRunningInsecureContent: false,
         spellcheck: false,
-        backgroundThrottling: true,
+        backgroundThrottling: false,
       },
     });
     view.setBackgroundColor('#ffffff');
@@ -363,8 +363,41 @@ export class BrowserWorkspace implements BrowserBridge {
 
   async browserScreenshot(payload: { tabId: string }): Promise<{ path: string; dataUrl: string; artifactId: string }> {
     const t = this.getTabOrThrow(payload.tabId);
-    const image = await t.view.webContents.capturePage();
-    const png = image.toPNG();
+    const orig = t.view.getBounds();
+    const needsSize = orig.width < 50 || orig.height < 50;
+    if (needsSize) t.view.setBounds({ x: -10000, y: 0, width: 1280, height: 800 });
+
+    let png: Buffer | null = null;
+    const dbg = t.view.webContents.debugger;
+    let attachedByUs = false;
+    try {
+      if (!dbg.isAttached()) { dbg.attach('1.3'); attachedByUs = true; }
+      const res = (await Promise.race([
+        dbg.sendCommand('Page.captureScreenshot', { format: 'png', fromSurface: true }),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('CDP screenshot timed out')), 5000)),
+      ])) as { data?: string };
+      if (res?.data) png = Buffer.from(res.data, 'base64');
+    } catch {
+      png = null;
+    } finally {
+      if (attachedByUs && dbg.isAttached()) {
+        try { dbg.detach(); } catch { /* ignore */ }
+      }
+      if (needsSize) {
+        try { t.view.setBounds(orig); } catch { /* ignore */ }
+      }
+    }
+
+    if (!png || png.length === 0) {
+      // Fallback bounded capturePage when CDP debugger is unavailable.
+      const img = await Promise.race([
+        t.view.webContents.capturePage(),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('capturePage timed out')), 3000)),
+      ]);
+      if (img.isEmpty()) throw new AppError('SCREENSHOT_EMPTY', 'Browser page did not produce pixels for screenshot');
+      png = img.toPNG();
+    }
+
     const dir = path.join(this.appDataDir, 'screenshots', 'browser');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = path.join(dir, `shot-${Date.now()}.png`);

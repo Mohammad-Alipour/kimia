@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { Approval } from '../types.js';
 import { api, fmtTime, statusLabel } from '../api.js';
-import { Badge } from './common.js';
+import { ShieldAlert, ShieldCheck, MessageCircleQuestion, Lock, Check } from 'lucide-react';
 import { useApp } from '../store.js';
 
 export function ApprovalCard({ approval }: { approval: Approval }): React.ReactElement {
@@ -41,21 +41,19 @@ export function ApprovalCard({ approval }: { approval: Approval }): React.ReactE
   const isElicitationForm = approval.kind === 'elicitation' && Array.isArray(approval.questions) && !(approval.questions[0] && approval.questions[0].url);
 
   return (
-    <div className="approval-card" data-testid="approval-card" data-approval-id={approval.id}>
-      <div className="row-wrap space-between">
-        <div className="card-title">
-          <Badge tone={approval.actionClass === 'destructive_shell' || approval.actionClass === 'git_disruptive' ? 'danger' : 'warn'}>
-            {approval.kind === 'permission' ? 'Permission' : approval.kind === 'elicitation' ? 'Question' : 'App action'}
-          </Badge>
-          <span>{approval.toolTitle}</span>
-        </div>
-        <span className="small muted">Expires in {remainingSec > 60 ? `${Math.ceil(remainingSec / 60)}m` : `${remainingSec}s`}</span>
+    <div className="kb-inline-card kb-approval approval-card" data-testid="approval-card" data-approval-id={approval.id}>
+      <div className="kb-card-head">
+        <span className="kb-card-icon">
+          {approval.kind === 'elicitation' ? <MessageCircleQuestion size={15} /> : remainingSec <= 0 ? <ShieldCheck size={15} /> : <ShieldAlert size={15} />}
+        </span>
+        <span className="fill">
+          <span className="kb-card-title">{approval.toolTitle}</span>
+          <span className="kb-card-sub">{approval.kind === 'permission' ? 'Permission request' : approval.kind === 'elicitation' ? 'Question from agent' : 'Action approval'} · expires in {remainingSec > 60 ? `${Math.ceil(remainingSec / 60)}m` : `${remainingSec}s`}</span>
+        </span>
       </div>
-
-      <div className="mt-4 small muted">{approval.description}</div>
-
+      <p className="kb-card-text" dir="auto">{approval.description}</p>
       {approval.command && (
-        <div className="pre-box mt-8" dir="ltr">
+        <div className="kb-approval-command" dir="ltr">
           {approval.command}
         </div>
       )}
@@ -106,8 +104,8 @@ export function ApprovalCard({ approval }: { approval: Approval }): React.ReactE
           </button>
         </div>
       ) : (
-        <div className="mt-8">
-          <button className="btn btn-sm btn-ghost" onClick={() => setShowArgs((v) => !v)}>
+        <div style={{ padding: "0 12px" }}>
+          <button className="kb-link-btn" onClick={() => setShowArgs((v) => !v)}>
             {showArgs ? 'Hide' : 'Inspect'} arguments
           </button>
           {showArgs && (
@@ -118,13 +116,14 @@ export function ApprovalCard({ approval }: { approval: Approval }): React.ReactE
         </div>
       )}
 
-      <div className="row-wrap mt-12">
+      <div className="kb-card-foot">
+        <span className="kb-scope"><Lock size={11} /> Ask first</span>
         {isElicitationForm ? (
           <>
-            <button className="btn btn-primary btn-sm" disabled={submitting} onClick={() => decide('accept')}>
+            <button className="btn btn-primary btn-sm" disabled={submitting} onClick={() => decide('accept')} data-testid="approval-allow-btn">
               {submitting ? 'Submitting…' : 'Submit answers'}
             </button>
-            <button className="btn btn-sm" disabled={submitting} onClick={() => decide('decline')}>
+            <button className="btn btn-sm" disabled={submitting} onClick={() => decide('decline')} data-testid="approval-reject-btn">
               Decline
             </button>
           </>
@@ -134,12 +133,13 @@ export function ApprovalCard({ approval }: { approval: Approval }): React.ReactE
             return (
               <button
                 key={opt.optionId}
-                className={`btn btn-sm ${isAllow ? 'btn-primary' : ''}`}
+                className={`btn btn-sm ${isAllow ? 'btn-primary' : 'btn-soft'}`}
                 disabled={submitting}
                 onClick={() => decide(opt.optionId)}
                 data-testid={isAllow ? 'approval-allow-btn' : 'approval-reject-btn'}
                 data-option-kind={opt.kind}
               >
+                {isAllow && <Check size={13} />}
                 {submitting ? 'Applying…' : opt.name || statusLabel(opt.kind)}
               </button>
             );
@@ -154,7 +154,7 @@ export function ApprovalCard({ approval }: { approval: Approval }): React.ReactE
             </button>
           </>
         )}
-        <span className="small dim">Requested {fmtTime(approval.createdAt)}</span>
+        <span className="kb-req-time">{fmtTime(approval.createdAt)}</span>
       </div>
     </div>
   );

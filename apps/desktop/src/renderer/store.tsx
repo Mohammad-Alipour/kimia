@@ -12,10 +12,12 @@ import type {
   Routine,
   Task,
   UiStreamEvent,
+  Artifact,
 } from './types.js';
 import { api } from './api.js';
 
 export type ViewKey = 'chat' | 'tasks' | 'approvals' | 'routines' | 'memory' | 'browser' | 'terminal' | 'tools' | 'cu' | 'settings';
+export type DetailPanelKind = 'computer' | 'profile' | 'plugins' | null;
 
 interface AppContextValue {
   booted: boolean;
@@ -47,11 +49,20 @@ interface AppContextValue {
   activeJobs: Array<{ conversationId: string; agentId: string; taskId: string | null; startedAt: string }>;
   sessionConfigRevision: number;
   menuAction: { action: string; at: number } | null;
+  panel: DetailPanelKind;
+  profileTab: string;
+  previews: Record<string, { text: string; time: string }>;
+  unread: Record<string, boolean>;
+  artifacts: Artifact[];
 
   navigate(view: ViewKey): void;
   selectProject(id: string): void;
   openConversation(id: string): void;
   openDirectWithAgent(agentId: string): Promise<void>;
+  setPanel(p: DetailPanelKind): void;
+  togglePanel(p: Exclude<DetailPanelKind, null>): void;
+  setProfileTab(t: string): void;
+  refreshArtifacts(): Promise<void>;
   setInspectorOpen(open: boolean): void;
   setQuickSwitchOpen(open: boolean): void;
   setAgentModal(m: { open: boolean; agent: Agent | null } | null): void;
@@ -63,6 +74,7 @@ interface AppContextValue {
   refreshApprovals(): Promise<void>;
   refreshTasks(): Promise<void>;
   refreshEngine(): Promise<void>;
+  refreshSettings(): Promise<void>;
   refreshAppState(): Promise<void>;
   reloadActiveConversation(): Promise<void>;
 }
@@ -76,7 +88,7 @@ export function useApp(): AppContextValue {
 }
 
 const defaultSettings: AppSettings = {
-  theme: 'system',
+  theme: 'dark',
   enginePathOverride: null,
   concurrencyLimit: 2,
   defaultPermissionMode: 'default',
@@ -121,6 +133,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [activeJobs, setActiveJobs] = useState<AppContextValue['activeJobs']>([]);
   const [sessionConfigRevision, setSessionConfigRevision] = useState(0);
   const [menuAction, setMenuAction] = useState<{ action: string; at: number } | null>(null);
+  const [panel, setPanel] = useState<DetailPanelKind>(null);
+  const [profileTab, setProfileTab] = useState('Overview');
+  const [previews, setPreviews] = useState<Record<string, { text: string; time: string }>>({});
+  const [unread, setUnread] = useState<Record<string, boolean>>(() => {
+    try { return JSON.parse(localStorage.getItem('kb.unread.v1') || '{}'); } catch { return {}; }
+  });
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
 
   const activeConvRef = useRef<string | null>(null);
   activeConvRef.current = activeConversationId;
@@ -167,6 +186,22 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     setConversations(c.filter((x: Conversation) => x.kind !== 'task' || Boolean(x.taskId && false)));
     setTasks(t);
     setRoutines(r);
+    const chatConvs = c.filter((x: Conversation) => x.kind === 'direct' || x.kind === 'group');
+    const entries = await Promise.all(chatConvs.map(async (cv: Conversation) => {
+      try {
+        const last = await api('messagesGet', { conversationId: cv.id, limit: 1 });
+        const m = Array.isArray(last) && last.length ? last[last.length - 1] : null;
+        return [cv.id, m && m.kind !== 'notice' ? { text: String(m.content), time: m.createdAt } : null] as const;
+      } catch {
+        return [cv.id, null] as const;
+      }
+    }));
+    if (projectIdRef.current !== target) return;
+    setPreviews((prev) => {
+      const next = { ...prev };
+      for (const [id, val] of entries) if (val) next[id] = val;
+      return next;
+    });
   }, []);
 
   const refreshApprovals = useCallback(async () => {
@@ -178,6 +213,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const target = projectIdRef.current;
     if (!target) return;
     setTasks(await api('tasksList', { projectId: target }));
+  }, []);
+
+  const refreshSettings = useCallback(async () => {
+    setSettings(await api('settingsGet'));
   }, []);
 
   const refreshEngine = useCallback(async () => {
@@ -207,6 +246,14 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     activeConvRef.current = id;
     setActiveConversationId(id);
     setActiveView('chat');
+    if (projectIdRef.current) localStorage.setItem(`kb.lastConv.${projectIdRef.current}`, id);
+    setUnread((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      try { localStorage.setItem('kb.unread.v1', JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
     void (async () => {
       const [m, a] = await Promise.all([api('messagesGet', { conversationId: id, limit: 250 }), api('activitiesGet', { conversationId: id, limit: 300 })]);
       if (activeConvRef.current !== id) return;
@@ -251,6 +298,18 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     [agents, conversations, openConversation, refreshProjectData],
   );
 
+  const refreshArtifacts = useCallback(async () => {
+    const pid = projectIdRef.current;
+    if (!pid) { setArtifacts([]); return; }
+    const list = await api('artifactList', { projectId: pid });
+    if (projectIdRef.current === pid) setArtifacts(list);
+  }, []);
+
+  const togglePanel = useCallback((p: Exclude<DetailPanelKind, null>) => {
+    setPanel((prev) => (prev === p ? null : p));
+    if (p === 'profile') setProfileTab('Overview');
+  }, []);
+
   const navigate = useCallback((view: ViewKey) => {
     if (view !== 'browser') {
       void api('browserSetBounds', { x: 0, y: 0, width: 0, height: 0, visible: false }).catch(() => undefined);
@@ -285,7 +344,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
           setAgents(a);
           setConversations(c);
           const chatConvs = c.filter((x: Conversation) => x.kind === 'direct' || x.kind === 'group');
-          if (chatConvs.length > 0) openConversation(chatConvs[0].id);
+          const lastSaved = localStorage.getItem(`kb.lastConv.${chosen}`);
+          const preferred = chatConvs.find((x: Conversation) => x.id === lastSaved) ?? chatConvs.find((x: Conversation) => x.kind === 'direct') ?? chatConvs[0];
+          if (preferred) openConversation(preferred.id);
+          else if (a[0]) void api('conversationsList', { projectId: chosen, includeArchived: false }).then(() => undefined);
           await refreshProjectData(chosen);
         }
         setBooted(true);
@@ -307,6 +369,15 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         switch (ev.kind) {
           case 'message_upsert': {
             const m = ev.data as Message;
+            if (m.kind !== 'notice') setPreviews((prev) => ({ ...prev, [m.conversationId]: { text: m.content, time: m.createdAt } }));
+            setConversations((prev) => prev.map((cv) => (cv.id === m.conversationId ? { ...cv, updatedAt: m.createdAt } : cv)));
+            if (m.conversationId !== activeConvRef.current && m.senderType !== 'system') {
+              setUnread((prev) => {
+                const next = { ...prev, [m.conversationId]: true };
+                try { localStorage.setItem('kb.unread.v1', JSON.stringify(next)); } catch { /* ignore */ }
+                return next;
+              });
+            }
             if (m.conversationId === activeConvRef.current) {
               setMessages((prev) => {
                 const idx = prev.findIndex((x) => x.id === m.id);
@@ -436,6 +507,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const unsubMenu = window.kimiBot.onMenu((action) => {
       setMenuAction({ action, at: Date.now() });
       if (action === 'open-settings') navigate('settings');
+      else if (action === 'new-bot') setAgentModal({ open: true, agent: null });
+      else if (action === 'new-group') window.dispatchEvent(new CustomEvent('kb:internal-menu', { detail: 'new-group' }));
       else if (action === 'open-about') navigate('settings');
       else if (action === 'quick-switch') setQuickSwitchOpen(true);
       else if (action === 'nav-tasks') navigate('tasks');
@@ -483,11 +556,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setQuickSwitchOpen((v) => !v);
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
-        e.preventDefault();
-        if (projectIdRef.current) setAgentModal({ open: true, agent: null });
       } else if (e.key === 'Escape') {
         if (quickSwitchOpen) setQuickSwitchOpen(false);
+        else if (!document.querySelector('.modal-backdrop')) setPanel(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -526,10 +597,19 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     activeJobs,
     sessionConfigRevision,
     menuAction,
+    panel,
+    profileTab,
+    previews,
+    unread,
+    artifacts,
     navigate,
     selectProject,
     openConversation,
     openDirectWithAgent,
+    setPanel,
+    togglePanel,
+    setProfileTab,
+    refreshArtifacts,
     setInspectorOpen,
     setQuickSwitchOpen,
     setAgentModal,
@@ -541,6 +621,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     refreshApprovals,
     refreshTasks,
     refreshEngine,
+    refreshSettings,
     refreshAppState,
     reloadActiveConversation,
   };

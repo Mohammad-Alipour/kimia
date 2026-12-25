@@ -4,62 +4,69 @@
 
 1. Open `KimiBot-arm64.dmg` and drag **Kimi Bot.app** onto the **Applications** symlink (or run `npm run verify:dist` to install into `~/Applications`).
 2. Launch from Finder, Dock, Spotlight or Launchpad (`open -a "Kimi Bot"`). Normal use does not require opening Terminal.
-3. **Signing status:** without an authorized Apple Developer ID certificate, distributed builds are unsigned/unnotarized development artifacts. Public notarized distribution requires Apple Developer signing credentials. No Gatekeeper bypass is provided.
-4. On first launch Kimi Bot automatically probes standard Kimi CLI locations (`~/.kimi-code/bin/kimi`, `~/.local/bin/kimi`, `/opt/homebrew/bin/kimi`, `/usr/local/bin/kimi`). Even from Finder, shell `PATH` is not required because discovery checks these absolute locations first.
-   - If CLI is missing: open **Settings → Engine** or click **Official install guide**, or choose the binary path with **Choose kimi binary…**.
-   - If sign-in is needed: click **Sign in with Kimi**. The app runs the official `kimi login` device-code flow in a visible terminal inside the app, prints the verification URL and user code, and opens the verification page when you click the link. Kimi CLI writes its own credentials; Kimi Bot never reads or copies tokens.
+3. **Signing status:** without an authorized Apple Developer ID certificate, distributed builds are unsigned/unnotarized development artifacts. A locally built copy on your own Mac opens normally; a DMG transferred from elsewhere carries macOS quarantine and macOS will ask for explicit owner review in System Settings. Public notarized distribution requires Apple Developer credentials; no Gatekeeper bypass instructions are provided.
+4. On first launch Kimi Bot probes standard Kimi CLI locations (`~/.kimi-code/bin/kimi`, `~/.local/bin/kimi`, `/opt/homebrew/bin/kimi`, `/usr/local/bin/kimi`). Finder's minimal `PATH` does not matter because absolute locations are checked first.
+   - If CLI is missing: the top banner offers **Locate CLI**, **Install guide** and **Retry**.
+   - If sign-in is needed: click **Sign in with Kimi**. The app runs official `kimi login` (device-code OAuth) in a visible app terminal. Kimi CLI writes its own credentials; Kimi Bot never reads or copies tokens.
 
-## 2. Core workflow: workspace → teammate → chat → approvals
+## 2. Interface and daily workflow (reference-aligned messenger layout)
 
-1. **Add workspace:** click the folder-plus icon at the top of the sidebar or **Choose workspace folder…**. Pick a local folder or git repository (non-git folders and freshly initialized repos with no commits also work).
-2. **Create teammate:**
-   - Click **New Agent** → choose a template (Tech Lead, Backend, Frontend, QA, DevOps, General), describe the role with AI (generates a real editable JSON profile draft via your Kimi model in read-only Plan mode), or fill the manual profile.
-   - Set explicit scope: allow delegation, allow browser, allow memory proposals, allowed repositories, allowed enabled MCP servers. Only you change scope — never delegated prompts.
-3. **Chat:** open an agent in the sidebar for a direct message, or start **Group** with 2+ agents.
-   - Group agents are **silent by default**: they only respond when @mentioned (`@Name`) or given a task via **Delegate**.
-   - Model and thinking pickers are populated live from the engine's negotiated `configOptions`, never hardcoded. Mode selector offers only **Default (Always Ask)** and **Plan (read-only)**; Auto and YOLO options are visibly disabled by policy.
-   - **Stop** sends `session/cancel` and waits for the engine's actual stop reason. Cancel acknowledgement timeout is reported truthfully. Steering uses `_session/steering` only when negotiated (`_meta.steering.supported`), otherwise queues as the next message.
-4. **Approvals:** write/bash/git/network tools in Always Ask trigger permission cards above the composer and in the global **Approvals** inbox.
-   - Buttons come strictly from the options offered by Kimi (e.g. *Allow once*, *Reject*). No `allow_always` session cache is fabricated by Kimi Bot; decisions are consumed atomically with digest and expiry checks.
-   - Questions via `elicitation/create` show a structured form. Unanswered requests expire safely and never auto-approve.
+Dark mode is pure black by default (`#000` chat canvas, `#121212` sidebar, `#242424` bot bubbles, `#575757` user bubbles). Switch to Light via the account menu → **Appearance**.
 
-## 3. Teams, tasks, worktrees and Git
+- **Bot roster (left sidebar):**
+  - Click a bot's geometric avatar row to open its direct chat. Each bot keeps its own independent conversation and Kimi session context.
+  - Click **`+`** at the top right of the sidebar (`Cmd+N` or the menu) → **New bot** (templates, AI-generated editable profile draft in read-only Plan mode, or Manual profile with **shape & color** picker and explicit scope) or **New group chat**.
+  - **Right-click** a bot or group (or double-click its name to rename) for: Open chat, **Pin/Unpin**, Rename, Move up/down, **Hide from sidebar**, New group with this bot, and **Delete bot…** (bot profiles/memories removed, direct chat archived locally). Hidden bots can be restored from **Hidden from sidebar** at the bottom of the roster.
+  - Presence dot on avatars: green = idle/working (working avatars gently wiggle), amber = needs your approval/input, grey = unavailable. Hover status and the dot reflect real scheduler/approval state.
+  - **Search** filters bots and groups. Blue dot = unread messages in that conversation.
+- **Switching workspace/projects:** click your workspace account row at the bottom of the sidebar → **Switch workspace** (or `+ New workspace folder…` which opens the native folder dialog and creates a project).
+- **Chat header and composer:**
+  - Click the small bot avatar/name at the top to open the **Bot profile** panel.
+  - Header icons on the right: model/thinking/mode popover (negotiated from Kimi `configOptions`; only **Default (Always Ask)** and **Plan** modes allowed), **Computer** monitor icon, and **⋯** menu (Pin, Rename, group delegation, Git & worktrees, Browser workspace, **Export chat as Markdown**, Archive, Delete group conversation).
+  - Composer: **Enter** sends, **Shift+Enter** inserts a newline, Persian/Arabic and English text direction follow `dir="auto"`, and IME composition (e.g. Persian/Japanese input) never sends mid-composition. Per-conversation **drafts** and scroll positions survive switching bots, page reload and full app restart. The `+` circle offers **Attach file**, **Mention a bot**, and **Send as tracked task**; files can also be dragged into the composer. There is intentionally no microphone button because voice capture is not implemented.
+- **Groups:** group bots stay silent on untagged messages. Address one or more members via the mention picker or `@Name`. Group messages show the sender name and small avatar. Internal bot-to-bot delegations are collapsed into a single **"N messages with K Bots"** line — click it to inspect handoffs and open the child task's internal agent exchange.
 
-- **Delegation:** Tech Lead (or an agent with *Allow task delegation*) gets scoped team MCP tools via a per-session authenticated Unix socket. `delegate_task` creates real durable child tasks, tracks parent/root/depth, enforces fan-out budget and depth caps, and can return results after bounded waiting. Self-delegation, cross-project targets and cyclic dependencies are rejected.
-- **Task Center:** filter by status (`Needs You`, running/queued, completed, failed/interrupted). Open a task to inspect its attempt runs, parent/child handoffs, dependencies, worktree, result summary and task transcript.
-  - Completed turns go to **Needs Review** with the agent's summary; click **Accept result** to mark `COMPLETED` (which also unblocks dependent tasks).
-  - Rate limits produce **Rate Limited** status with backoff reason and **never auto-retry**; click **Retry (new attempt)** only after reviewing side effects.
-  - Crash recovery on app startup marks in-flight tasks from the previous process **Interrupted** instead of blindly re-running them.
-- **Inspector → Changes:** inspect repository diff (including untracked file names), create isolated git worktrees under app-owned storage (never polluting your working tree), create local commits (explicit confirmation, no push), or push a feature branch and create a **draft** GitHub PR via `gh` (explicit confirmation, refuses direct pushes to `main`/`master`, never merges). Dirty worktree removal warns before discarding.
+## 3. Approvals and security (Always Ask)
 
-## 4. Memory, background execution and routines
+- Kimi Bot enforces Always Ask at two layers:
+  - ACP `session/request_permission` cards for non-read-only Bash commands and other Kimi permission requests.
+  - Client filesystem boundary (`fs.readTextFile`/`fs.writeTextFile`) for `Read`/`Write`/`Edit` — this is required because Kimi CLI 2.11.0's internal `git-cwd-write-approve` policy otherwise auto-approves writes inside git repositories without prompting. Reads are restricted to granted workspace roots and project attachment storage.
+- Approvals appear inline in the conversation (and in **Approvals** from the account menu) with command/content preview, scope and countdown to expiry.
+  - Pre-approved writes after an ACP permission grant are bound to the exact **path + content hash + single use + current turn**, not reusable by later turns.
+  - `app_action` approvals (file writes, browser actions) are bound to session/turn/scope/digest and re-verify that the turn is still active and not cancelled after you click Allow. **Stop** or **Emergency Stop** immediately cancels pending approval cards so no write executes after cancellation.
+  - Read-only shell commands and reads inside the workspace may execute without a prompt under Kimi's own classification.
 
-- **Memory:** agent, project-shared and user-scoped memories with FTS5 full-text search. Agents can only *propose candidates* via MCP; you confirm/reject/edit/delete them. Only confirmed, scope-visible memories are injected into context (private agent memories never leak to other agents or projects). Deletion also removes FTS index entries.
-- **Background mode:** enable in **Settings → General → Keep running in menu bar when window closes**. A macOS Tray icon shows active run and approval counts and offers Emergency Stop. Quit menu offers *Keep Running in Background* / *Quit and Stop Tasks* when jobs are active. Enable **Launch at login** explicitly if desired (reversible macOS Login Item).
-  - Limit: your Mac must stay awake. Sleep or power-off stops local execution.
-- **Routines:** create from cron + IANA timezone, see real next-5 occurrences with DST rules, choose missed-run policy (`skip` or `catch_up_once`) and cooldown. New routines default to paused unless explicitly enabled. Unique `(routine_id, scheduled_at)` keys prevent duplicate firings after sleep or restart.
+## 4. Bot profile, Computer panel and plugins
 
-## 5. Browser workspace, terminal, skills/MCP and Computer Use
+- **Bot profile panel** (click bot name/avatar or `⋯` → Bot profile):
+  - **Overview:** role instructions, Approval policy (Always Ask vs Plan mode), connected tools/plugins, scope & permissions (editing scope immediately revokes existing session gateway tokens and reloads live sessions so old permissions/MCP tools cannot keep running), and Git & worktrees.
+  - **Memory:** bot and project memories, candidate confirmation/rejection, and manual memory add/delete.
+  - **Routines:** real routines with enable/pause switches and **Create Routine** (cron + IANA timezone with live next-run preview, missed policy `skip`/`catch_up_once`, cooldown and enforced `maxRunMinutes`; created paused by default).
+  - **Files:** workspace files and artifacts with real preview and export.
+- **Computer panel** (monitor icon in header, 1:1 chats):
+  - Shows the bot's browser workspace screen as a real **Snapshot** (captured via CDP `Page.captureScreenshot` from the actual sandboxed `WebContentsView`) or **Live view** (native view embedded in the panel for direct interaction).
+  - **Take control** sets the browser tab lease to `controller=user` so only you drive it; **Hand back to <Bot>** releases it specifically to that bot (`agentId` bound). Bot Routines and switches appear below, plus a link to native Computer Use status.
+- **Plugins panel** (Plugins button above account row): shows real MCP servers and Skills for the project with switches, and opens the **full Skills & MCP manager** (`Skills & MCP manager` in the account menu or `Add / test / review` in Plugins) for adding servers, testing connections, approving trust, staging/reviewing/enabling skills and recording/replaying workflows.
+- **Workspace overlays:** Tasks, Approvals, Memory, All Routines, Browser workspace, Terminal, Skills & MCP, native Computer Use and Settings open from the **account menu** as full-featured sheets over the chat; the chat stays mounted behind them. `⌘K` opens Quick Switch (`Esc` or **Back to chat** closes the overlay).
 
-- **Browser:** open sandboxed tabs per profile (`persist:kb-*` partitions). Remote pages have no Node integration, no app preload, no `window.kimiBot` bridge, and camera/mic/geolocation permission requests are denied by default. Downloads are saved to app-owned download storage as artifacts and never auto-opened.
-  - Users control tabs by default. Click **Release to agent** to hand a tab lease to agents (an agent with Browser scope must still have a tab under `controller: 'agent'`); click **Take over** to immediately revoke agent control.
-  - Agents can read DOM snapshots and screenshots, navigate and click/type. Password fields cannot be filled by agents. External form submissions/clicks (pay/submit/delete/confirm) prompt for your approval.
-  - **Record** captures user-approved clicks and non-password field edits (skips password/hidden/file inputs) into a draft skill. Approve it in **Skills & MCP** before replaying.
-- **Terminal:** integrated zsh PTY via native Swift `kb-pty` (`forkpty`) with xterm.js rendering inside workspace scope. Commands you type run directly as your macOS user; this is separate from Kimi's internal Bash tool permission prompts.
-- **Skills:** view installed user/project skills with file hashes and contents, import `.md` files or `SKILL.md` folders into **staging**, review and **Approve**, then enable into project scope (`.kimi-code/skills/<name>` symlink) or user scope (`~/.agents/skills/<name>`). Kimi Bot never overwrites existing non-owned files and removes only symlinks it owns on disable. Note that skills enabled after a session started may need a fresh session (`New engine session` in chat menu) to be picked up by Kimi's catalog.
-- **MCP:** define stdio or HTTP MCP servers per project or global scope. **Test connection** connects via official MCP SDK and lists actual tool schemas. Enable requires both a successful test and explicit trust confirmation. Editing transport resets trust. Enabled servers are forwarded to Kimi via ACP `session/new` / `session/resume` `mcpServers` without modifying `~/.kimi-code/mcp.json`.
-- **Computer Use:** off by default. Request Accessibility/Screen Recording permissions knowingly in System Settings, start a time-bounded exclusive lease and watch the visible action log. Use **Release lease** or **Emergency Stop** at any time.
+## 5. Tasks, delegation, worktrees and Git
 
-## 6. Data location, backup, diagnostics and uninstall
+- **Gateway tools and limits:** `delegate_task`, `send_message` and `request_review` all enforce the same project membership, non-archived target, anti-self-delegation, `maxDelegationDepth`, per-turn `maxFanOut`, and active-child cap. Token permissions are intersected with the live DB scope on every call; cross-project `taskId` lookups in review are refused.
+- **No delegation deadlock at low concurrency:** root jobs respect `concurrencyLimit` while delegated child/review tasks run on a bounded child lane, so a parent holding the only root slot at `concurrencyLimit: 1` can delegate to a child and receive its result.
+- **Tasks:** completed agent turns move to **Needs Review** (accepted to `COMPLETED` from the Tasks view); rate limits move to **RATE_LIMITED** and never auto-retry. Interrupted processes on restart reconcile to `INTERRUPTED` instead of silently re-running side effects.
+- **Git & worktrees:** open **Git & worktrees** from the `⋯` menu or Bot profile. Selecting a worktree applies that exact `worktreeId` to diff, commit and draft PR alike; the target path, branch and remote are shown before confirmation. Backend verifies the worktree belongs to the repo and is registered in `git worktree list` — if it is missing or mismatched, operations fail explicitly rather than falling back to the main checkout. Local commits require explicit confirmation; draft PR uses `gh pr create --draft` after explicit confirmation and refuses `main`/`master`/default branches. Kimi Bot never merges PRs automatically.
 
-- App data: `~/Library/Application Support/KimiBot/` (`kimi-bot.sqlite` in WAL mode, attachments, app skills library, staged skills, worktrees, browser downloads/screenshots, backups). Directories are created `0700`, backups `0600`. SQLite is unencrypted on disk; use macOS FileVault for at-rest encryption.
-- **Settings → Data & Backup:**
-  - **Create SQLite backup** uses SQLite's online `backup()` API to write a consistent `.sqlite` snapshot.
-  - **Dry-run & restore** runs `integrity_check`, schema version compatibility checks and row counts before touching live data, saves a pre-restore safety backup, then restores and relaunches the app cleanly.
-  - **Export sanitized diagnostics** writes a `.tar.gz` with environment, schema, counts, and metadata-only audit summary — no prompt bodies, tokens or cookies. Additive: opening raw chats is never part of diagnostics export.
-- **Uninstall:** quit Kimi Bot from the menu bar menu, move `Kimi Bot.app` to Trash, and optionally remove `~/Library/Application Support/KimiBot`. Your Kimi CLI login (`~/.kimi-code`) and repositories/worktrees on disk are managed separately — remove any leftover Kimi worktrees with `git worktree remove` before deleting app storage if you created task worktrees there.
+## 6. Browser, terminal, skills, MCP secrets and native Computer Use
 
+- **Browser:** per-profile sandboxed `WebContentsView` partitions; remote pages have no Node integration and no `window.kimiBot` bridge; permissions denied by default. Downloads resolve the initiating tab's real `projectId` and are saved under `appDataDir/downloads/<projectId>/` and recorded as project artifacts (downloads from unknown tabs are cancelled; failed/cancelled downloads clean partial files without crashing).
+  - Browser tool policy: agents can only use tabs leased to `controller=agent` and owned by their own `agentId` (or unclaimed released tabs they claim atomically). Password fields are refused. Click approvals use a conservative DOM/form policy (any form control, submit/formaction control, checkbox/radio, script link or unclassified button requires approval; plain `http(s)` navigation links and disclosure/tab toggles do not). After any approval, the app re-checks lease ownership, origin, target element identity and emergency-stop state before clicking/submitting.
+- **Terminal:** real zsh PTY via Swift `kb-pty` with xterm.js. Commands run directly as your macOS user in that terminal.
+- **Skills:** stage untrusted `SKILL.md` files/folders, inspect hashes, approve, then enable into project or user scope via owned symlinks; disable removes only owned symlinks.
+- **MCP secrets:** values in `env` or `headers` with sensitive key names (`TOKEN`, `SECRET`, `PASSWORD`, `KEY`, `Authorization`, etc.) are encrypted with macOS Keychain via Electron `safeStorage` and stored as ciphertext in `secret_blobs`; `mcp_servers.transport_json` holds only non-sensitive values and `secret-ref:<uuid>` pointers. The IPC/UI receives `__KB_SECRET_SET__` placeholders (keep it on save to preserve the secret; enter a new value to rotate). Backups therefore contain ciphertext, never plaintext secrets. Without an available cipher the app refuses to store secrets in plaintext. Editing transport or secrets resets trust and closes live sessions that had them loaded.
+- **Native Computer Use (off by default):** requires macOS Accessibility and Screen Recording (TCC) granted by you in System Settings. A lease can only start for a concrete running application with a visible on-screen window (resolved by the native helper into `pid` + `windowId`). Input actions and screenshots are restricted to that window: the Swift helper verifies the leased window is still on screen, verifies its app is frontmost and verifies click/move coordinates are inside its current bounds, and captures only that window (`screencapture -l`). Non-zero helper exit codes are always surfaced as errors, never reported as success.
 
-## Advanced developer tracing
+## 7. Background execution, backup and data location
 
-Set environment variable `KIMI_BOT_ACP_TRACE=/absolute/path/trace.jsonl` before launching in development to record metadata-only ACP lifecycle records (spawn/init, update kinds, permission request titles, redacted stderr tail lines). Off by default; never logs prompt bodies. Optional ACP metadata trace is disabled when unset.
+- **Background mode:** enable in Settings → General so closing the window keeps the app alive in the macOS menu bar (Tray) while this Mac is awake. This is local-awake background mode, **not** cloud 24/7 execution. Launch at login is an explicit reversible setting.
+- **App data:** `~/Library/Application Support/KimiBot/` (SQLite WAL DB, encrypted `secret_blobs`, attachments, skills library, worktrees, downloads/screenshots, backups). Use macOS FileVault for full-disk encryption at rest.
+- **Backup & diagnostics:** available from account menu → **Backup & diagnostics** or **Settings → Data**. Backups use SQLite's online `backup()`; restore supports dry-run integrity/schema checks and makes a pre-restore safety backup. Diagnostics export excludes prompt bodies and secrets.

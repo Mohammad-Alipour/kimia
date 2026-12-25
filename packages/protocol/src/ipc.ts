@@ -57,6 +57,7 @@ export const IPC_CONTRACT = {
   conversationCreate: { req: z.object({ projectId: id, kind: z.enum(['direct', 'group']), agentIds: z.array(id).min(1), title: z.string().min(1).max(200).optional() }) },
   conversationUpdate: { req: z.object({ conversationId: id, patch: z.object({ title: z.string().min(1).max(200).optional(), pinned: z.boolean().optional(), archived: z.boolean().optional() }) }) },
   conversationDelete: { req: z.object({ conversationId: id, deleteProviderSession: z.boolean().default(false) }) },
+  conversationExportMarkdown: { req: z.object({ conversationId: id }) },
   messagesGet: { req: z.object({ conversationId: id, beforeCreatedAt: z.string().optional(), limit: z.number().int().min(1).max(500).default(120) }) },
   activitiesGet: { req: z.object({ conversationId: id, limit: z.number().int().min(1).max(500).default(200) }) },
   conversationSend: { req: z.object({ conversationId: id, text: z.string().max(100000), mentions: z.array(id).default([]), clientRequestId: z.string().min(1).max(100), attachmentIds: z.array(id).default([]), asTask: z.boolean().default(false) }) },

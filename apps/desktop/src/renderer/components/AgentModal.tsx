@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { AGENT_ROLE_TEMPLATES } from '@kimi-bot/protocol';
 import type { AgentRole, McpServerDef } from '@kimi-bot/protocol';
 import { api } from '../api.js';
-import { Modal, Badge, GeometricAvatar } from './common.js';
+import { Modal, Badge } from './common.js';
+import { BotAvatar } from './BotAvatar.js';
+import { AVATAR_COLORS, AVATAR_SHAPES, ROLE_DEFAULT_SHAPE, encodeAvatarSeed, decodeAvatarSeed } from '../avatar.js';
 import { useApp } from '../store.js';
 
 const ROLES: AgentRole[] = ['tech-lead', 'backend', 'frontend', 'qa', 'devops', 'general'];
@@ -169,7 +171,7 @@ export function AgentModal(): React.ReactElement {
           {ROLES.map((r) => (
             <div key={r} className="card" style={{ cursor: 'pointer', marginBottom: 0 }} onClick={() => applyTemplate(r)}>
               <div className="card-title">
-                <GeometricAvatar seed={r} size={28} />
+                <BotAvatar seed={encodeAvatarSeed(ROLE_DEFAULT_SHAPE[r] ?? 'lead', '#9572e8')} role={r} size={28} showPresence={false} />
                 {AGENT_ROLE_TEMPLATES[r].name}
               </div>
               <div className="small muted mt-4">{AGENT_ROLE_TEMPLATES[r].instructions.slice(0, 150)}…</div>
@@ -201,14 +203,68 @@ export function AgentModal(): React.ReactElement {
 
       {tab === 'manual' && (
         <div className="form-grid-1">
-          <div className="row space-between">
-            <div className="row">
-              <GeometricAvatar seed={avatarSeed} size={38} name={name} />
-              <button className="btn btn-sm" onClick={() => setAvatarSeed(Math.random().toString(36).slice(2, 10))}>
-                New avatar
+          <div className="kb-avatar-editor">
+            <div className="row space-between">
+              <div className="row" style={{ gap: 12 }}>
+                <BotAvatar seed={avatarSeed} role={role} size={48} showPresence={false} />
+                <div className="col">
+                  <span className="small" style={{ fontWeight: 600 }}>Picture shape & color</span>
+                  <span className="small dim">Recognizable at a glance in the Bot roster</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  const shape = AVATAR_SHAPES[Math.floor(Math.random() * AVATAR_SHAPES.length)].id;
+                  const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+                  setAvatarSeed(encodeAvatarSeed(shape, color));
+                }}
+              >
+                Shuffle
               </button>
             </div>
-            <Badge tone="info">{AGENT_ROLE_TEMPLATES[role].name}</Badge>
+            <div className="kb-shape-picker" role="group" aria-label="Avatar shape">
+              {AVATAR_SHAPES.map((sh) => {
+                const cur = decodeAvatarSeed(avatarSeed, role);
+                return (
+                  <button
+                    type="button"
+                    key={sh.id}
+                    className={`kb-shape-opt ${cur.shape === sh.id ? 'active' : ''}`}
+                    aria-label={`Shape ${sh.label}`}
+                    data-testid={`avatar-shape-${sh.id}`}
+                    aria-pressed={cur.shape === sh.id}
+                    onClick={() => setAvatarSeed(encodeAvatarSeed(sh.id, cur.color))}
+                  >
+                    <BotAvatar seed={encodeAvatarSeed(sh.id, cur.color)} size={26} showPresence={false} />
+                  </button>
+                );
+              })}
+            </div>
+            <div className="kb-color-picker" role="group" aria-label="Avatar color">
+              {AVATAR_COLORS.map((c) => {
+                const cur = decodeAvatarSeed(avatarSeed, role);
+                return (
+                  <button
+                    type="button"
+                    key={c}
+                    className={`kb-color-swatch ${cur.color.toLowerCase() === c.toLowerCase() ? 'active' : ''}`}
+                    style={{ background: c }}
+                    aria-label={`Color ${c}`}
+                    aria-pressed={cur.color.toLowerCase() === c.toLowerCase()}
+                    onClick={() => setAvatarSeed(encodeAvatarSeed(cur.shape, c))}
+                  />
+                );
+              })}
+              <label className="kb-color-custom" title="Custom color">
+                <input type="color" value={decodeAvatarSeed(avatarSeed, role).color} onChange={(e) => setAvatarSeed(encodeAvatarSeed(decodeAvatarSeed(avatarSeed, role).shape, e.target.value))} aria-label="Custom avatar color" />
+              </label>
+            </div>
+            <div className="row space-between">
+              <span className="small dim">Shape presets by role: {ROLE_DEFAULT_SHAPE[role]}</span>
+              <Badge tone="muted">{AGENT_ROLE_TEMPLATES[role].name}</Badge>
+            </div>
           </div>
 
           <div className="form-grid">
@@ -222,9 +278,11 @@ export function AgentModal(): React.ReactElement {
                 className="select"
                 value={role}
                 onChange={(e) => {
+                  const prevRole = role;
                   const r = e.target.value as AgentRole;
                   setRole(r);
                   if (!name || Object.values(AGENT_ROLE_TEMPLATES).some((t) => t.name === name)) setName(AGENT_ROLE_TEMPLATES[r].name);
+                  if (instructions === AGENT_ROLE_TEMPLATES[prevRole].instructions || !instructions.trim()) setInstructions(AGENT_ROLE_TEMPLATES[r].instructions);
                 }}
               >
                 {ROLES.map((r) => (

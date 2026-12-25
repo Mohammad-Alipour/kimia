@@ -122,8 +122,12 @@ try {
     const p = await invoke('projectCreate', { path: workspace });
     projectId = p.id;
     await page.waitForTimeout(800);
-    await page.locator('[data-testid="project-select"]').selectOption(projectId);
+    await page.click('[data-testid="account-menu-btn"]');
+    await page.click('[data-testid="switch-workspace-menu-item"]');
+    await page.locator(`[data-testid="workspace-option"][data-project-id="${projectId}"]`).click();
     await page.click('[data-testid="new-agent-btn"]');
+    await page.click('[data-testid="create-bot-menu-btn"]');
+    await page.waitForSelector('[data-testid="agent-modal"]');
     await page.click('button.tab-btn:has-text("Manual profile")');
     await page.fill('[data-testid="agent-name-input"]', 'Live Tester');
     await page.click('[data-testid="agent-save-btn"]');
@@ -146,6 +150,7 @@ try {
     }, 150000);
   });
 
+  await page.screenshot({ path: path.join(evidenceDir, isPackagedBinary ? 'packaged-chat-dark.png' : 'live-real-chat-dark.png') });
   await step('LIVE-4 Real permission ALLOW once writes exact file', async () => {
     await invoke('conversationRecoverSession', { conversationId: convId, mode: 'new' });
     await page.fill('[data-testid="composer-input"]', 'Create a file named live-approved.txt with exact content PELICAN_OK using your Write tool.');
@@ -248,9 +253,13 @@ try {
     await app.close().catch(() => undefined);
     app = null;
     await launch();
-    await page.locator('[data-testid="project-select"]').selectOption(projectId);
-    await page.waitForTimeout(1000);
-    await page.locator('[data-testid="agent-row-Live-Tester"]').click();
+    await page.click('[data-testid="account-menu-btn"]');
+    await page.click('[data-testid="switch-workspace-menu-item"]');
+    await page.locator(`[data-testid="workspace-option"][data-project-id="${projectId}"]`).click();
+    await page.waitForTimeout(800);
+    const botsAfter = await invoke('agentsList', { projectId });
+    const lt = botsAfter.find((a) => a.name === 'Live Tester');
+    await page.locator(`[data-testid="roster-entry"][data-agent-id="${lt.id}"]`).first().click();
     await page.waitForTimeout(1200);
     const countAfter = (await invoke('messagesGet', { conversationId: convId, limit: 500 })).length;
     assert(countAfter === countBefore, `history count preserved across restart (${countAfter} vs ${countBefore})`);

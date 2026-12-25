@@ -71,11 +71,11 @@ export function CuView(): React.ReactElement {
             <div className="banner danger">
               <div className="row space-between">
                 <strong>
-                  <Monitor size={15} style={{ display: 'inline' }} /> Computer Use lease active: {status.lease.targetName}
+                  <Monitor size={15} style={{ display: 'inline' }} /> Computer Use lease active: {status.lease.targetName}{status.lease.windowId ? ` (window #${status.lease.windowId})` : ""}
                 </strong>
                 <Badge tone="warn">Expires {new Date(status.lease.expiresAt).toLocaleTimeString()}</Badge>
               </div>
-              <div className="small mt-4">Actions run with a visible action log below. Stop lease at any moment to revoke.</div>
+              <div className="small mt-4">Input is restricted to the leased window (refused if target app is not frontmost or point is outside its bounds) and logged below. Non-zero helper exits are reported as errors. Stop lease to revoke immediately.</div>
             </div>
           )}
 

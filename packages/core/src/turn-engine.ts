@@ -1408,7 +1408,7 @@ export class TurnEngine {
     } else if (runIdOf(active)) {
       // Chat-only run bookkeeping
       const runId = runIdOf(active)!;
-      const runStatus = event.stopReason === 'cancelled' ? 'cancelled' : event.stopReason === 'error' ? 'failed' : 'completed';
+      const runStatus = event.stopReason === 'cancelled' ? 'cancelled' : event.stopReason === 'interrupted' ? 'interrupted' : event.stopReason === 'error' ? 'failed' : 'completed';
       this.store.finishRun(runId, runStatus, event.stopReason, sideState);
     }
 
@@ -2078,7 +2078,10 @@ export class TurnEngine {
   }
 
   activeJobSummaries(): Array<{ conversationId: string; agentId: string; taskId: string | null; startedAt: string }> {
-    return [...this.activeBySession.values()].map((a) => ({ conversationId: a.conversationId, agentId: a.agentId, taskId: a.taskId, startedAt: a.startedAt }));
+    return [
+      ...[...this.activeBySession.values()].map((a) => ({ conversationId: a.conversationId, agentId: a.agentId, taskId: a.taskId, startedAt: a.startedAt })),
+      ...[...this.openingBySession.values()].filter((o) => !this.activeBySession.has(o.sessionKey)).map((o) => ({ conversationId: o.job.conversationId, agentId: o.job.agentId, taskId: o.job.taskId, startedAt: new Date(o.job.enqueuedAt).toISOString() })),
+    ];
   }
 
   async close(): Promise<void> {
