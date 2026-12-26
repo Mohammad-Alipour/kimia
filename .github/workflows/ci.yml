@@ -99,7 +99,10 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" release/mac-arm64/Kimia.app/Contents/Info.plist)" = "ai.kimibot.desktop"
           ls release/Kimia-*-arm64.zip
 
-      - name: Upload unsigned development DMG
+      # Optional convenience upload: Azure Blob endpoints (*.blob.core.windows.net) used by upload-artifact
+      # are unreachable from the local runner's network. Set repo variable KIMIA_UPLOAD_CI_ARTIFACTS=true to enable.
+      - name: Upload unsigned development DMG (opt-in)
+        if: vars.KIMIA_UPLOAD_CI_ARTIFACTS == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Kimia-arm64-unsigned-dev
