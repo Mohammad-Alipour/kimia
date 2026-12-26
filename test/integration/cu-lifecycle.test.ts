@@ -127,27 +127,36 @@ describe('Computer Use lease lifecycle with real OS subprocesses (non-mock)', ()
     emergency = true;
     await expect(p1).rejects.toMatchObject({ code: 'CU_LEASE_INVALIDATED' });
     expect(bridge.getLease()).toBeNull();
+    const countAtBridgeAbort = lineCount(eff);
+    expect(countAtBridgeAbort).toBeLessThan(30);
+    await sleep(400);
+    expect(lineCount(eff)).toBe(countAtBridgeAbort);
 
-    // Full Orchestrator Emergency Stop against running CU step
+    // Full Orchestrator Emergency Stop against its own running CU step with a fresh helper dir and effects log
+    const orchHelper = writeRealSlowHelper();
+    const eff2 = path.join(orchHelper.dir, 'effects.log');
     const dataDir = tmp();
     const gatewayScript = await ensureTestGatewayBuilt();
     const orch = new Orchestrator({
       appDataDir: dataDir, appVersion: 'test', gatewayScriptPath: gatewayScript,
-      ptyHelperPath: null, cuHelperPath: script,
+      ptyHelperPath: null, cuHelperPath: orchHelper.script,
     });
     await orch.init({ autoProbeEngine: false, startRoutines: false });
     try {
       const p = await orch.projectCreate({ path: tmp() });
       await orch.cuStartLease({ projectId: p.id, targetName: 'ProcTarget', maxMinutes: 5, confirmed: true });
+      fs.writeFileSync(path.join(orchHelper.dir, 'slow.txt'), 'slow');
       const p2 = orch.cuStep({ action: 'type', text: 'emergency stop me' });
       p2.catch(() => undefined);
-      await waitUntil(() => lineCount(eff) > 5 && Date.now() - 0 > 0, 300, 'previous helper finished or second starts');
-      // Start fresh slow run tracked by effects count
-      const before = lineCount(eff);
-      await waitUntil(() => lineCount(eff) >= before + 2, 3000, 'orchestrator helper effects running');
+      await waitUntil(() => lineCount(eff2) >= 2, 3000, 'orchestrator CU helper side effects running');
+      const beforeStop = lineCount(eff2);
       await orch.securityEmergencyStop({ reason: 'in-flight CU test' });
       await expect(p2).rejects.toThrow(/lease|Emergency|invalidated/i);
       expect(orch.cu.getLease()).toBeNull();
+      const atStop = lineCount(eff2);
+      expect(atStop).toBeLessThan(30);
+      await sleep(500);
+      expect(lineCount(eff2)).toBe(atStop); // Emergency Stop killed the real child process, side effects halted
     } finally {
       await orch.close();
     }

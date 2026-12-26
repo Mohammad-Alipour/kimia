@@ -6,12 +6,12 @@
     {
       "name": "AGT-02 live model draft generation (JSON parsed, editable draft)",
       "state": "PASS",
-      "detail": "name=\"SQL Performance Reviewer\", role=backend, instructionsLength=1344"
+      "detail": "name=\"Query Index Reviewer\", role=backend, instructionsLength=1280"
     },
     {
       "name": "AGT-05 live Tech Lead delegate_task -> specialist task -> file artifact -> summary",
       "state": "PASS",
-      "detail": "childTaskId=3dd86145 childStatus=NEEDS_REVIEW depth=1 fileContentOK=true leadReplies=1 receipts=1"
+      "detail": "childTaskId=0c8d527d childStatus=NEEDS_REVIEW depth=1 fileContentOK=true leadReplies=1 receipts=1"
     }
   ]
 }
