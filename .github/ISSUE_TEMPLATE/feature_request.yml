@@ -1,0 +1,27 @@
+name: Feature request
+description: Propose a concrete improvement aligned with Kimia's scope
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Kimia is an independent local macOS workspace powered by the official Kimi Code CLI. Please check [ROADMAP.md](../../blob/main/ROADMAP.md) before proposing large scope expansions (e.g. cloud hosting or unverified platforms).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow gap
+      description: What real workflow is hard or impossible today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior and UX
+      description: Describe the smallest useful behavior, how it fits Always Ask / security policy, and any new settings needed.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)

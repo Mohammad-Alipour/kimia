@@ -89,6 +89,10 @@ export function useApp(): AppContextValue {
 
 const defaultSettings: AppSettings = {
   theme: 'dark',
+  appIcon: 'dark',
+  autoCheckUpdates: true,
+  autoDownloadUpdates: false,
+  betaUpdates: false,
   enginePathOverride: null,
   concurrencyLimit: 2,
   defaultPermissionMode: 'default',
@@ -509,7 +513,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       if (action === 'open-settings') navigate('settings');
       else if (action === 'new-bot') setAgentModal({ open: true, agent: null });
       else if (action === 'new-group') window.dispatchEvent(new CustomEvent('kb:internal-menu', { detail: 'new-group' }));
-      else if (action === 'open-about') navigate('settings');
+      else if (action === 'open-about' || action === 'open-updates') {
+        sessionStorage.setItem('kb.settingsTab', 'about');
+        navigate('settings');
+      }
       else if (action === 'quick-switch') setQuickSwitchOpen(true);
       else if (action === 'nav-tasks') navigate('tasks');
       else if (action === 'nav-approvals') navigate('approvals');

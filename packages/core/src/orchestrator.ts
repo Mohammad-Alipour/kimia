@@ -514,7 +514,7 @@ export class Orchestrator {
 
     const draftCwd = fs.mkdtempSync(path.join(this.appDataDir, 'draft-work-'));
     try {
-      const prompt = `You are generating a Kimi Bot teammate profile draft. Based on the user's role description below, output ONLY a valid JSON object with keys:
+      const prompt = `You are generating a Kimia teammate profile draft. Based on the user's role description below, output ONLY a valid JSON object with keys:
 - "name": short English teammate name (2-4 words, no quotes inside)
 - "role": one of ["tech-lead", "backend", "frontend", "qa", "devops", "general"]
 - "instructions": concise operational system instructions (80-250 words) covering responsibilities, boundaries (no git push/merge without user approval), and how it collaborates via available tools.

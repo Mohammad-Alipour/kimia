@@ -1,8 +1,27 @@
-import { safeStorage } from 'electron';
+import { app, safeStorage } from 'electron';
 import { AppError } from '@kimi-bot/protocol';
 import type { SecretCipher } from '@kimi-bot/core';
 
 const PREFIX = 'kb-safe:v1:';
+
+/**
+ * macOS safeStorage keys are stored in login Keychain under "<appName> Safe Storage".
+ * Kimia keeps the historical "Kimi Bot Safe Storage" keychain service and the "kb-safe:v1:"
+ * envelope prefix so ciphertexts written by earlier builds decrypt byte-for-byte after rebrand.
+ * Electron caches the derived OSCrypt key for the process lifetime after first use, so a
+ * single warm-up under the legacy name pins this key for both legacy and new ciphertexts.
+ */
+export function prepareSecretStorageKey(): void {
+  app.setName('Kimi Bot');
+  try {
+    if (safeStorage.isEncryptionAvailable()) {
+      safeStorage.encryptString('kimi-bot-keychain-pin');
+    }
+  } catch {
+    // If Keychain is locked/unavailable at startup, cipher operations report a truthful error later.
+  }
+  app.setName('Kimia');
+}
 
 export function createElectronSecretCipher(): SecretCipher {
   return {

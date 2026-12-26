@@ -1,25 +1,30 @@
 # Third-Party Notices
 
-Kimi Bot is an independent, unofficial application. It does **not** bundle or redistribute the Kimi Code CLI; users provide their own separately installed official Kimi Code CLI 2.x and complete official OAuth login directly with Kimi Code.
+Kimia (formerly Kimi Bot) is an independent, unofficial application. It does **not** bundle or redistribute the Kimi Code CLI; users provide their own separately installed official Kimi Code CLI 2.x and complete official OAuth login directly with Kimi Code.
+
+## Project name and artwork
+- **Name `Kimia`:** display name chosen and approved by the project owner. This is not a legal clearance or trademark opinion; third-party software/AI uses of the name are summarized in `docs/guides/public-release-checklist.md` for pre-publication review.
+- **Logo (design #03):** original geometric terminal-robot icon supplied and approved by the project owner in `assets/brand/kimia-icon-dark.png` and `assets/brand/kimia-icon-light.png`. It is project artwork and does **not** reproduce the Kimi Code logo, Grok Bot logo or OpenBot logo. Owners retain copyright in their commissioned artwork.
+- **Third-party brand names:** "Kimi" and "Kimi Code" belong to Moonshot AI. "Grok" / "Grok Bot" and "Cursor" belong to xAI / Cursor as applicable. Mentioned only for interoperability and non-endorsement notices.
 
 ## Engine & reference licenses (external / separately installed)
-- **Kimi Code CLI** (https://github.com/MoonshotAI/kimi-code) — MIT License, Copyright (c) 2026 Moonshot AI. Used at runtime as an external subprocess (`kimi acp`) via the official Agent Client Protocol; source code not copied.
-- **OpenBot Desktop** (openbot-hub/openbot) — PolyForm Noncommercial 1.0.0. Public architecture docs were consulted only; **no OpenBot Desktop source code, assets, UI pixels, or translations are included**.
+- **Kimi Code CLI** (https://github.com/MoonshotAI/kimi-code) — MIT License, Copyright (c) 2026 Moonshot AI. Used at runtime as an external subprocess (`kimi acp`) via the official Agent Client Protocol; CLI source code and logo are not copied.
+- **OpenBot Desktop** — PolyForm Noncommercial 1.0.0. Public architecture docs were consulted only; **no OpenBot Desktop source code, assets, UI pixels, or translations are included**.
 - **Grok Bot / Cursor** — public product behavior references only. No logos, marks, text or proprietary artwork used.
-- **Kimi Code brand** — Kimi and Kimi Code belong to Moonshot AI. The Kimi Bot name/icon is original geometric artwork (three offset arcs around a dot) created for this project and does not reproduce Kimi's mark.
 
-## Runtime dependencies (bundled into build outputs)
-- `@agentclientprotocol/sdk` 1.9.0 — Apache-2.0 (Zed Industries / ACP contributors). Apache-2.0 license text: http://www.apache.org/licenses/LICENSE-2.0 and in node_modules/@agentclientprotocol/sdk/LICENSE-APACHE.
+## Runtime dependencies (bundled or packaged with the app)
+- `electron` 45.8.2 — MIT License (Electron contributors / OpenJS Foundation) plus Chromium/Blink third-party license files bundled inside `Kimia.app/Contents/Frameworks`. Preserve those files when redistributing.
+- `electron-updater` 6.8.11 and its runtime dependencies (`builder-util-runtime` MIT, `js-yaml` MIT, `fs-extra` MIT, `lazy-val` MIT, `tiny-typed-emitter` MIT, `semver` ISC, `lodash.isequal` MIT, `lodash.escaperegexp` MIT) — MIT / ISC licenses.
+- `@agentclientprotocol/sdk` 1.9.0 — Apache-2.0 (Zed Industries / ACP contributors). License text: http://www.apache.org/licenses/LICENSE-2.0 and in `node_modules/@agentclientprotocol/sdk/LICENSE-APACHE`.
 - `@modelcontextprotocol/sdk` 1.32.3 — MIT License.
-- `react` / `react-dom` 19.3.1 — MIT License (Meta Platforms, Inc.).
-- `react-markdown` 9.1.0 — MIT License (Titus Wormer); `remark-gfm` 4.0.1 — MIT License.
-- `zod` 3.25.76 — MIT License (Colin McDonnell).
-- `croner` 9.1.0 — MIT License (Hexagon / Croner contributors).
-- `lucide-react` 0.468.0 — ISC License (Lucide contributors).
+- `react` / `react-dom` — MIT License (Meta Platforms, Inc.).
+- `react-markdown` — MIT License; `remark-gfm` — MIT License.
+- `zod` — MIT License (Colin McDonnell).
+- `croner` — MIT License.
+- `lucide-react` — ISC License (Lucide contributors).
+- `@xterm/xterm` and `@xterm/addon-fit` — MIT License (xterm.js contributors).
 
-## UI & development dependencies
-- `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 — MIT License (xterm.js contributors).
-- Electron 45.8.2 — MIT License (Electron contributors / OpenJS Foundation) plus Chromium/Blink third-party licenses bundled inside Electron.app.
-- electron-builder 26.18.0 — MIT License; esbuild 0.28.2 — MIT License; Vite 6.4.6 — MIT License; Vitest 3.2.4 — MIT License; playwright-core 1.66.1 — Apache-2.0 (test only).
+## Build & development tools (not redistributed inside production runtime logic beyond normal build outputs)
+- `electron-builder` (MIT), `esbuild` (MIT), `vite` (MIT), `typescript` (Apache-2.0), `eslint` (MIT), `vitest` (MIT), `playwright-core` (Apache-2.0, tests only), `tsx` (MIT).
 
-Full license texts for every npm dependency are available via `npm license-check` or directly in each package's `node_modules/<pkg>/LICENSE*` file. Preserve Electron's built-in Chromium license files inside `Kimi Bot.app/Contents/Frameworks` when redistributing.
+Exact installed versions and licenses are recorded in `package-lock.json` and each package's `node_modules/<pkg>/LICENSE*` file.

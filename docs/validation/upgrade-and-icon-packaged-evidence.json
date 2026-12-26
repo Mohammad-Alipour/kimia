@@ -1,0 +1,64 @@
+{
+  "testedAt": "2026-12-26T13:20:39.012Z",
+  "mode": "Real packaged Kimi Bot 0.1.0 and Kimia 0.2.0 apps on real macOS Keychain safeStorage and real SQLite",
+  "dockPixelScreenCapture": "BLOCKED (host process has no macOS Screen Recording TCC grant; Dock verified via real app.dock.setIcon NativeImage byte hashes and bundle icon.icns)",
+  "passed": 11,
+  "failed": 0,
+  "results": [
+    {
+      "name": "Baseline packaged app is legacy Kimi Bot (0.1.x)",
+      "state": "PASS",
+      "detail": "{\"name\":\"Kimi Bot\",\"version\":\"0.1.0\",\"userData\":\"/var/folders/9b/7b2mm64n3k9dwb5rxbcf1sbr0000gn/T/kimia-upg-data-sWfFrX\"}"
+    },
+    {
+      "name": "Legacy Kimi Bot completed a real ACP turn and persisted chat messages",
+      "state": "PASS",
+      "detail": "messageCount=2"
+    },
+    {
+      "name": "Legacy MCP secret encrypted in Keychain (masked in API) and mcpTest passes in legacy app",
+      "state": "PASS",
+      "detail": "mcpTestOk=true, masked=__KB_SECRET_SET__"
+    },
+    {
+      "name": "New packaged app is branded Kimia 0.2.0 yet uses exact same userData and dataDir (no fresh DB)",
+      "state": "PASS",
+      "detail": "{\"name\":\"Kimia\",\"version\":\"0.2.0\",\"userData\":\"/var/folders/9b/7b2mm64n3k9dwb5rxbcf1sbr0000gn/T/kimia-upg-data-sWfFrX\",\"bundleType\":true}"
+    },
+    {
+      "name": "Projects, bots, message history and light UI theme survive Kimi Bot → Kimia upgrade",
+      "state": "PASS",
+      "detail": "msgCount=2 (was 2), theme=light, appIcon=dark"
+    },
+    {
+      "name": "Legacy Keychain-encrypted MCP secret decrypts inside rebranded Kimia.app and mcpTest connects",
+      "state": "PASS",
+      "detail": "mcpTestOk=true, error=none"
+    },
+    {
+      "name": "Key rotation inside Kimia.app encrypts new secret and mcpTest decrypts it correctly",
+      "state": "PASS",
+      "detail": "mcpTestOk=true"
+    },
+    {
+      "name": "Packaged Dock icon switches Dark ↔ Light via app.dock.setIcon with distinct real 1024px native bitmaps and independent UI theme",
+      "state": "PASS",
+      "detail": "darkHash=03fce3062a78 lightHash=d5dc5d150b34 sysLightMatch=true sysDarkMatch=true uiTheme=light"
+    },
+    {
+      "name": "App Icon choice (Light) is restored on full app relaunch before user interaction and reapplied to Dock bitmap",
+      "state": "PASS",
+      "detail": "restoredMode=light, hashMatch=true"
+    },
+    {
+      "name": "Packaged unsigned build reports truthful signing status and blocks auto-install path honestly",
+      "state": "PASS",
+      "detail": "{\"signingStatus\":\"unsigned\",\"canAutoInstall\":false}"
+    },
+    {
+      "name": "Bundle default icon in Info.plist/Resources is Dark ICNS (iconutil standard) for Finder and first launch",
+      "state": "PASS",
+      "detail": "CFBundleIconFile=icon.icns, shaMatch=true"
+    }
+  ]
+}

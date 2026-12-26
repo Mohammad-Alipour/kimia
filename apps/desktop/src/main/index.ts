@@ -5,12 +5,16 @@ import { fileURLToPath } from 'node:url';
 import { Orchestrator } from '@kimi-bot/core';
 import { BrowserWorkspace } from './browser.js';
 import { registerIpcHandlers } from './ipc.js';
-import { createElectronSecretCipher } from './secrets.js';
+import { createElectronSecretCipher, prepareSecretStorageKey } from './secrets.js';
+import { DockIconController } from './app-icon.js';
+import { AppUpdateManager } from './updater.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..', '..');
 
 const dataDir = process.env.KIMI_BOT_DATA_DIR ? path.resolve(process.env.KIMI_BOT_DATA_DIR) : path.join(app.getPath('appData'), 'KimiBot');
+// Keep legacy name at module init so Electron's OSCrypt binds to the existing 'Kimi Bot Safe Storage' Keychain item.
+// Switched to 'Kimia' inside whenReady after safeStorage warm-up in prepareSecretStorageKey().
 app.setName('Kimi Bot');
 app.setPath('userData', dataDir);
 
@@ -20,6 +24,8 @@ let orch: Orchestrator | null = null;
 let browser: BrowserWorkspace | null = null;
 let isQuittingExplicitly = false;
 let keepAliveInBackground = false;
+let iconCtl: DockIconController | null = null;
+let updater: AppUpdateManager | null = null;
 
 function iconPath(name: string): string {
   const candidates = [
@@ -59,19 +65,20 @@ function buildAppMenu(): void {
   };
   const template: Electron.MenuItemConstructorOptions[] = [
     {
-      label: 'Kimi Bot',
+      label: 'Kimia',
       submenu: [
-        { label: 'About Kimi Bot', click: sendMenu('open-about') },
+        { label: 'About Kimia', click: sendMenu('open-about') },
         { type: 'separator' },
         { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: sendMenu('open-settings') },
+        { label: 'Check for Updates…', click: sendMenu('open-updates') },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
-        { role: 'hide', label: 'Hide Kimi Bot' },
+        { role: 'hide', label: 'Hide Kimia' },
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { label: 'Quit Kimi Bot…', accelerator: 'CmdOrCtrl+Q', click: () => void handleQuitRequest() },
+        { label: 'Quit Kimia…', accelerator: 'CmdOrCtrl+Q', click: () => void handleQuitRequest() },
       ],
     },
     {
@@ -147,7 +154,7 @@ function updateTray(): void {
     const img = p ? nativeImage.createFromPath(p) : nativeImage.createEmpty();
     if (!img.isEmpty()) img.setTemplateImage(true);
     tray = new Tray(img);
-    tray.setToolTip('Kimi Bot');
+    tray.setToolTip('Kimia');
     tray.on('click', () => showMainWindow());
   } else if (!settings.backgroundModeEnabled && tray) {
     tray.destroy();
@@ -156,15 +163,15 @@ function updateTray(): void {
   if (tray) {
     const activeCount = orch.turnEngine.activeJobSummaries().length;
     const pending = orch.store.listApprovals({ status: 'pending' }).length;
-    tray.setToolTip(`Kimi Bot — ${activeCount} active run(s), ${pending} approval(s)`);
+    tray.setToolTip(`Kimia — ${activeCount} active run(s), ${pending} approval(s)`);
     const menu = Menu.buildFromTemplate([
-      { label: activeCount > 0 ? `${activeCount} agent run(s) active` : 'Kimi Bot idle', enabled: false },
+      { label: activeCount > 0 ? `${activeCount} agent run(s) active` : 'Kimia idle', enabled: false },
       { type: 'separator' },
-      { label: 'Open Kimi Bot', click: () => showMainWindow() },
+      { label: 'Open Kimia', click: () => showMainWindow() },
       { label: pending > 0 ? `Review ${pending} pending approval(s)` : 'No pending approvals', enabled: pending > 0, click: sendMenuOpenApprovals },
       { type: 'separator' },
       { label: 'Emergency Stop All Agent Work', click: () => void orch?.securityEmergencyStop({ reason: 'Tray emergency stop' }) },
-      { label: 'Quit and stop all runs…', click: () => void handleQuitRequest(true) },
+      { label: 'Quit Kimia and stop all runs…', click: () => void handleQuitRequest(true) },
     ]);
     tray.setContextMenu(menu);
   }
@@ -195,8 +202,8 @@ async function handleQuitRequest(forceQuit = false): Promise<void> {
   if (hasActive || forceQuit) {
     const res = await dialog.showMessageBox(mainWindow!, {
       type: 'warning',
-      title: 'Quit Kimi Bot?',
-      message: hasActive ? 'Agent runs are currently active.' : 'Quit Kimi Bot?',
+      title: 'Quit Kimia?',
+      message: hasActive ? 'Agent runs are currently active.' : 'Quit Kimia?',
       detail: hasActive
         ? 'Quit and stop tasks interrupts in-flight Kimi turns. External side effects already completed cannot be undone. Or keep running in the background while this Mac is awake.'
         : 'Active background runs will stop if you quit.',
@@ -223,6 +230,8 @@ async function handleQuitRequest(forceQuit = false): Promise<void> {
 }
 
 async function cleanupAndQuit(): Promise<void> {
+  updater?.dispose();
+  iconCtl?.stop();
   try {
     browser?.disposeAll();
     await orch?.close();
@@ -239,7 +248,7 @@ async function createWindow(): Promise<BrowserWindow> {
     height: 900,
     minWidth: 1024,
     minHeight: 720,
-    title: 'Kimi Bot',
+    title: 'Kimia',
     backgroundColor: '#000000',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 15 },
@@ -299,9 +308,14 @@ if (!gotLock) {
   });
 
   void app.whenReady().then(async () => {
+    prepareSecretStorageKey();
+    app.setAboutPanelOptions({
+      applicationName: 'Kimia',
+      applicationVersion: app.getVersion(),
+      version: app.getVersion(),
+      copyright: 'Copyright © 2026 Kimia contributors. Unofficial independent project.',
+    });
     process.env.KB_NATIVE_DIR = nativeDir();
-    const iconP = iconPath('icon.png');
-    if (iconP && app.dock) app.dock.setIcon(nativeImage.createFromPath(iconP));
 
     const nDir = nativeDir();
     orch = new Orchestrator({
@@ -336,12 +350,27 @@ if (!gotLock) {
     });
 
     await orch.init({ autoProbeEngine: false });
+    iconCtl = new DockIconController(appRoot, () => orch!.settingsGet().appIcon, (s) => sendToRenderer('kb:icon-state', s));
+    iconCtl.start();
+    updater = new AppUpdateManager({
+      orch: orch!,
+      currentVersion: app.getVersion(),
+      emit: (state) => sendToRenderer('kb:updates', state),
+      prepareQuitForInstall: () => {
+        isQuittingExplicitly = true;
+        keepAliveInBackground = false;
+        try { browser?.disposeAll(); } catch { /* best effort */ }
+      },
+    });
+    updater.start();
     const win = await createWindow();
 
     registerIpcHandlers({
       win,
       orch: orch!,
       browser: browser!,
+      iconCtl,
+      updater,
       onRequestQuitMode: (mode) => {
         if (mode === 'background') {
           keepAliveInBackground = true;
@@ -365,6 +394,11 @@ if (!gotLock) {
 
   app.on('activate', () => {
     showMainWindow();
+  });
+
+  app.on('will-quit', () => {
+    updater?.dispose();
+    iconCtl?.stop();
   });
 
   app.on('window-all-closed', () => {

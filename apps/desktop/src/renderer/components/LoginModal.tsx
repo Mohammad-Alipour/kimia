@@ -80,7 +80,7 @@ export function LoginModal(): React.ReactElement {
       }
     >
       <p className="small muted mt-0">
-        Kimi Bot runs the official <code className="mono">kimi login</code> device-code flow. Kimi Code CLI writes its own credentials; this app never reads or stores tokens.
+        Kimia runs the official <code className="mono">kimi login</code> device-code flow. Kimi Code CLI writes its own credentials; this app never reads or stores tokens.
         Open the verification URL below, confirm in your browser, and this window will finish automatically.
       </p>
 

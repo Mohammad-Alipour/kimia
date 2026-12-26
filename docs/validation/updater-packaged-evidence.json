@@ -1,0 +1,79 @@
+{
+  "testedAt": "2026-12-26T13:22:50.585Z",
+  "versionsTested": {
+    "installedBase": "0.2.0",
+    "candidateBuild": "0.2.1"
+  },
+  "candidateZipSha256": "f3aa1de00e2a192dff75edf3ce36d246c1db17db6d550ad7c6b286218b99b167",
+  "candidateZipBytes": 135590970,
+  "signedMacOSAutoInstall": "BLOCKED (no Apple Developer ID certificate on this Mac; Squirrel requires Developer ID signature for automatic installation)",
+  "passed": 13,
+  "failed": 0,
+  "results": [
+    {
+      "name": "Second real packaged binary (0.2.1 ZIP) is a genuine versioned build reporting 0.2.1",
+      "state": "PASS",
+      "detail": "{\"version\":\"0.2.1\",\"name\":\"Kimia\"}"
+    },
+    {
+      "name": "Packaged 0.2.0 updater initializes against GitHub provider and detects unsigned signing status",
+      "state": "PASS",
+      "detail": "{\"currentVersion\":\"0.2.0\",\"signingStatus\":\"unsigned\",\"canAutoInstall\":false}"
+    },
+    {
+      "name": "Equal version (0.2.0 feed on 0.2.0 app) is NOT offered as an update",
+      "state": "PASS",
+      "detail": "status=not-available"
+    },
+    {
+      "name": "Older version (0.1.9 feed) is NOT offered (downgrade disabled)",
+      "state": "PASS",
+      "detail": "status=not-available"
+    },
+    {
+      "name": "Dropped network connection yields friendly offline error state (no crash, no fake progress)",
+      "state": "PASS",
+      "detail": "lastError=Cannot reach the update server right now. Check your internet connection and press Retry."
+    },
+    {
+      "name": "Corrupt latest-mac.yml metadata is rejected into error state with clear message",
+      "state": "PASS",
+      "detail": "lastError=The update metadata file is invalid or corrupted. The update was not installed."
+    },
+    {
+      "name": "Higher version 0.2.1 detected from real electron-builder latest-mac.yml",
+      "state": "PASS",
+      "detail": "status=available, latestVersion=0.2.1, notesLen=0"
+    },
+    {
+      "name": "Real 0.2.1 ZIP downloaded over HTTP with real progress events, full bytes transferred and sha512 verified",
+      "state": "PASS",
+      "detail": "serverBytesSent=135590970/135590970, progressEvents=3, maxPercent=100, monotonic=true, postDlStatus=downloaded"
+    },
+    {
+      "name": "Unsigned package cannot auto-install: Squirrel/policy refuses without quitting app and gives manual DMG path",
+      "state": "PASS",
+      "detail": "restartInstall={\"ok\":false,\"code\":\"UPDATE_UNSIGNED_BUILD\",\"message\":\"Automatic macOS update installation requires an Apple Developer ID signed and notarized build. Use Download from GitHub Releases to install the DMG manually.\",\"reasons\":[\"Automatic macOS update installation requires an Apple Developer ID signed and notarized build. Use Download from GitHub Releases to install the DMG manually.\"]} | postDownloadStatus=downloaded, lastError=null, squirrelRejected=noted"
+    },
+    {
+      "name": "Tampered ZIP with wrong sha512 in metadata is rejected by checksum verification and never becomes ready to install",
+      "state": "PASS",
+      "detail": "status=error, lastError=Downloaded update failed checksum verification and was not installed. Retry the download or use the manual DMG from GitHub Releases."
+    },
+    {
+      "name": "Cancel during real network download aborts transfer via CancellationToken and returns to retryable state",
+      "state": "PASS",
+      "detail": "wasStatus=downloading, afterCancel=available (Update download cancelled.), bytesAtCancel=8388608, bytesShortlyAfter=8388608"
+    },
+    {
+      "name": "Retry after cancellation re-downloads the complete real ZIP to full byte count",
+      "state": "PASS",
+      "detail": "retryServerBytesSent=135590970/135590970"
+    },
+    {
+      "name": "Application and SQLite state remain intact after all updater checks, downloads, cancels and blocked installs",
+      "state": "PASS",
+      "detail": "appDataDirMatch=true, version=0.2.0, schemaVersion=4"
+    }
+  ]
+}

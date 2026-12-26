@@ -2,6 +2,8 @@ export type {
   Activity,
   Agent,
   AppSettings,
+  AppIconMode,
+  UpdateState,
   Approval,
   ApprovalOption,
   Artifact,

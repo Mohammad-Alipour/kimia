@@ -1,0 +1,43 @@
+name: Bug report
+description: Report a reproducible defect in Kimia on macOS
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug in **Kimia**. For security vulnerabilities, do NOT open a public issue — follow [SECURITY.md](../../blob/main/SECURITY.md) instead. Never paste API keys, OAuth tokens, private chats or sensitive file contents here.
+  - type: dropdown
+    id: version
+    attributes:
+      label: Kimia version
+      options:
+        - "0.2.x"
+        - "Legacy 0.1.x (Kimi Bot) — known unsupported"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and chip
+      placeholder: e.g. macOS 27.2, Apple M4 Pro (arm64)
+    validations:
+      required: true
+  - type: input
+    id: engine
+    attributes:
+      label: Kimi Code CLI version (output of `kimi --version`)
+      placeholder: e.g. 2.11.0
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened and what did you expect?
+      description: Exact steps to reproduce and expected vs actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs or diagnostics
+      description: Use Settings → Data & Backup → Export sanitized diagnostics, or paste short redacted log lines. Remove tokens and personal paths.
+      render: text

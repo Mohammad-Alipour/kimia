@@ -303,7 +303,7 @@ function PrModal({ repoId, worktreeId, target, defaultBranch, onClose }: { repoI
           <button className="btn btn-primary mt-8" onClick={() => void api('openExternalUrl', { url: prUrl })}>
             {prUrl}
           </button>
-          <p className="small muted mt-8">Kimi Bot never merges pull requests automatically.</p>
+          <p className="small muted mt-8">Kimia never merges pull requests automatically.</p>
         </div>
       ) : (
         <div className="form-grid-1">

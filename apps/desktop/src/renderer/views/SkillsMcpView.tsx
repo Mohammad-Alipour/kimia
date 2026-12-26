@@ -324,7 +324,7 @@ function McpPane(): React.ReactElement {
           </button>
         </div>
 
-        {servers.length === 0 && <EmptyState title="No custom MCP servers configured" body="Add stdio or HTTP MCP servers. Kimi Bot never modifies your global ~/.kimi-code/mcp.json or auto-starts untrusted servers." />}
+        {servers.length === 0 && <EmptyState title="No custom MCP servers configured" body="Add stdio or HTTP MCP servers. Kimia never modifies your global ~/.kimi-code/mcp.json or auto-starts untrusted servers." />}
 
         {servers.map((s) => (
           <div key={s.id} className="card" data-testid={`mcp-card-${s.name}`}>

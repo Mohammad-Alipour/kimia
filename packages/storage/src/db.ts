@@ -34,6 +34,10 @@ export class AppDatabase {
     this.db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);`);
     const appliedRows = this.db.prepare('SELECT version FROM schema_migrations ORDER BY version').all();
     const applied = new Set(appliedRows.map((r) => Number(r.version)));
+    const pendingMigrations = MIGRATIONS.filter((m) => !applied.has(m.version));
+    if (this.filePath !== ':memory:' && applied.size > 0 && pendingMigrations.length > 0) {
+      this.createPreMigrationBackup(applied.size ? Math.max(...applied) : 0, pendingMigrations[pendingMigrations.length - 1]!.version);
+    }
     const ranNow: number[] = [];
     for (const m of MIGRATIONS) {
       if (applied.has(m.version)) continue;
@@ -46,6 +50,21 @@ export class AppDatabase {
       ranNow.push(m.version);
     }
     return ranNow;
+  }
+
+  private createPreMigrationBackup(fromVersion: number, toVersion: number): void {
+    const backupsDir = path.join(path.dirname(this.filePath), 'backups');
+    fs.mkdirSync(backupsDir, { recursive: true, mode: 0o700 });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const dest = path.join(backupsDir, `pre-migrate-v${fromVersion}-to-v${toVersion}-${stamp}.sqlite`);
+    this.db.exec('PRAGMA wal_checkpoint(FULL);');
+    const escaped = dest.replace(/'/g, "''");
+    this.db.exec(`VACUUM INTO '${escaped}'`);
+    try { fs.chmodSync(dest, 0o600); } catch { /* best effort */ }
+    const files = fs.readdirSync(backupsDir).filter((f) => f.startsWith('pre-migrate-') && f.endsWith('.sqlite')).sort();
+    for (const old of files.slice(0, Math.max(0, files.length - 5))) {
+      try { fs.rmSync(path.join(backupsDir, old)); } catch { /* best effort */ }
+    }
   }
 
   get schemaVersion(): number {

@@ -10,7 +10,7 @@ const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 const realKimi = process.env.REAL_KIMI_BIN || path.join(os.homedir(), '.kimi-code/bin/kimi');
 const defaultElectron = path.join(root, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron');
 const execBin = process.env.LIVE_APP_EXECUTABLE || defaultElectron;
-const isPackagedBinary = execBin.includes('Kimi Bot.app/');
+const isPackagedBinary = execBin.includes('.app/');
 const mcpFixture = path.join(root, 'test/helpers/fixture-mcp-server.mjs');
 const evidenceDir = path.join(root, 'docs/validation/evidence');
 fs.mkdirSync(evidenceDir, { recursive: true });
@@ -289,7 +289,7 @@ const pass = results.filter((r) => r.state === 'PASS').length;
 const fail = results.filter((r) => r.state === 'FAIL').length;
 fs.writeFileSync(
   process.env.LIVE_EVIDENCE_OUT || path.join(root, 'docs/validation/live-gui-evidence.json'),
-  JSON.stringify({ mode: isPackagedBinary ? 'packaged Kimi Bot.app via Finder-like minimal env' : 'dev Electron bundle with Finder-like minimal env', executable: execBin, engine: engineInfo, mcpVerified: Boolean(mcpVerified), pageErrors, passed: pass, failed: fail, results }, null, 2),
+  JSON.stringify({ mode: isPackagedBinary ? 'packaged Kimia.app via Finder-like minimal env' : 'dev Electron bundle with Finder-like minimal env', executable: execBin, engine: engineInfo, mcpVerified: Boolean(mcpVerified), pageErrors, passed: pass, failed: fail, results }, null, 2),
 );
 console.log(`\nLIVE GUI SUMMARY: PASS=${pass} FAIL=${fail}`);
 process.exit(fail > 0 ? 1 : 0);

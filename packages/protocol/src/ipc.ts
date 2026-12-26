@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AppIconModeSchema } from './schemas.js';
 import {
   AgentRoleSchema,
   AgentScopeSchema,
@@ -30,6 +31,14 @@ export const IPC_CONTRACT = {
   engineOpenInstallGuide: { req: z.object({}).optional() },
   settingsGet: { req: z.object({}).optional() },
   settingsUpdate: { req: z.object({ patch: AppSettingsSchema.partial() }) },
+  appIconSet: { req: z.object({ mode: AppIconModeSchema }) },
+  appIconGetState: { req: z.object({}).optional() },
+  updatesGetState: { req: z.object({}).optional() },
+  updatesCheck: { req: z.object({ manual: z.boolean().default(true) }).optional() },
+  updatesDownload: { req: z.object({}).optional() },
+  updatesCancelDownload: { req: z.object({}).optional() },
+  updatesRestartAndInstall: { req: z.object({}).optional() },
+  updatesOpenManualRelease: { req: z.object({}).optional() },
 
   // Projects & repositories & git
   projectsList: { req: z.object({ includeArchived: z.boolean().optional() }).optional() },

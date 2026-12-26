@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const appBin = process.env.LIVE_APP_EXECUTABLE || path.join(os.homedir(), 'Applications/Kimi Bot.app/Contents/MacOS/Kimi Bot');
+const appBin = process.env.LIVE_APP_EXECUTABLE || path.join(os.homedir(), 'Applications/Kimia.app/Contents/MacOS/Kimia');
 const realKimi = path.join(os.homedir(), '.kimi-code/bin/kimi');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-deleg-data-'));
 const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-deleg-ws-'));

@@ -1,10 +1,12 @@
-import type { UiStreamEvent } from '@kimi-bot/protocol';
+import type { UiStreamEvent, UpdateState } from '@kimi-bot/protocol';
 
 declare global {
   interface Window {
     kimiBot: {
       invoke(method: string, payload?: unknown): Promise<unknown>;
       onStream(cb: (ev: UiStreamEvent) => void): () => void;
+      onIconState(cb: (state: { mode: string; effective: 'dark' | 'light'; systemUsesDark: boolean; dockIconFile: string }) => void): () => void;
+      onUpdates(cb: (state: UpdateState) => void): () => void;
       onMenu(cb: (action: string, data?: Record<string, unknown>) => void): () => void;
       getPathForFile(file: File): string;
       platform: string;

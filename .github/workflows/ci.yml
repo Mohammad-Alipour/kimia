@@ -22,6 +22,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -40,8 +42,10 @@ jobs:
       - name: Build native Swift helpers (arm64)
         run: bash scripts/build-cu-helper.sh
 
-      - name: Secret scan
-        run: node scripts/secret-scan.mjs
+      - name: Secret scan (working tree and full git history)
+        run: |
+          npm run secret:scan
+          npm run audit:history
 
       - name: Lint
         run: npm run lint
@@ -83,17 +87,24 @@ jobs:
           node node_modules/esbuild/install.js || true
           (cd node_modules/electron && node install.js)
 
-      - name: Package arm64 DMG (unsigned development artifact)
+      - name: Package arm64 DMG + updater ZIP (unsigned development artifact)
         run: npm run dist
 
-      - name: Verify arm64 bundle and DMG structure
+      - name: Verify arm64 bundle, updater metadata and DMG structure
         run: |
-          shasum -a 256 release/KimiBot-arm64.dmg
-          lipo -archs "release/mac-arm64/Kimi Bot.app/Contents/MacOS/Kimi Bot"
+          DMG="$(ls release/Kimia-*-arm64.dmg | head -1)"
+          shasum -a 256 "$DMG"
+          lipo -archs "release/mac-arm64/Kimia.app/Contents/MacOS/Kimia"
+          test -f release/latest-mac.yml
+          test -f "release/mac-arm64/Kimia.app/Contents/Resources/app-update.yml"
+          test -f "release/mac-arm64/Kimia.app/Contents/Resources/icon.icns"
+          test "$(defaults read "release/mac-arm64/Kimia.app/Contents/Info.plist" CFBundleIdentifier)" = "ai.kimibot.desktop"
+          ls release/Kimia-*-arm64.zip
 
       - name: Upload unsigned development DMG
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: KimiBot-arm64-unsigned-dev
-          path: release/KimiBot-arm64.dmg
+          name: Kimia-arm64-unsigned-dev
+          path: |
+            release/Kimia-*-arm64.dmg
           if-no-files-found: error

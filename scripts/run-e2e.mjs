@@ -1,5 +1,6 @@
 import { _electron as electron } from 'playwright-core';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,11 +23,39 @@ fs.writeFileSync(path.join(workspace, 'README.md'), '# E2E Fixture Workspace\n')
 run(workspace, ['add', '.']);
 run(workspace, ['commit', '-m', 'init']);
 
+let feedScenario = 'higher';
+const fakeSha512 = crypto.createHash('sha512').update('kimia-test-payload').digest('base64');
 let serverClickHits = 0;
 let serverInputHits = 0;
 let serverChangeHits = 0;
 const server = http.createServer((req, res) => {
   const url = req.url || '/';
+  const pathname = url.split('?')[0];
+  if (pathname.startsWith('/feed/')) {
+    if (feedScenario === 'offline') {
+      req.socket.destroy();
+      return;
+    }
+    if (feedScenario === 'corrupt') {
+      res.writeHead(200, { 'Content-Type': 'text/yaml' });
+      res.end('version: [unclosed\n  bad yaml: {{{');
+      return;
+    }
+    const version = feedScenario === 'same' ? '0.2.0' : feedScenario === 'older' ? '0.1.0' : '0.9.0';
+    res.writeHead(200, { 'Content-Type': 'text/yaml' });
+    res.end(`version: ${version}
+releaseNotes: |
+  <script>window.__xssPwned=true</script>
+  <h2>Security &amp; icon improvements</h2>
+files:
+  - url: Kimia-${version}-arm64.zip
+    sha512: ${fakeSha512}
+    size: 123456
+path: Kimia-${version}-arm64.zip
+sha512: ${fakeSha512}
+`);
+    return;
+  }
   if (url.startsWith('/hit/')) {
     if (url.startsWith('/hit/click')) serverClickHits++;
     else if (url.startsWith('/hit/input')) serverInputHits++;
@@ -103,6 +132,9 @@ async function launchApp() {
       KIMI_BOT_DATA_DIR: dataDir,
       KIMI_BOT_KIMI_PATH: fakeCli,
       KIMI_BOT_DISABLE_SINGLE_INSTANCE: '1',
+      KIMI_BOT_TEST_UPDATER: '1',
+      KIMI_TEST_FEED_URL: `http://127.0.0.1:${port}/feed`,
+      KIMI_BOT_DISABLE_AUTO_UPDATE_TIMER: '1',
       NODE_OPTIONS: '--dns-result-order=ipv4first',
     },
     timeout: 30000,
@@ -736,8 +768,93 @@ try {
     await invoke('browserSetBounds', { x: 0, y: 0, width: 0, height: 0, visible: false });
   });
 
+  await step('28 App Icon picker applies Dark/Light/System Dock icon independently of UI theme, follows OS theme in System mode and persists across real restart', async () => {
+    await closeOverlays();
+    await openAccountNav('open-settings-item', 'overlay-settings');
+    await page.click('.tab-btn:has-text("General")');
+    await page.waitForSelector('[data-testid="app-icon-picker"]');
+    assert((await page.locator('[data-testid="theme-select"]').inputValue()) === 'dark', 'UI theme starts dark');
+
+    await page.click('[data-testid="app-icon-light"]');
+    let iconState = await invoke('appIconGetState');
+    assert(iconState.mode === 'light' && iconState.effective === 'light', `light icon effective: ${JSON.stringify(iconState)}`);
+    assert(iconState.dockIconFile.endsWith('icon-light.png'), 'Dock icon file switched to icon-light.png');
+    assert((await invoke('settingsGet')).theme === 'dark' && (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark', 'UI theme unchanged after icon change');
+
+    await page.click('[data-testid="app-icon-system"]');
+    await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'light'; });
+    await page.waitForFunction(() => document.querySelector('[data-testid="app-icon-effective"]')?.textContent?.includes('light'));
+    iconState = await invoke('appIconGetState');
+    assert(iconState.effective === 'light', 'System mode followed light appearance');
+
+    await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'dark'; });
+    await page.waitForFunction(() => document.querySelector('[data-testid="app-icon-effective"]')?.textContent?.includes('dark'));
+    assert((await invoke('appIconGetState')).effective === 'dark', 'System mode followed dark appearance');
+
+    await page.click('[data-testid="app-icon-light"]');
+    await page.screenshot({ path: path.join(evidenceDir, 'ui-12-app-icon-light-selected.png') });
+    await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'system'; });
+
+    await page.evaluate(() => { window.kimiBot.invoke('appRequestQuit', { mode: 'quit_stop' }).catch(() => undefined); return true; }).catch(() => undefined);
+    await page.waitForTimeout(1200).catch(() => undefined);
+    await app.close().catch(() => undefined);
+    app = null;
+    await launchApp();
+    assert((await invoke('settingsGet')).appIcon === 'light', 'appIcon setting persisted as light after full restart');
+    iconState = await invoke('appIconGetState');
+    assert(iconState.effective === 'light' && iconState.dockIconFile.endsWith('icon-light.png'), 'Dock icon restored to light after restart');
+
+    const badPayloadRejected = await page.evaluate(async () => {
+      try { await window.kimiBot.invoke('appIconSet', { mode: '/etc/passwd' }); return false; } catch (e) { return /Invalid IPC payload|appIconSet|enum/i.test(String(e?.message || e)); }
+    });
+    assert(badPayloadRejected, 'renderer-supplied file path rejected by IPC schema validation');
+    await invoke('appIconSet', { mode: 'dark' });
+  });
+
+  await step('29 Real electron-updater feed over local HTTP detects only newer SemVer, strips HTML notes, handles offline/corrupt YAML and blocks install when not ready', async () => {
+    await closeOverlays();
+    await openAccountNav('open-settings-item', 'overlay-settings');
+    await page.click('.tab-btn:has-text("About")');
+    await page.waitForSelector('[data-testid="updates-card"]');
+    assert((await page.locator('[data-testid="about-product-name"]').innerText()).includes('Kimia'), 'About tab shows Kimia brand');
+
+    feedScenario = 'higher';
+    await page.click('[data-testid="updates-check-btn"]');
+    await page.waitForFunction(() => document.querySelector('[data-testid="updates-status-banner"]')?.textContent?.includes('0.9.0'), { timeout: 15000 });
+    const notes = await page.locator('[data-testid="updates-release-notes"]').innerText();
+    assert(notes.includes('Security & icon improvements'), `release notes text rendered: ${notes}`);
+    assert((await page.locator('[data-testid="updates-release-notes"] script').count()) === 0, 'no script element inserted');
+    assert((await page.evaluate(() => window.__xssPwned)) !== true, 'release notes script never executed');
+    await page.waitForSelector('[data-testid="sidebar-update-pill"]');
+    await page.screenshot({ path: path.join(evidenceDir, 'ui-13-updates-available.png') });
+
+    feedScenario = 'same';
+    const sameRes = await invoke('updatesCheck', { manual: true });
+    assert(sameRes.status === 'not-available', `equal version not offered: ${sameRes.status}`);
+
+    feedScenario = 'older';
+    const olderRes = await invoke('updatesCheck', { manual: true });
+    assert(olderRes.status === 'not-available', `older version not offered: ${olderRes.status}`);
+
+    feedScenario = 'corrupt';
+    const corruptRes = await invoke('updatesCheck', { manual: true });
+    assert(corruptRes.status === 'error' && corruptRes.lastError, `corrupt metadata produced error state: ${corruptRes.status}`);
+
+    feedScenario = 'offline';
+    const offlineRes = await invoke('updatesCheck', { manual: true });
+    assert(offlineRes.status === 'error' && /internet|reach|server/i.test(offlineRes.lastError || ''), `offline error message understandable: ${offlineRes.lastError}`);
+
+    const notReadyInstall = await invoke('updatesRestartAndInstall');
+    assert(notReadyInstall.ok === false && notReadyInstall.code === 'UPDATE_NOT_DOWNLOADED', `install refused when nothing downloaded: ${JSON.stringify(notReadyInstall)}`);
+    assert((await page.locator('[data-testid="app-shell"]').count()) === 1, 'app never quit during blocked install check');
+
+    feedScenario = 'same';
+    await closeOverlays();
+    await page.click('[data-testid="sidebar-update-later"]').catch(() => undefined);
+  });
+
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));
-  record('28 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
+  record('30 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
 } catch (err) {
   record('E2E fatal harness error', 'FAIL', (err && err.stack ? err.stack : String(err)).slice(0, 600));
 } finally {

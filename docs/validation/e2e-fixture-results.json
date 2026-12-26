@@ -1,6 +1,6 @@
 {
   "mode": "fixture ACP subprocess (FakeKimiForTests) + real Electron UI + real PTY + real MCP server + real sandboxed browser view",
-  "passed": 28,
+  "passed": 30,
   "failed": 0,
   "results": [
     {
@@ -139,7 +139,17 @@
       "detail": ""
     },
     {
-      "name": "28 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session",
+      "name": "28 App Icon picker applies Dark/Light/System Dock icon independently of UI theme, follows OS theme in System mode and persists across real restart",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "29 Real electron-updater feed over local HTTP detects only newer SemVer, strips HTML notes, handles offline/corrupt YAML and blocks install when not ready",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "30 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session",
       "state": "PASS",
       "detail": ""
     }

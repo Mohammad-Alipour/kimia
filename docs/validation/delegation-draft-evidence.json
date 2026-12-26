@@ -1,17 +1,17 @@
 {
-  "appBin": "/Users/example-dev/Applications/Kimi Bot.app/Contents/MacOS/Kimi Bot",
+  "appBin": "/Users/example-dev/Applications/Kimia.app/Contents/MacOS/Kimia",
   "passed": 2,
   "failed": 0,
   "results": [
     {
       "name": "AGT-02 live model draft generation (JSON parsed, editable draft)",
       "state": "PASS",
-      "detail": "name=\"Query Index Reviewer\", role=backend, instructionsLength=1280"
+      "detail": "name=\"SQL Performance Reviewer\", role=backend, instructionsLength=1388"
     },
     {
       "name": "AGT-05 live Tech Lead delegate_task -> specialist task -> file artifact -> summary",
       "state": "PASS",
-      "detail": "childTaskId=0c8d527d childStatus=NEEDS_REVIEW depth=1 fileContentOK=true leadReplies=1 receipts=1"
+      "detail": "childTaskId=cd09c439 childStatus=NEEDS_REVIEW depth=1 fileContentOK=true leadReplies=1 receipts=1"
     }
   ]
 }

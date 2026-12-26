@@ -24,6 +24,9 @@ coverage/
 *.key
 *.p12
 *.pfx
+*.p8
+**/AuthKey_*.p8
+*.keychain
 *.mobileprovision
 *.sqlite
 *.sqlite-*

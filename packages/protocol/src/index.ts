@@ -32,6 +32,7 @@ import {
   AuditEventSchema,
   EngineStatusSchema,
   AppSettingsSchema,
+  AppIconModeSchema,
   ProviderCapabilitiesSummarySchema,
 } from './schemas.js';
 export * from './schemas.js';
@@ -102,6 +103,34 @@ export type AuditEvent = z.infer<typeof AuditEventSchema>;
 export type EngineStatus = z.infer<typeof EngineStatusSchema>;
 
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
+
+export type AppIconMode = z.infer<typeof AppIconModeSchema>;
+
+export type UpdateStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
+
+export interface UpdateState {
+  status: UpdateStatus;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseNotes: string;
+  releaseDate: string | null;
+  releasePageUrl: string;
+  percent: number | null;
+  bytesPerSecond: number | null;
+  transferredBytes: number | null;
+  totalBytes: number | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+  statusMessage: string;
+  autoCheck: boolean;
+  autoDownload: boolean;
+  betaChannel: boolean;
+  signingStatus: 'developer-id' | 'unsigned' | 'other' | 'unknown';
+  canAutoInstall: boolean;
+  dismissedAvailableVersion: string | null;
+}
+
+export * from './update-policy.js';
 
 export type ProviderCapabilitiesSummary = z.infer<typeof ProviderCapabilitiesSummarySchema>;
 

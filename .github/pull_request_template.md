@@ -1,23 +1,20 @@
 ## Scope
-- Slice / requirement IDs:
-- Why this change:
-- Actual user-visible behavior:
+- Why this change and user-visible behavior:
+- Affected files / modules:
+- Stacked on / depends on (PR #): (state clearly if another open PR is a prerequisite; never merge without owner approval)
 
-## Validation
-- [ ] lint, typecheck, tests and build run
-- [ ] relevant integration / negative / accessibility checks run
-- [ ] verified live Kimi and/or actual Mac checks where applicable; not-run checks disclosed
-- [ ] reviewed diff and checked for secrets, private data and upstream license notices
+## Validation (actual commands and observed results)
+- [ ] `npm run lint` and `npm run typecheck` pass
+- [ ] `npm test` passes (unit + integration, non-mock SQLite/subprocess where relevant)
+- [ ] Relevant Electron E2E (`npm run test:e2e`) and/or packaged checks run; not-run checks stated explicitly below
+- [ ] `npm run secret:scan` passes; `git diff --check` clean; no secrets, private paths or unapproved assets committed
 
-Commands/results/environment:
+Commands and observed counts/environment:
 
-## Security / state changes
-Permissions, migrations, provider operations, external effects and recovery:
+## Security, data and compatibility invariants
+- [ ] Preserves Always Ask (`default`/`plan` only), IPC sender & Zod validation, MCP secret encryption and `ai.kimibot.desktop` / data directory / Keychain service continuity
+- [ ] No new license file chosen, no Gatekeeper bypass instructions, no unsigned package presented as auto-updatable
+- [ ] No Merge or public Release performed (both require explicit owner approval)
 
-## Known gaps
-Blocked, deferred or untested items:
-
-## Checklist
-- [ ] status ledger and docs updated
-- [ ] no unauthorized public action or scope expansion
-- [ ] no fake production UI/data
+## Known limitations / untested items
+Be explicit: TCC-gated native Computer Use, Apple signing/notarization status, private-repo update feed limits, etc.
