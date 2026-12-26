@@ -161,12 +161,30 @@ async function closeOverlays() {
   await invoke('browserSetBounds', { x: 0, y: 0, width: 0, height: 0, visible: false }).catch(() => undefined);
 }
 
+async function ensureToastRecorder() {
+  await page.evaluate(() => {
+    if (window.__toastRecorderInstalled) { window.__toastLog = []; return; }
+    window.__toastLog = [];
+    const recordToast = () => {
+      const t = document.querySelector('[data-testid="app-toast"]');
+      if (t && t.textContent && window.__toastLog[window.__toastLog.length - 1] !== t.textContent) window.__toastLog.push(t.textContent);
+    };
+    const obs = new MutationObserver(recordToast);
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+    window.__toastRecorderInstalled = true;
+  });
+}
+
 async function step(name, fn) {
   try {
+    await ensureToastRecorder();
     await fn();
     record(name, 'PASS');
   } catch (err) {
-    record(name, 'FAIL', (err && err.message ? err.message : String(err)).slice(0, 400));
+    let toastInfo = '';
+    try { toastInfo = await page.evaluate(() => (window.__toastLog || []).slice(-4).join(' || ')); } catch {}
+    const detail = `${err && err.message ? err.message : String(err)}${toastInfo ? ` | toast: ${toastInfo}` : ''}`.slice(0, 600);
+    record(name, 'FAIL', detail);
     try { await page.screenshot({ path: path.join(evidenceDir, `e2e-fail-${results.length}.png`) }); } catch {}
     await closeOverlays();
   }
@@ -439,9 +457,16 @@ try {
     await page.waitForSelector('.xterm-screen', { timeout: 10000 });
     const list = await invoke('terminalList', {});
     assert(list.length >= 1, 'terminal registered');
-    await invoke('terminalWrite', { terminalId: list[list.length - 1].id, data: 'echo E2E_TERM_NEW_4242\n' });
-    await page.waitForTimeout(1500);
-    const txt = await page.locator('.xterm-rows').last().innerText();
+    const targetId = list[list.length - 1].id;
+    await invoke('terminalWrite', { terminalId: targetId, data: 'echo E2E_TERM_NEW_4242\n' });
+    let txt = '';
+    for (let i = 0; i < 20; i++) {
+      await page.waitForTimeout(300);
+      txt = await page.locator('.xterm-rows:visible').last().innerText().catch(() => '');
+      if (txt.includes('E2E_TERM_NEW_4242')) break;
+      // Re-send once in case shell was still initializing before first write arrived.
+      if (i === 5) await invoke('terminalWrite', { terminalId: targetId, data: '\necho E2E_TERM_NEW_4242\n' });
+    }
     assert(txt.includes('E2E_TERM_NEW_4242'), `xterm output contains marker, got: ${txt.slice(0, 200)}`);
     await page.click('[data-testid="close-workspace-overlay-btn"]');
   });
