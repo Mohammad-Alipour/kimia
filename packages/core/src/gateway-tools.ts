@@ -107,7 +107,7 @@ export const GATEWAY_TOOL_SPECS: GatewayToolSpec[] = [
   },
   {
     name: 'browser_type',
-    description: 'Type text into an input element in the scoped browser tab. Never types passwords or secrets.',
+    description: 'Type text into an input element in the scoped browser tab (always requires user approval because typing fires input/change events). Never types passwords or secrets.',
     inputSchema: { type: 'object', properties: { ref: { type: 'number' }, selector: { type: 'string' }, text: { type: 'string' }, submit: { type: 'boolean' }, tabId: { type: 'string' } }, required: ['text'], additionalProperties: false },
   },
   {

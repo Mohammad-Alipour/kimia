@@ -7,6 +7,7 @@ import { RepositoryStore } from '@kimi-bot/storage';
 import {
   checkAgentTabOwnership,
   classifyBrowserClickApproval,
+  classifyBrowserTypeApproval,
   recordBrowserDownloadArtifact,
   verifyPostApprovalExecution,
   type BrowserBridge,
@@ -521,12 +522,10 @@ export class BrowserWorkspace implements BrowserBridge {
         const beforeUrl = rec!.view.webContents.getURL();
         const policy = tool === 'browser_click'
           ? classifyBrowserClickApproval(desc)
-          : (args.submit === true
-              ? { requiresApproval: true, reason: 'Form submission requested (submit=true)' }
-              : { requiresApproval: false, reason: 'Field text entry without submission' });
+          : classifyBrowserTypeApproval(args.submit === true);
 
         if (policy.requiresApproval) {
-          const textSha256 = text ? crypto.createHash('sha256').update(text, 'utf8').digest('hex') : null;
+          const textSha256 = tool === 'browser_type' ? crypto.createHash('sha256').update(text, 'utf8').digest('hex') : null;
           const allowed = await requestApproval({
             title: tool === 'browser_click' ? 'Approve browser action' : 'Confirm form submission',
             description: tool === 'browser_click'
@@ -553,7 +552,7 @@ export class BrowserWorkspace implements BrowserBridge {
             emergencyStopped: this.safetyHooks.isEmergencyStopped(),
           });
           if (!post.ok) return { text: post.reason!, isError: true };
-          if (crypto.createHash('sha256').update(text, 'utf8').digest('hex') !== textSha256) {
+          if (tool === 'browser_type' && (textSha256 === null || crypto.createHash('sha256').update(text, 'utf8').digest('hex') !== textSha256)) {
             return { text: 'Typed text changed after approval; action aborted.', isError: true };
           }
         }

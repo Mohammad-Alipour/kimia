@@ -10,6 +10,7 @@ import {
   resolveMcpTransportSecrets,
   sealMcpTransportForStorage,
   verifyPostApprovalExecution,
+  classifyBrowserTypeApproval,
 } from '@kimi-bot/core';
 import type { SecretCipher } from '@kimi-bot/core';
 
@@ -124,6 +125,12 @@ describe('Pre-merge item 1: MCP API key rotation, replacement, deletion and atom
 });
 
 describe('Pre-merge item 3: Browser approval URL/scope exact binding policy', () => {
+  it('browser_type always requires approval even without submit (input/change side effects)', () => {
+    expect(classifyBrowserTypeApproval(false).requiresApproval).toBe(true);
+    expect(classifyBrowserTypeApproval(undefined).requiresApproval).toBe(true);
+    expect(classifyBrowserTypeApproval(true).requiresApproval).toBe(true);
+  });
+
   it('rejects same-origin path/query navigation after approval and scope mismatch, allows fragment-only scroll', () => {
     const tab = { id: 't', projectId: 'p', controller: 'agent' as const, agentId: 'a1', url: 'https://shop.example/checkout?cart=1' };
     const desc = { found: true, tag: 'button', label: 'Pay', formAction: 'https://shop.example/pay' };

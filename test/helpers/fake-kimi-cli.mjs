@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import net from 'node:net';
 
 const argv = process.argv.slice(2);
 
@@ -112,7 +113,7 @@ function sessFile(cwd, id) {
 }
 function persistSession(s) {
   try {
-    fs.writeFileSync(sessFile(s.cwd, s.id), JSON.stringify({ id: s.id, cwd: s.cwd, history: s.history, config: s.config, mode: s.mode }));
+    fs.writeFileSync(sessFile(s.cwd, s.id), JSON.stringify({ id: s.id, cwd: s.cwd, history: s.history, config: s.config, mode: s.mode, gatewaySocket: s.gatewaySocket }));
   } catch {}
 }
 function loadSessionFromDisk(cwd, id) {
@@ -151,6 +152,23 @@ async function handlePrompt(msg) {
   s.history.push({ role: 'user', text: userText });
   persistSession(s);
   const msgId = 'm-' + crypto.randomUUID().slice(0, 8);
+  const gatewayMatch = userText.trim().match(/^GATEWAY_CALL:([a-z_]+):([\s\S]+)$/);
+  if (gatewayMatch) {
+    let toolArgs = {};
+    let parseErr = null;
+    try { toolArgs = JSON.parse(gatewayMatch[2]); } catch (e) { parseErr = e.message; }
+    const gw = parseErr
+      ? { ok: false, error: 'Bad args JSON: ' + parseErr }
+      : await callGatewayTool(s.gatewaySocket, s.gatewayToken, gatewayMatch[1], toolArgs).catch((e) => ({ ok: false, error: String(e && e.message ? e.message : e) }));
+    const resultObj = gw && gw.result ? gw.result : gw;
+    const isErr = Boolean(gw && gw.ok === false) || Boolean(resultObj && resultObj.isError) || Boolean(gw && gw.error && !resultObj?.text);
+    const textOut = `Gateway outcome (${gatewayMatch[1]}): ${isErr ? 'ERROR' : 'OK'} :: ${(resultObj && resultObj.text) || (gw && gw.error) || JSON.stringify(gw)}`;
+    textChunks(sessionId, textOut, msgId);
+    s.history.push({ role: 'agent', text: textOut });
+    persistSession(s);
+    respond(msg.id, { stopReason: 'end_turn' });
+    return;
+  }
 
   if (userText.includes('CRASH_NOW')) {
     process.exit(1);
@@ -276,6 +294,38 @@ async function handlePrompt(msg) {
   respond(msg.id, { stopReason: 'end_turn' });
 }
 
+function extractGatewayEnv(mcpServers) {
+  const out = {};
+  for (const m of (mcpServers || [])) {
+    if (m && m.name === 'kimi-bot-teammate-gateway' && Array.isArray(m.env)) {
+      for (const ev of m.env) out[ev.name] = ev.value;
+    }
+  }
+  return out;
+}
+
+function callGatewayTool(socketPath, token, tool, args) {
+  return new Promise((resolve, reject) => {
+    if (!socketPath || !token) { reject(new Error('No gateway socket/token in session mcpServers')); return; }
+    const sock = net.createConnection(socketPath);
+    let buf = '';
+    sock.setEncoding('utf8');
+    sock.setTimeout(120000, () => { try { sock.destroy(); } catch {} reject(new Error('Gateway socket call timed out')); });
+    sock.on('connect', () => {
+      sock.write(JSON.stringify({ id: 'gw-' + Date.now(), token, method: 'callTool', name: tool, arguments: args }) + '\n');
+    });
+    sock.on('data', (d) => {
+      buf += String(d);
+      const idx = buf.indexOf('\n');
+      if (idx !== -1) {
+        try { sock.destroy(); } catch {}
+        try { resolve(JSON.parse(buf.slice(0, idx))); } catch (e) { reject(e); }
+      }
+    });
+    sock.on('error', (e) => reject(e));
+  });
+}
+
 const steeringSupported = process.env.FAKE_NO_STEERING !== '1';
 
 let buf = '';
@@ -349,7 +399,10 @@ async function dispatch(msg) {
           break;
         }
         const sid = 'fake-sess-' + crypto.randomUUID().slice(0, 12);
+        const gwEnv = extractGatewayEnv(msg.params.mcpServers);
         const created = {
+          gatewaySocket: gwEnv.KB_GATEWAY_SOCKET || null,
+          gatewayToken: gwEnv.KB_SESSION_TOKEN || null,
           id: sid,
           cwd: msg.params.cwd,
           history: [],
@@ -371,7 +424,12 @@ async function dispatch(msg) {
       case 'session/resume':
       case 'session/load': {
         const s = sessions.get(msg.params.sessionId) ?? loadSessionFromDisk(msg.params.cwd, msg.params.sessionId);
-        if (s) sessions.set(s.id, s);
+        if (s) {
+          const gw = extractGatewayEnv(msg.params.mcpServers);
+          if (gw.KB_GATEWAY_SOCKET) s.gatewaySocket = gw.KB_GATEWAY_SOCKET;
+          if (gw.KB_SESSION_TOKEN) s.gatewayToken = gw.KB_SESSION_TOKEN;
+          sessions.set(s.id, s);
+        }
         if (!s) {
           respondError(msg.id, -32603, 'Session not found on disk');
           break;

@@ -22,11 +22,55 @@ fs.writeFileSync(path.join(workspace, 'README.md'), '# E2E Fixture Workspace\n')
 run(workspace, ['add', '.']);
 run(workspace, ['commit', '-m', 'init']);
 
-const server = http.createServer((_req, res) => {
+let serverClickHits = 0;
+let serverInputHits = 0;
+let serverChangeHits = 0;
+const server = http.createServer((req, res) => {
+  const url = req.url || '/';
+  if (url.startsWith('/hit/')) {
+    if (url.startsWith('/hit/click')) serverClickHits++;
+    else if (url.startsWith('/hit/input')) serverInputHits++;
+    else if (url.startsWith('/hit/change')) serverChangeHits++;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{"ok":true}');
+    return;
+  }
+  if (url.startsWith('/browser-sec')) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><html><head><title>Browser Security Fixture</title></head><body>
+      <h1>Browser Security Fixture</h1>
+      <button id="action-btn" type="button">Run safe click action</button>
+      <div id="click-out">CLICK_COUNT=0</div>
+      <input id="type-input" type="text" value="" />
+      <div id="val-out">VALUE=</div>
+      <div id="in-out">INPUT_EVENTS=0</div>
+      <div id="ch-out">CHANGE_EVENTS=0</div>
+      <script>
+        window.__clicks = 0; window.__inputs = 0; window.__changes = 0;
+        document.getElementById('action-btn').addEventListener('click', () => {
+          window.__clicks++;
+          document.getElementById('click-out').textContent = 'CLICK_COUNT=' + window.__clicks;
+          fetch('/hit/click');
+        });
+        const ti = document.getElementById('type-input');
+        ti.addEventListener('input', () => {
+          window.__inputs++;
+          document.getElementById('val-out').textContent = 'VALUE=' + ti.value;
+          document.getElementById('in-out').textContent = 'INPUT_EVENTS=' + window.__inputs;
+          fetch('/hit/input');
+        });
+        ti.addEventListener('change', () => {
+          window.__changes++;
+          document.getElementById('ch-out').textContent = 'CHANGE_EVENTS=' + window.__changes;
+          fetch('/hit/change');
+        });
+      </script>
+    </body></html>`);
+    return;
+  }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  res.end(`<!doctype html><html><head><title>KB Fixture Page</title><style>body{font:16px sans-serif;padding:28px;background:#f6f8fc;color:#182230}h1{font-size:24px}</style></head><body>
+  res.end(`<!doctype html><html><head><title>KB Fixture Page</title></head><body>
     <h1>Hello Browser Fixture</h1>
-    <p>Visible Native Browser OK</p>
     <div id="env-probe">pending</div>
     <button id="safe-btn" onclick="document.getElementById('clicked-out').textContent='CLICKED_OK'">Safe action</button>
     <span id="clicked-out"></span>
@@ -604,8 +648,96 @@ try {
     await page.click('[data-testid="close-workspace-overlay-btn"]');
   });
 
+  let secTabId = '';
+  const browserSecUrl = `http://127.0.0.1:${port}/browser-sec`;
+  async function sendGatewayCall(toolName, args) {
+    await page.fill('[data-testid="composer-input"]', `GATEWAY_CALL:${toolName}:${JSON.stringify(args)}`);
+    await page.click('[data-testid="send-btn"]');
+  }
+  async function waitTurnIdle() {
+    await page.waitForFunction(async () => {
+      const st = await window.kimiBot.invoke('appGetState');
+      return st.activeRuns === 0 && document.querySelectorAll('[data-testid="approval-card"]').length === 0;
+    }, null, { timeout: 25000 });
+    await page.waitForTimeout(300);
+  }
+  const snapText = async () => (await invoke('browserSnapshot', { tabId: secTabId, maxChars: 6000 })).text;
+
+  await step('24 Browser security setup: enable browser scope, real tab and lease to agent', async () => {
+    await invoke('agentUpdate', { agentId: leadId, patch: { scope: { allowBrowser: true, allowDelegation: true } } });
+    await page.waitForTimeout(700);
+    await page.locator(`[data-testid="roster-entry"][data-agent-id="${leadId}"]`).first().click();
+    await page.waitForTimeout(400);
+    const t = await invoke('browserTabOpen', { projectId, url: browserSecUrl, activate: false });
+    secTabId = t.id;
+    await invoke('browserReleaseLease', { tabId: secTabId, agentId: leadId });
+    let txt = '';
+    for (let i = 0; i < 25; i++) {
+      txt = await snapText();
+      if (txt.includes('Browser Security Fixture') && txt.includes('CLICK_COUNT=0')) break;
+      await page.waitForTimeout(200);
+    }
+    assert(txt.includes('Browser Security Fixture') && txt.includes('CLICK_COUNT=0'), 'browser security page loaded');
+  });
+
+  await step('25 Real approved browser_click after Allow actually clicks once (no text-hash false abort)', async () => {
+    serverClickHits = 0;
+    await sendGatewayCall('browser_click', { selector: '#action-btn', tabId: secTabId });
+    await page.waitForSelector('[data-testid="approval-card"]', { timeout: 20000 });
+    await page.screenshot({ path: path.join(evidenceDir, 'ui-10-browser-approval-card.png') });
+    await page.locator('[data-testid="inline-approvals"] [data-testid="approval-allow-btn"]').first().click();
+    await waitTurnIdle();
+    const chat = await page.locator('[data-testid="chat-timeline"]').innerText();
+    assert(chat.includes('with user approval'), `expected approved click outcome in chat: ${chat.slice(-300)}`);
+    assert(!chat.includes('Typed text changed after approval'), 'click must not be aborted by text hash comparison');
+    assert((await snapText()).includes('CLICK_COUNT=1'), 'DOM click counter became 1 after Allow');
+    assert(serverClickHits === 1, `real HTTP side-effect /hit/click fired once, got ${serverClickHits}`);
+  });
+
+  await step('26 Rejected browser_click never executes and browser_type without submit is gated before input/change side effects', async () => {
+    await sendGatewayCall('browser_click', { selector: '#action-btn', tabId: secTabId });
+    await page.waitForSelector('[data-testid="approval-card"]', { timeout: 20000 });
+    await page.locator('[data-testid="inline-approvals"] [data-testid="approval-reject-btn"]').first().click();
+    await waitTurnIdle();
+    await page.waitForTimeout(400);
+    assert((await snapText()).includes('CLICK_COUNT=1'), 'rejected click left CLICK_COUNT unchanged at 1');
+    assert(serverClickHits === 1, `rejected click did not fire HTTP side effect (still ${serverClickHits})`);
+
+    // browser_type WITHOUT submit: must raise approval card and do nothing before user decides.
+    await sendGatewayCall('browser_type', { selector: '#type-input', text: 'autosave-me', tabId: secTabId });
+    await page.waitForSelector('[data-testid="approval-card"]', { timeout: 20000 });
+    await page.waitForTimeout(800);
+    const pendingSnap = await snapText();
+    const valLinePending = pendingSnap.split('\n').find((l) => l.startsWith('VALUE='));
+    assert(valLinePending === 'VALUE=' && pendingSnap.includes('INPUT_EVENTS=0'), `no typing before approval, got ${valLinePending} / ${pendingSnap.slice(0, 300)}`);
+    assert(serverInputHits === 0 && serverChangeHits === 0, `no input/change HTTP requests before approval (in=${serverInputHits}, ch=${serverChangeHits})`);
+    await page.locator('[data-testid="inline-approvals"] [data-testid="approval-reject-btn"]').first().click();
+    await waitTurnIdle();
+    await page.waitForTimeout(400);
+    const afterRejectSnap = await snapText();
+    assert(afterRejectSnap.split('\n').find((l) => l.startsWith('VALUE=')) === 'VALUE=' && serverInputHits === 0, 'rejected browser_type left field and network side effects untouched');
+  });
+
+  await step('27 Approved browser_type without submit executes after Allow and fires input events only then', async () => {
+    await sendGatewayCall('browser_type', { selector: '#type-input', text: 'autosave-me', tabId: secTabId });
+    await page.waitForSelector('[data-testid="approval-card"]', { timeout: 20000 });
+    await page.locator('[data-testid="inline-approvals"] [data-testid="approval-allow-btn"]').first().click();
+    await waitTurnIdle();
+    let s = await snapText();
+    for (let i = 0; i < 25 && (!s.split('\n').includes('VALUE=autosave-me') || serverInputHits === 0); i++) {
+      await page.waitForTimeout(200);
+      s = await snapText();
+    }
+    assert(s.split('\n').includes('VALUE=autosave-me'), `approved text typed into field: ${s.split('\n').filter((l) => l.startsWith('VALUE=')).join(',')}`);
+    assert(serverInputHits >= 1, 'input event listener really fired its HTTP request after Allow');
+    const chat = await page.locator('[data-testid="chat-timeline"]').innerText();
+    assert(chat.includes('Entered ') && !chat.includes('Typed text changed after approval'), 'approved browser_type reported entered');
+    await page.screenshot({ path: path.join(evidenceDir, 'ui-11-browser-security-outcomes.png') });
+    await invoke('browserSetBounds', { x: 0, y: 0, width: 0, height: 0, visible: false });
+  });
+
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));
-  record('24 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
+  record('28 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
 } catch (err) {
   record('E2E fatal harness error', 'FAIL', (err && err.stack ? err.stack : String(err)).slice(0, 600));
 } finally {

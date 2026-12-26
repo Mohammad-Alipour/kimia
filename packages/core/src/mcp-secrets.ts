@@ -73,6 +73,12 @@ function sealEntryMap(
       }
       throw new AppError('MCP_SECRET_MISSING', `No previously stored secret exists for '${k}'`);
     }
+    // Preserve an existing secret reference verbatim; never double-encrypt or re-wrap a reference string.
+    if (isMcpSecretRef(value)) {
+      sealed[k] = value;
+      usedRefs.add(secretRefOf(value));
+      continue;
+    }
     // Explicitly setting KEY= deletes/revokes the stored secret for that key (and blob cleanup below removes it).
     if (value === '') continue;
     if (!isSensitiveMcpKey(k)) {

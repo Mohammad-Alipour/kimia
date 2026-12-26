@@ -185,11 +185,24 @@ case "click":
   CGEvent(mouseEventSource: nil, mouseType: upType, mouseCursorPosition: pt, mouseButton: button)?.post(tap: .cghidEventTap)
 
 case "type":
-  let (_, targetPid, rect) = requireTargetWindow(args)
+  let (widT, targetPid, rect) = requireTargetWindow(args)
   checkExpectedFrame(args, rect)
   ensureTargetFrontmost(targetPid)
   guard let text = argValue("--text", in: args), !text.isEmpty else { exit(2) }
-  for scalar in text.unicodeScalars {
+  let scalars = Array(text.unicodeScalars)
+  for (idx, scalar) in scalars.enumerated() {
+    if idx > 0 && idx % 15 == 0 {
+      guard AXIsProcessTrusted() else { fail(3, "accessibility permission revoked mid-typing") }
+      guard let wi = findWindowInfo(windowId: widT), let wr = windowBoundsRect(wi), let ownerN = wi[kCGWindowOwnerPID as String] as? NSNumber, ownerN.int32Value == targetPid else {
+        fail(7, "target window closed or changed owner mid-typing")
+      }
+      if let expected = parseExpectedBounds(argValue("--expected-bounds", in: args)), !boundsApproxEqual(wr, expected) {
+        fail(8, "target window moved or resized mid-typing")
+      }
+      if NSWorkspace.shared.frontmostApplication?.processIdentifier != targetPid {
+        fail(6, "target application lost focus mid-typing")
+      }
+    }
     var ch = UniChar(scalar.value)
     if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) {
       down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &ch)

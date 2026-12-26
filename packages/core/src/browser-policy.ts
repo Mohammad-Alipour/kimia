@@ -48,6 +48,16 @@ export function classifyBrowserClickApproval(desc: BrowserElementDescriptor): { 
   return { requiresApproval: true, reason: 'Unclassified interactive target' };
 }
 
+export function classifyBrowserTypeApproval(submit?: boolean): { requiresApproval: boolean; reason: string } {
+  // Typing mutates field state and dispatches input/change events (which pages may use to autosave or send requests).
+  return {
+    requiresApproval: true,
+    reason: submit === true
+      ? 'Typing (fires input/change events) and form submission requested'
+      : 'Typing mutates input value and fires input/change events that may trigger page network or state updates',
+  };
+}
+
 export interface TabLeaseSnapshot {
   id: string;
   projectId: string;

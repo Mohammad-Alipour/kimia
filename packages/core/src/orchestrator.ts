@@ -114,6 +114,7 @@ export class Orchestrator {
 
     this.skills = new SkillsManager(this.appDataDir);
     this.cu = new ComputerUseBridge(opts.cuHelperPath);
+    this.cu.setEmergencyStopProvider(() => Boolean(this.store.getKv('security.emergencyStopped', false)));
 
     this.gateway = new GatewayBridgeServer(path.join(this.appDataDir, 'run'));
     this.gateway.onToolCall((identity, toolName, args) => this.executeGatewayTool(identity, toolName, args));
@@ -1507,12 +1508,19 @@ ${input.description}`;
       }
       const plaintextValues = plainEntries.map((x) => x.value);
       const oldError = (r.last_error as string | null) ?? null;
-      this.store.db.tx(() => {
-        // sealMcpTransportForStorage runs in a nested savepoint inside this outer tx, keeping row + blobs atomic.
-        const sealed = sealMcpTransportForStorage({ transport, previous: null, store: this.store, cipher: this.secretCipher });
-        const newError = oldError ? redactSecretsInText(oldError, plaintextValues) : null;
-        this.store.db.run('UPDATE mcp_servers SET transport_json = ?, last_error = ?, updated_at = ? WHERE id = ?', JSON.stringify(sealed), newError, nowIso(), String(r.id));
-      });
+      try {
+        this.store.db.tx(() => {
+          // sealMcpTransportForStorage runs in a nested savepoint inside this outer tx, keeping row + blobs atomic.
+          const sealed = sealMcpTransportForStorage({ transport, previous: transport, store: this.store, cipher: this.secretCipher });
+          const newError = oldError ? redactSecretsInText(oldError, plaintextValues) : null;
+          this.store.db.run('UPDATE mcp_servers SET transport_json = ?, last_error = ?, updated_at = ? WHERE id = ?', JSON.stringify(sealed), newError, nowIso(), String(r.id));
+        });
+      } catch (err) {
+        // Outer tx rolled back completely for this row; keep startup alive and migrate other rows. Never log plaintext secrets.
+        const safeMsg = redactSecretsInText((err as Error)?.message ?? String(err), plaintextValues);
+        this.store.addAudit({ actionClass: 'mcp_legacy_secrets_migration', target: String(r.id), outcome: 'row_failed_rolled_back', metadata: { error: safeMsg } });
+        continue;
+      }
       migratedServers++;
       migratedSecrets += plainEntries.length;
     }

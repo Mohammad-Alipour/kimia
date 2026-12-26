@@ -1,6 +1,6 @@
 {
   "mode": "fixture ACP subprocess (FakeKimiForTests) + real Electron UI + real PTY + real MCP server + real sandboxed browser view",
-  "passed": 24,
+  "passed": 28,
   "failed": 0,
   "results": [
     {
@@ -119,7 +119,27 @@
       "detail": ""
     },
     {
-      "name": "24 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session",
+      "name": "24 Browser security setup: enable browser scope, real tab and lease to agent",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "25 Real approved browser_click after Allow actually clicks once (no text-hash false abort)",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "26 Rejected browser_click never executes and browser_type without submit is gated before input/change side effects",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "27 Approved browser_type without submit executes after Allow and fires input events only then",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "28 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session",
       "state": "PASS",
       "detail": ""
     }
