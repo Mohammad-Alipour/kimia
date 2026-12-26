@@ -21,7 +21,7 @@
 
 Kimia is a local-first macOS desktop workspace for persistent AI teammates and agent teams. Instead of starting from a blank terminal every time, you organize bots with persistent roles and instructions, group chats, delegable tasks with git worktrees, reviewed memory, scheduled routines, a sandboxed browser workspace, skills and custom MCP servers — all running through your own authenticated `kimi acp` subprocesses.
 
-**Supported platform today:** macOS on **Apple Silicon (arm64)** only. Verified locally on macOS 27.2 (Apple M4 Pro) and in GitHub Actions on `macos-15` arm64 runners. Intel Mac, Windows, and Linux builds are **not** built, tested, or claimed as supported.
+**Supported platform today:** macOS on **Apple Silicon (arm64)** only. Verified locally on macOS 27.2 (Apple M4 Pro) and in GitHub Actions on a self-hosted Apple Silicon (`arm64`) runner on the maintainer's Mac. Intel Mac, Windows, and Linux builds are **not** built, tested, or claimed as supported.
 
 ## Screenshots (demo data)
 

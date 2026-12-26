@@ -23,6 +23,17 @@ Target repository: `Mohammad-Alipour/kimia` — **currently `private: true`** (`
 | CodeQL / Advanced Security code scanning | Not enabled (requires GitHub Advanced Security on private repos; enabling a workflow that always fails due to missing license would break CI). Re-evaluate after Public. |
 | CI / Release badges | Badge URLs in both READMEs are standard public GitHub badge URLs and become anonymously renderable once the repo is public. Download-count badge **intentionally omitted** because no public release downloads exist to report real numbers. |
 
+### Self-hosted local CI runner on owner Mac (added at owner request)
+- Owner requested using their local runner for CI instead of stalled GitHub-hosted macOS runners. Because their existing runner `mac-alip` (id 26, labels `self-hosted, ARM64, macOS, mac, alip`) is registered **per-repo** to `Mohammad-Alipour/Teamche` (personal GitHub accounts cannot share a repo-scoped runner across two repos), a **second dedicated runner instance** was set up without touching the `Teamche` runner:
+  - Runner name: **`mac-alip-kimia`** (id `21`), repo: `Mohammad-Alipour/kimia`, status **`online`** (verified via API), labels: `self-hosted`, `macOS`, `ARM64`, `kimia`, `local-mac`.
+  - Install directory: `~/actions-runner-kimia` (copied clean `bin/` and `externals/` + public scripts only — **no** `.credentials` or `.runner` copied from `Teamche`; fresh registration via GitHub API registration token used in memory only and unset afterwards).
+  - LaunchAgent service: `~/Library/LaunchAgents/actions.runner.Mohammad-Alipour-kimia.mac-alip-kimia.plist` — independent of `actions.runner.Mohammad-Alipour-Teamche.mac-alip.plist` (both verified running concurrently).
+  - `ci.yml` and `release.yml` now target `runs-on: [self-hosted, kimia]` so jobs run immediately on the local Mac with no GitHub-hosted macOS minute billing or hosted queue.
+- **Security implications (important):**
+  - A self-hosted runner executes workflow code with local user permissions on the owner's Mac. It is safe here while the repository is **private** and only trusted collaborators push/PR.
+  - **Before making the repository public**, do NOT leave `[self-hosted, kimia]` open to untrusted fork PRs: either require approval for all outside-collaborator workflow runs in **Settings → Actions → General → Fork pull request workflows** (and never auto-approve unknown forks), or switch `runs-on` back to GitHub-hosted macOS runners so untrusted PR code cannot run on the owner's Mac.
+  - Note: GitHub branch protection on `main` remains `HTTP 403` on a private repo on a free plan — self-hosted runner labels do not bypass GitHub's branch protection plan gating.
+
 ## 2. Pre-publication checklist
 
 ### Repository hygiene and docs

@@ -179,3 +179,9 @@ Local results for this cycle: lint & strict typecheck PASS; secret scan PASS; Vi
 - Signed Squirrel.Mac auto-install and restart on macOS: **BLOCKED** — no Apple Developer ID certificate configured; unsigned builds are never represented as auto-updatable. Squirrel's internal signature rejection was not separately observed within the test window (policy blocked `quitAndInstall` first).
 - Live native Computer Use click/type with TCC: **BLOCKED** — macOS Accessibility/Screen Recording grants are false for this host. Dock pixel screen capture (`screencapture`) also failed (`could not create image from display` due to missing Screen Recording TCC); Dock switching verified via real `app.dock.setIcon` native image byte hashes and bundle ICNS.
 - Public GitHub Release, Merge, repo rename, visibility change, License file: **not performed** — awaiting explicit owner decisions.
+
+
+### 2026-12-26 — Owner self-hosted local CI runner configured (`mac-alip-kimia`)
+- Existing runner on Mac (`mac-alip`, id 26, path `~/actions-runner`, service `actions.runner.Mohammad-Alipour-Teamche.mac-alip`) was registered to `Mohammad-Alipour/Teamche`, not `kimia`, and was left running and untouched.
+- Added a dedicated second runner instance at `~/actions-runner-kimia` registered to `Mohammad-Alipour/kimia`: runner name `mac-alip-kimia` (id 21), labels `self-hosted, macOS, ARM64, kimia, local-mac`, service `~/Library/LaunchAgents/actions.runner.Mohammad-Alipour-kimia.mac-alip-kimia.plist`, verified `online` and `busy=false` via GitHub API. Fresh registration token fetched via API in memory only (never logged or committed).
+- `ci.yml` and `release.yml` switched from hosted `macos-26`/`macos-15` labels to `runs-on: [self-hosted, kimia]` (all test, E2E and packaging verification steps unchanged — nothing skipped). Docs updated including pre-public fork-PR security guidance for self-hosted runners.
