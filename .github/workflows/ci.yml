@@ -98,7 +98,7 @@ jobs:
           test -f release/latest-mac.yml
           test -f "release/mac-arm64/Kimia.app/Contents/Resources/app-update.yml"
           test -f "release/mac-arm64/Kimia.app/Contents/Resources/icon.icns"
-          test "$(defaults read "release/mac-arm64/Kimia.app/Contents/Info.plist" CFBundleIdentifier)" = "ai.kimibot.desktop"
+          test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" release/mac-arm64/Kimia.app/Contents/Info.plist)" = "ai.kimibot.desktop"
           ls release/Kimia-*-arm64.zip
 
       - name: Upload unsigned development DMG

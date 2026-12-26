@@ -16,7 +16,7 @@ test -L "$MOUNT/Applications" || { echo "Missing drag-to-Applications symlink in
 echo "DMG contents verified (Kimia.app + Applications symlink)."
 
 PLIST="$MOUNT/Kimia.app/Contents/Info.plist"
-[ "$(defaults read "$PLIST" CFBundleIdentifier)" = "ai.kimibot.desktop" ] || { echo "Unexpected bundle identifier"; exit 1; }
+[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST")" = "ai.kimibot.desktop" ] || { echo "Unexpected bundle identifier"; exit 1; }
 [ -f "$MOUNT/Kimia.app/Contents/Resources/icon.icns" ] || { echo "Missing default icon.icns"; exit 1; }
 [ -f "$MOUNT/Kimia.app/Contents/Resources/resources/icons/icon-dark.icns" ] || { echo "Missing dark Dock icon resource"; exit 1; }
 [ -f "$MOUNT/Kimia.app/Contents/Resources/resources/icons/icon-light.icns" ] || { echo "Missing light Dock icon resource"; exit 1; }
