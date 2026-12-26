@@ -9,8 +9,8 @@
 
   **Your personal AI workspace** · Powered by Kimi Code
 
-  [![CI](https://github.com/Mohammad-Alipour/kimi-bot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mohammad-Alipour/kimi-bot/actions/workflows/ci.yml)
-  [![Latest Release](https://img.shields.io/github/v/release/Mohammad-Alipour/kimi-bot)](https://github.com/Mohammad-Alipour/kimi-bot/releases/latest)
+  [![CI](https://github.com/Mohammad-Alipour/kimia/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mohammad-Alipour/kimia/actions/workflows/ci.yml)
+  [![Latest Release](https://img.shields.io/github/v/release/Mohammad-Alipour/kimia)](https://github.com/Mohammad-Alipour/kimia/releases/latest)
 
   [فارسی (Persian)](README.fa.md) · English
 </div>
@@ -42,7 +42,7 @@ Screenshots below were captured from the real application UI in an isolated demo
 
 ### Download Latest Release
 
-When a signed release is published, download **`Kimia-<version>-arm64.dmg`** from **[GitHub Releases (latest)](https://github.com/Mohammad-Alipour/kimi-bot/releases/latest)**. Compare its SHA-256 checksum with the published `SHA256SUMS.txt`:
+When a signed release is published, download **`Kimia-<version>-arm64.dmg`** from **[GitHub Releases (latest)](https://github.com/Mohammad-Alipour/kimia/releases/latest)**. Compare its SHA-256 checksum with the published `SHA256SUMS.txt`:
 
 ```bash
 shasum -a 256 Kimia-0.2.0-arm64.dmg
@@ -74,7 +74,7 @@ Do not use a DMG built by a third party as an "auto-updating" package: unsigned 
 ### Option B — Build and run from source (Apple Silicon)
 
 ```bash
-git clone https://github.com/Mohammad-Alipour/kimi-bot.git
+git clone https://github.com/Mohammad-Alipour/kimia.git
 cd kimi-bot
 npm ci --no-audit --no-fund
 
@@ -123,7 +123,7 @@ npm run verify:dist   # verifies arm64, bundle id, icons, updater metadata, inst
 
 ## Auto Update reality on macOS
 
-- Uses `electron-updater` (`6.8.11`) with `electron-builder` GitHub Releases provider (`owner: Mohammad-Alipour`, `repo: kimi-bot`, stable channel `latest-mac.yml`, optional `beta` opt-in with `allowDowngrade: false`).
+- Uses `electron-updater` (`6.8.11`) with `electron-builder` GitHub Releases provider (`owner: Mohammad-Alipour`, `repo: kimia`, stable channel `latest-mac.yml`, optional `beta` opt-in with `allowDowngrade: false`).
 - Automatic checks can run after launch and every 4 hours; automatic download is **off by default** and opt-in; **install and restart never run silently**.
 - `Restart & Install` is refused while any agent turn is active/opening, any job is queued, any approval is pending, or a Computer Use lease exists, and creates a pre-update DB backup before restarting on signed builds.
 - **Code signing is required by Squirrel.Mac for macOS auto-install.** Unsigned development builds can check feeds and download/verify checksums, but cannot auto-install updates; the UI states this honestly and offers manual DMG download as a transparent fallback.
@@ -165,7 +165,7 @@ Full details: [Architecture](docs/guides/architecture.md) and [docs/03-architect
 ## Contributing, issues and roadmap
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development workflow, conventions, and PR rules (never merge or release without owner approval).
-- [Bug report](https://github.com/Mohammad-Alipour/kimi-bot/issues/new?template=bug_report.yml) / [Feature request](https://github.com/Mohammad-Alipour/kimi-bot/issues/new?template=feature_request.yml) — use GitHub issue forms (once repo is public).
+- [Bug report](https://github.com/Mohammad-Alipour/kimia/issues/new?template=bug_report.yml) / [Feature request](https://github.com/Mohammad-Alipour/kimia/issues/new?template=feature_request.yml) — use GitHub issue forms (once repo is public).
 - [SECURITY.md](SECURITY.md) — private vulnerability reporting; never open public issues for vulnerabilities.
 - [ROADMAP.md](ROADMAP.md), [CHANGELOG.md](CHANGELOG.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) (live verification ledger).
 

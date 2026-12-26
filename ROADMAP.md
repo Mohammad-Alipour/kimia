@@ -25,7 +25,7 @@ This roadmap reflects real remaining gaps from `IMPLEMENTATION_STATUS.md` and th
 - **Computer Use physical validation with TCC:** run live native click/type/scroll tests on an owner-authorized test Mac with Accessibility and Screen Recording granted to Kimia (currently blocked on TCC in CI/local verification).
 - **`ENG-06` (context-usage header widget):** persist a clean context usage indicator in the main chat header if supported by negotiated ACP capabilities, without fabricating token counts.
 - **`AUT-04` (screen-action teaching):** expand browser workflow recording from click/input workflow replay to a more complete teaching/redaction UX.
-- **Pre-public release brand review:** confirm name clearance for `Kimia` (existing third-party AI software uses of the name are documented in `docs/guides/public-release-checklist.md`) and decide whether to rename the repository (currently intentionally kept `Mohammad-Alipour/kimi-bot` for link and update-feed stability).
+- **Pre-public release brand review:** confirm name clearance for `Kimia` (existing third-party AI software uses of the name are documented in `docs/guides/public-release-checklist.md`) and decide whether to rename the repository (currently intentionally kept `Mohammad-Alipour/kimia` for link and update-feed stability).
 - **Updaters on other OS/architectures:** Windows (NSIS) or Linux (AppImage/deb) or Intel macOS builds only after real build pipelines, code signing and CI/E2E tests exist for those platforms. Never claim them as supported beforehand.
 
 ## Longer term / optional (explicitly not started)

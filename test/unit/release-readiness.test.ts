@@ -49,16 +49,16 @@ describe('Kimia rebrand, App Icon and Auto Update pure policy', () => {
       'http://example.com/feed',
       'http://127.0.0.1@evil.com/feed',
       'http://user:pass@127.0.0.1:8080/feed',
-      'https://github.com/Mohammad-Alipour/kimi-bot/releases',
+      'https://github.com/Mohammad-Alipour/kimia/releases',
       'file:///tmp/feed',
       'not a url',
     ]) {
       expect(isAllowedLoopbackFeedUrl(bad)).toBe(false);
     }
-    expect(isTrustedReleasePageUrl('https://github.com/Mohammad-Alipour/kimi-bot/releases/tag/v0.2.0')).toBe(true);
+    expect(isTrustedReleasePageUrl('https://github.com/Mohammad-Alipour/kimia/releases/tag/v0.2.0')).toBe(true);
     expect(isTrustedReleasePageUrl('https://github.com/other/repo/releases')).toBe(false);
-    expect(isTrustedReleasePageUrl('http://github.com/Mohammad-Alipour/kimi-bot/releases')).toBe(false);
-    expect(KIMIA_LATEST_RELEASE_URL).toBe('https://github.com/Mohammad-Alipour/kimi-bot/releases/latest');
+    expect(isTrustedReleasePageUrl('http://github.com/Mohammad-Alipour/kimia/releases')).toBe(false);
+    expect(KIMIA_LATEST_RELEASE_URL).toBe('https://github.com/Mohammad-Alipour/kimia/releases/latest');
   });
 
   it('release notes are stripped of scripts/HTML/control chars and capped without executing anything', () => {

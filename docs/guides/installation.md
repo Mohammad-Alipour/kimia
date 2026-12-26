@@ -23,7 +23,7 @@ Kimia checks standard binary locations automatically (`~/.kimi-code/bin/kimi`, `
 
 ## 2. Install Kimia from a GitHub Release DMG (once a release is published)
 
-1. Open the repository's [latest release page](https://github.com/Mohammad-Alipour/kimi-bot/releases/latest). Note: until the repository and a signed release are made public by the owner, this URL only works for authorized collaborators and no public stable release exists yet.
+1. Open the repository's [latest release page](https://github.com/Mohammad-Alipour/kimia/releases/latest). Note: until the repository and a signed release are made public by the owner, this URL only works for authorized collaborators and no public stable release exists yet.
 2. Download `Kimia-<version>-arm64.dmg` and `SHA256SUMS.txt`.
 3. Verify checksum and architecture:
 
@@ -43,7 +43,7 @@ Kimia checks standard binary locations automatically (`~/.kimi-code/bin/kimi`, `
 Prerequisites: Node.js `>= 24.15`, npm 11, Xcode Command Line Tools (`xcode-select --install`).
 
 ```bash
-git clone https://github.com/Mohammad-Alipour/kimi-bot.git
+git clone https://github.com/Mohammad-Alipour/kimia.git
 cd kimi-bot
 npm ci --no-audit --no-fund
 

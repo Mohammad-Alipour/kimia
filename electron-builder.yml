@@ -36,7 +36,7 @@ nodeGypRebuild: false
 publish:
   - provider: github
     owner: Mohammad-Alipour
-    repo: kimi-bot
+    repo: kimia
     channel: latest
 mac:
   target:

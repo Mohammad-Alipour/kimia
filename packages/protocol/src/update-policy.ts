@@ -5,8 +5,8 @@ type IconMode = z.infer<typeof AppIconModeSchema>;
 
 export const APP_ICON_MODES = ['dark', 'light', 'system'] as const;
 
-export const KIMIA_RELEASES_URL = 'https://github.com/Mohammad-Alipour/kimi-bot/releases';
-export const KIMIA_LATEST_RELEASE_URL = 'https://github.com/Mohammad-Alipour/kimi-bot/releases/latest';
+export const KIMIA_RELEASES_URL = 'https://github.com/Mohammad-Alipour/kimia/releases';
+export const KIMIA_LATEST_RELEASE_URL = 'https://github.com/Mohammad-Alipour/kimia/releases/latest';
 
 export function resolveEffectiveIconMode(mode: IconMode, systemUsesDark: boolean): 'dark' | 'light' {
   if (mode === 'dark' || mode === 'light') return mode;
@@ -58,7 +58,7 @@ export function isTrustedReleasePageUrl(raw: string | null | undefined): boolean
   try {
     const u = new URL(raw);
     if (u.protocol !== 'https:' || u.hostname !== 'github.com' || u.username || u.password) return false;
-    return u.pathname === '/Mohammad-Alipour/kimi-bot/releases' || u.pathname.startsWith('/Mohammad-Alipour/kimi-bot/releases/');
+    return u.pathname === '/Mohammad-Alipour/kimia/releases' || u.pathname.startsWith('/Mohammad-Alipour/kimia/releases/');
   } catch {
     return false;
   }

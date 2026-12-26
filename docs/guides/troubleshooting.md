@@ -32,7 +32,7 @@ Language: **English** · [فارسی](fa/troubleshooting.md) · Back to [README]
 
 - **404 / "No published release feed is available":**
   - While the GitHub repository is **private** (or before the first signed release is published), anonymous GitHub release URLs return 404 and no client PAT is shipped. This is expected until the owner publishes public signed releases.
-  - Confirm a release exists at `https://github.com/Mohammad-Alipour/kimi-bot/releases/latest` once public.
+  - Confirm a release exists at `https://github.com/Mohammad-Alipour/kimia/releases/latest` once public.
 - **Offline error ("Check your internet connection"):** check VPN/firewall/proxy rules for `github.com` and `objects.githubusercontent.com` (GitHub release downloads redirect to `objects.githubusercontent.com` or `release-assets.githubusercontent.com`), then click **Retry**.
 - **"Checksum verification failed":** download was truncated or modified. Never install that package; press **Retry** and verify `SHA256SUMS.txt` if downloading manually.
 - **"macOS rejected the update package signature" or unsigned badge in Settings → Updates:** the installed build is unsigned. Squirrel.Mac refuses auto-install on unsigned builds. Download the signed DMG from Releases (or use your locally built app and update via `npm run dist` yourself). Auto-install on signed builds also requires zero active turns/jobs/approvals/CU leases.

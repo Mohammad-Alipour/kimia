@@ -29,7 +29,7 @@ kimi login
 
 ## ۲. نصب از فایل DMG (پس از انتشار Release رسمی)
 
-1. وارد صفحهٔ **[GitHub Releases (latest)](https://github.com/Mohammad-Alipour/kimi-bot/releases/latest)** شوید. توجه: تا وقتی مخزن `Private` باشد یا هنوز Release عمومی امضاشده منتشر نشده باشد، این صفحه فقط برای همکاران دارای دسترسی باز است و Release عمومی پایداری هنوز وجود ندارد.
+1. وارد صفحهٔ **[GitHub Releases (latest)](https://github.com/Mohammad-Alipour/kimia/releases/latest)** شوید. توجه: تا وقتی مخزن `Private` باشد یا هنوز Release عمومی امضاشده منتشر نشده باشد، این صفحه فقط برای همکاران دارای دسترسی باز است و Release عمومی پایداری هنوز وجود ندارد.
 2. فایل‌های `Kimia-<version>-arm64.dmg` و `SHA256SUMS.txt` را دانلود کنید.
 3. صحت هش SHA-256 را بررسی کنید:
 </div>
@@ -54,7 +54,7 @@ grep "Kimia-0.2.0-arm64.dmg" SHA256SUMS.txt
 </div>
 
 ```bash
-git clone https://github.com/Mohammad-Alipour/kimi-bot.git
+git clone https://github.com/Mohammad-Alipour/kimia.git
 cd kimi-bot
 npm ci --no-audit --no-fund
 

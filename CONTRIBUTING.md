@@ -1,6 +1,6 @@
 # Contributing to Kimia
 
-Thank you for helping improve **Kimia** (`Mohammad-Alipour/kimi-bot`). Kimia is an independent, unofficial macOS desktop workspace powered by the official Kimi Code CLI over ACP.
+Thank you for helping improve **Kimia** (`Mohammad-Alipour/kimia`). Kimia is an independent, unofficial macOS desktop workspace powered by the official Kimi Code CLI over ACP.
 
 Please read `AGENTS.md` (the repository engineering and safety contract) and the [Development guide](docs/guides/development.md) before starting work.
 

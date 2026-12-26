@@ -148,6 +148,7 @@ Local results for this cycle: lint & strict typecheck PASS; secret scan PASS; Vi
 
 ### 2026-12-26 — Kimia rebrand, App Icon picker, Auto Update and public-release readiness (branch `feat/kimia-release-readiness`)
 
+- **Repository name note:** GitHub `full_name` was observed as `Mohammad-Alipour/kimia` during final CI verification — the repository was renamed externally by the owner on GitHub (agent performed no rename; old URLs redirect). `publish.repo`, release URL policy and README/guide links updated to `Mohammad-Alipour/kimia` and DMG rebuilt.
 - **Branching and scope:** branched from PR #2 head `7b3bbe4` so PR #2 (`feat/desktop-kimi-chat`) was left untouched and unmerged. Display brand changed to **Kimia** (`Your personal AI workspace` · `Powered by Kimi Code`); repository name `Mohammad-Alipour/kimi-bot`, `appId` (`ai.kimibot.desktop`), data dir (`~/Library/Application Support/KimiBot`), DB name (`kimi-bot.sqlite`) and Keychain `safeStorage` service (`Kimi Bot Safe Storage`) kept unchanged. Version `0.2.0`.
 - **Icons:** approved design #03 masters in `assets/brand/kimia-icon-dark.png` and `assets/brand/kimia-icon-light.png` (transparent corners verified; small-size 16/32px legibility checked). `scripts/build-icons.mjs` (uses macOS `sips` + `iconutil` only) generates `resources/icon.icns` (Dark default), `resources/icons/icon-{dark,light}.{icns,png}` (16–512pt + Retina @2x and 1024px masters) and 256px UI previews in `apps/desktop/public/icons/`. `scripts/make-icon.mjs` removed.
 - **Keychain continuity fix:** verified empirically that Electron's OSCrypt binds to `<name> Safe Storage` Keychain item and that renaming before `whenReady` leaves OSCrypt bound to the early name. `app.setName('Kimi Bot')` runs at module init before `whenReady`, then `prepareSecretStorageKey()` warms up `safeStorage` and switches `app.setName('Kimia')`. Preserves `kb-safe:v1:` ciphertext envelope. An accidental `PREFIX` change during editing was caught by real packaged upgrade `mcpTest` and reverted to `kb-safe:v1:`.
@@ -170,8 +171,8 @@ Local results for this cycle: lint & strict typecheck PASS; secret scan PASS; Vi
 
 #### Final local DMG & installation (unsigned development build)
 - Path: `release/Kimia-0.2.0-arm64.dmg` (`/Users/example-dev` home equivalent on owner machine)
-- Size: `140,940,966` bytes — SHA256: `81a83de982121481af619360fdcf239e93a265f1b7037eacf02300135a100eb3`
-- Updater ZIP: `release/Kimia-0.2.0-arm64.zip` — SHA256: `b306aa2e29dd2c48c66ed8d348f3f3125d67a68ee615b0a61068d8d74a87a9a9` (135,590,962 bytes), `latest-mac.yml` present.
+- Size: `140,940,983` bytes — SHA256: `f86c05362a249f4d403b0727c2d45ff0c0336ced04154aa32c10a2a8c3300ee8`
+- Updater ZIP: `release/Kimia-0.2.0-arm64.zip` — SHA256: `c104e27b6928fc7463936480e8639f5cf43112ee730b46ec1010c59c77e5e708` (135,590,958 bytes), `latest-mac.yml` present.
 - Installed app: `~/Applications/Kimia.app` (`app.asar` SHA-256 matches build output). Legacy `~/Applications/Kimi Bot.app` moved out of `~/Applications` to `/tmp/legacy-Kimi-Bot-app-removed` after upgrade tests so only one installed bundle remains. User's real default data directory was not overwritten by test data (tests used isolated data dirs).
 
 #### Explicitly BLOCKED / not claimed

@@ -4,7 +4,7 @@ Language: **English** · [فارسی](fa/release-update.md) · Back to [README](
 
 ## Summary of how updates work on macOS
 
-- Kimia uses **`electron-updater` `6.8.11`** with **`electron-builder` `26.18.0`** and **GitHub Releases** as provider (`owner: Mohammad-Alipour`, `repo: kimi-bot`).
+- Kimia uses **`electron-updater` `6.8.11`** with **`electron-builder` `26.18.0`** and **GitHub Releases** as provider (`owner: Mohammad-Alipour`, `repo: kimia`).
 - On macOS, `electron-updater`'s `MacUpdater` uses **Squirrel.Mac** under the hood. Two consequences are non-negotiable per official Electron Builder docs (<https://www.electron.build/auto-update>):
   1. A **`zip`** target must be built alongside `dmg` so `latest-mac.yml` references the ZIP payload.
   2. **macOS code signing is required** for updates to install. Squirrel.Mac validates the code signature of the incoming update bundle against the running app; unsigned or ad-hoc bundles are rejected. `electron-updater` also verifies `sha512` from `latest-mac.yml` during download.
@@ -53,7 +53,7 @@ Language: **English** · [فارسی](fa/release-update.md) · Back to [README](
 - Production build relies on electron-builder-generated `Contents/Resources/app-update.yml` from `publish` in `electron-builder.yml` (GitHub provider). **Do not use `setFeedURL` for arbitrary URLs from renderer** — renderer IPC has no parameter for feed URLs.
 - The only `setFeedURL` override in code is gated by **both** `KIMI_BOT_TEST_UPDATER === '1'` and `KIMI_TEST_FEED_URL` passing `isAllowedLoopbackFeedUrl` (only credential-free `http://127.0.0.1` or `http://localhost` URLs; HTTPS or remote hosts or embedded credentials are rejected). That path also enables `forceDevUpdateConfig` only inside that explicit test mode and disables background timer (`KIMI_BOT_DISABLE_AUTO_UPDATE_TIMER=1` supported for deterministic tests).
 - **No GitHub PAT/token is ever shipped in client bundles, JS, or `app-update.yml`.** Credentials for publishing exist only in GitHub Actions secrets during CI. Consequently:
-  - When the repository becomes **public**, standard `https://github.com/Mohammad-Alipour/kimi-bot/releases` downloads (via `electron-updater`'s public GitHub provider) work without any client token.
+  - When the repository becomes **public**, standard `https://github.com/Mohammad-Alipour/kimia/releases` downloads (via `electron-updater`'s public GitHub provider) work without any client token.
   - While the repository stays **private**, public GitHub release asset URLs return 404 to anonymous clients. electron-updater's private-repo mode requires a user-supplied `GH_TOKEN` — which we deliberately do **not** distribute to general users. Until the repo is public, in-app GitHub checks cleanly surface the "release feed not available" state and point to manual download.
 
 ## Release pipeline (`.github/workflows/release.yml`)

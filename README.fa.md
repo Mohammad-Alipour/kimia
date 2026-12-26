@@ -9,8 +9,8 @@
 
   **Your personal AI workspace** · Powered by Kimi Code
 
-  [![CI](https://github.com/Mohammad-Alipour/kimi-bot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mohammad-Alipour/kimi-bot/actions/workflows/ci.yml)
-  [![Latest Release](https://img.shields.io/github/v/release/Mohammad-Alipour/kimi-bot)](https://github.com/Mohammad-Alipour/kimi-bot/releases/latest)
+  [![CI](https://github.com/Mohammad-Alipour/kimia/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mohammad-Alipour/kimia/actions/workflows/ci.yml)
+  [![Latest Release](https://img.shields.io/github/v/release/Mohammad-Alipour/kimia)](https://github.com/Mohammad-Alipour/kimia/releases/latest)
 
   [English](README.md) · فارسی
 </div>
@@ -44,7 +44,7 @@ Kimia یک فضای کاری دسکتاپ محلی (local-first) برای مک �
 
 ### دانلود آخرین نسخه (Download Latest Release)
 
-پس از انتشار یک Release امضاشده، فایل **`Kimia-<version>-arm64.dmg`** را از **[آخرین Release در GitHub](https://github.com/Mohammad-Alipour/kimi-bot/releases/latest)** دانلود کنید و هش SHA-256 آن را با فایل `SHA256SUMS.txt` تطبیق دهید:
+پس از انتشار یک Release امضاشده، فایل **`Kimia-<version>-arm64.dmg`** را از **[آخرین Release در GitHub](https://github.com/Mohammad-Alipour/kimia/releases/latest)** دانلود کنید و هش SHA-256 آن را با فایل `SHA256SUMS.txt` تطبیق دهید:
 
 </div>
 
@@ -87,7 +87,7 @@ kimi login
 </div>
 
 ```bash
-git clone https://github.com/Mohammad-Alipour/kimi-bot.git
+git clone https://github.com/Mohammad-Alipour/kimia.git
 cd kimi-bot
 npm ci --no-audit --no-fund
 
@@ -177,7 +177,7 @@ npm run verify:dist
 
 ## گزارش باگ و مشارکت
 
-پس از Public شدن مخزن، برای گزارش باگ از [فرم Bug report](https://github.com/Mohammad-Alipour/kimi-bot/issues/new?template=bug_report.yml) و برای پیشنهاد قابلیت از [فرم Feature request](https://github.com/Mohammad-Alipour/kimi-bot/issues/new?template=feature_request.yml) استفاده کنید. **آسیب‌پذیری‌های امنیتی را در issue عمومی ننویسید** و از مسیرهای امن ذکرشده در [SECURITY.md](SECURITY.md) ارسال کنید.
+پس از Public شدن مخزن، برای گزارش باگ از [فرم Bug report](https://github.com/Mohammad-Alipour/kimia/issues/new?template=bug_report.yml) و برای پیشنهاد قابلیت از [فرم Feature request](https://github.com/Mohammad-Alipour/kimia/issues/new?template=feature_request.yml) استفاده کنید. **آسیب‌پذیری‌های امنیتی را در issue عمومی ننویسید** و از مسیرهای امن ذکرشده در [SECURITY.md](SECURITY.md) ارسال کنید.
 
 ## مجوز (License)
 

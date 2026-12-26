@@ -8,7 +8,7 @@ Nothing below that is marked **owner decision / blocked** has been executed. Vis
 
 ## 1. GitHub repository configuration (observed API results)
 
-Target repository: `Mohammad-Alipour/kimi-bot` — **currently `private: true`** (`visibility: "private"`), default branch `main`, owner `Mohammad-Alipour`.
+Target repository: `Mohammad-Alipour/kimia` — **currently `private: true`** (`visibility: "private"`), default branch `main`, owner `Mohammad-Alipour`.
 
 | Setting | Result observed from GitHub API / CLI |
 |---|---|
@@ -52,10 +52,10 @@ Owner confirmed display name **`Kimia`**, which is implemented and not re-asked.
 - Before heavy public/commercial marketing, consider a formal trademark search in Nice **Classes 9 and 42** in your target countries (USPTO / EUIPO / local IP counsel), especially given `kimia.ai` in AI software.
 - Always keep clear non-affiliation wording: "Independent project. Powered by Kimi Code. Not affiliated with, sponsored by or endorsed by Moonshot AI." Avoid naming bots or the app logo as "Kimi", never use the Kimi/Moonshot logo as your mark, and never imply endorsement.
 
-### Repository name decision (optional owner choice — NOT changed)
-- **Current:** `Mohammad-Alipour/kimi-bot` — intentionally unchanged.
-- **Recommendation:** keep `Mohammad-Alipour/kimi-bot` for now. Keeping it avoids invalidating existing PR/issue links, git remotes, local clones, CI badge URLs and `app-update.yml` repository coordinates (`publish.repo: kimi-bot`).
-- **If owner prefers `Mohammad-Alipour/kimia` later:** GitHub's repository rename automatically redirects old web and `git clone` URLs, but `electron-builder` GitHub publish config (`electron-builder.yml` and `electron-builder.signed.yml` `publish.repo`) must be updated to the new repo name and committed **before** building/tagging any release that relies on GitHub updater. Never rename via script without explicit owner instruction.
+### Repository name note (changed externally by owner during session)
+- At branch creation the repository was `Mohammad-Alipour/kimi-bot`. During this session GitHub API observed `full_name: "Mohammad-Alipour/kimia"` (`https://github.com/Mohammad-Alipour/kimia`) — **the repository was renamed by the owner externally on GitHub** (this agent never called any rename API or changed repository names). Old GitHub URLs (`.../kimi-bot`) continue to redirect to `.../kimia`.
+- To match the canonical repository name, `publish.repo` in `electron-builder.yml` and `electron-builder.signed.yml`, `KIMIA_RELEASES_URL` / `isTrustedReleasePageUrl` in `update-policy.ts`, README badges/links and guide links were updated to `Mohammad-Alipour/kimia`.
+- Internal compatibility identifiers remain **unchanged**: npm `package.json` `name` is still `kimi-bot`, `appId` remains `ai.kimibot.desktop`, data directory remains `~/Library/Application Support/KimiBot`, SQLite filename remains `kimi-bot.sqlite`, and Keychain service remains `Kimi Bot Safe Storage`. (Local git `origin` URL was also pointed at `.../kimia.git` for direct fetches.)
 
 ## 3. Security audit for going public (source, git history, assets, artifacts)
 
