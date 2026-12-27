@@ -23,37 +23,77 @@ fs.writeFileSync(path.join(workspace, 'README.md'), '# E2E Fixture Workspace\n')
 run(workspace, ['add', '.']);
 run(workspace, ['commit', '-m', 'init']);
 
-let feedScenario = 'higher';
-const fakeSha512 = crypto.createHash('sha512').update('kimia-test-payload').digest('base64');
+let feedScenario = 'bad-signature';
+const e2eUntrustedKeys = crypto.generateKeyPairSync('ed25519');
+const e2eDummyZip = Buffer.from('KIMIA_E2E_DUMMY_ZIP_PAYLOAD_NOT_A_REAL_UPDATE');
+let currentManifestBytes = Buffer.alloc(0);
+let currentSig = '';
 let serverClickHits = 0;
 let serverInputHits = 0;
 let serverChangeHits = 0;
 const server = http.createServer((req, res) => {
   const url = req.url || '/';
   const pathname = url.split('?')[0];
-  if (pathname.startsWith('/feed/')) {
+  if (pathname.startsWith('/test-feed/')) {
     if (feedScenario === 'offline') {
       req.socket.destroy();
       return;
     }
-    if (feedScenario === 'corrupt') {
-      res.writeHead(200, { 'Content-Type': 'text/yaml' });
-      res.end('version: [unclosed\n  bad yaml: {{{');
+    const version = feedScenario === 'downgrade' ? '0.1.0' : '0.9.0';
+    const sha256 = crypto.createHash('sha256').update(e2eDummyZip).digest('hex');
+    const manifest = {
+      schemaVersion: 1,
+      product: 'Kimia',
+      appId: 'ai.kimibot.desktop',
+      version,
+      channel: 'stable',
+      platform: 'darwin',
+      publishedAt: new Date().toISOString(),
+      releaseNotes: '<script>window.__xssPwned=true</script><h2>Security</h2> Signed release notes',
+      assets: [
+        { platform: 'darwin', arch: 'arm64', format: 'zip', fileName: `Kimia-${version}-arm64.zip`, sizeBytes: e2eDummyZip.length, sha256 },
+        { platform: 'darwin', arch: 'x64', format: 'zip', fileName: `Kimia-${version}-x64.zip`, sizeBytes: e2eDummyZip.length, sha256 },
+      ],
+    };
+    currentManifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
+    currentSig = feedScenario === 'unsigned'
+      ? 'invalid-signature'
+      : crypto.sign(null, currentManifestBytes, e2eUntrustedKeys.privateKey).toString('base64');
+
+    if (pathname === '/test-feed/release') {
+      const fileAssets = feedScenario === 'missing-manifest' ? [] : [
+        { name: 'kimia-release.json', browser_download_url: `http://127.0.0.1:${port}/test-feed/asset/kimia-release.json`, size: currentManifestBytes.length },
+        { name: 'kimia-release.json.sig', browser_download_url: `http://127.0.0.1:${port}/test-feed/asset/kimia-release.json.sig`, size: Buffer.byteLength(currentSig) },
+      ];
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        tag_name: `v${version}`,
+        name: `Kimia ${version}`,
+        draft: false,
+        prerelease: false,
+        published_at: manifest.publishedAt,
+        body: manifest.releaseNotes,
+        html_url: `https://github.com/Mohammad-Alipour/kimia/releases/tag/v${version}`,
+        assets: [
+          ...fileAssets,
+          { name: `Kimia-${version}-arm64.zip`, browser_download_url: `http://127.0.0.1:${port}/test-feed/asset/Kimia-${version}-arm64.zip`, size: e2eDummyZip.length, digest: `sha256:${sha256}` },
+          { name: `Kimia-${version}-x64.zip`, browser_download_url: `http://127.0.0.1:${port}/test-feed/asset/Kimia-${version}-x64.zip`, size: e2eDummyZip.length, digest: `sha256:${sha256}` },
+        ],
+      }));
       return;
     }
-    const version = feedScenario === 'same' ? '0.2.0' : feedScenario === 'older' ? '0.1.0' : '0.9.0';
-    res.writeHead(200, { 'Content-Type': 'text/yaml' });
-    res.end(`version: ${version}
-releaseNotes: |
-  <script>window.__xssPwned=true</script>
-  <h2>Security &amp; icon improvements</h2>
-files:
-  - url: Kimia-${version}-arm64.zip
-    sha512: ${fakeSha512}
-    size: 123456
-path: Kimia-${version}-arm64.zip
-sha512: ${fakeSha512}
-`);
+    if (pathname === '/test-feed/asset/kimia-release.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(currentManifestBytes);
+      return;
+    }
+    if (pathname === '/test-feed/asset/kimia-release.json.sig') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end(currentSig);
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/zip' });
+    res.end(e2eDummyZip);
     return;
   }
   if (url.startsWith('/hit/')) {
@@ -133,7 +173,7 @@ async function launchApp() {
       KIMI_BOT_KIMI_PATH: fakeCli,
       KIMI_BOT_DISABLE_SINGLE_INSTANCE: '1',
       KIMI_BOT_TEST_UPDATER: '1',
-      KIMI_TEST_FEED_URL: `http://127.0.0.1:${port}/feed`,
+      KIMI_TEST_RELEASE_FEED_URL: `http://127.0.0.1:${port}/test-feed`,
       KIMI_BOT_DISABLE_AUTO_UPDATE_TIMER: '1',
       NODE_OPTIONS: '--dns-result-order=ipv4first',
     },
@@ -836,50 +876,67 @@ try {
     await invoke('appIconSet', { mode: 'dark' });
   });
 
-  await step('29 Real electron-updater feed over local HTTP detects only newer SemVer, strips HTML notes, handles offline/corrupt YAML and blocks install when not ready', async () => {
+  await step('29 Custom updater rejects untrusted/wrong-key Ed25519 signatures before parsing notes, handles missing manifest and offline errors and blocks install when not ready', async () => {
     await closeOverlays();
     await openAccountNav('open-settings-item', 'overlay-settings');
     await page.click('.tab-btn:has-text("About")');
     await page.waitForSelector('[data-testid="updates-card"]');
     assert((await page.locator('[data-testid="about-product-name"]').innerText()).includes('Kimia'), 'About tab shows Kimia brand');
 
-    feedScenario = 'higher';
+    feedScenario = 'bad-signature';
     await page.click('[data-testid="updates-check-btn"]');
-    await page.waitForFunction(() => document.querySelector('[data-testid="updates-status-banner"]')?.textContent?.includes('0.9.0'), { timeout: 15000 });
-    const notes = await page.locator('[data-testid="updates-release-notes"]').innerText();
-    assert(notes.includes('Security & icon improvements'), `release notes text rendered: ${notes}`);
-    assert((await page.locator('[data-testid="updates-release-notes"] script').count()) === 0, 'no script element inserted');
-    assert((await page.evaluate(() => window.__xssPwned)) !== true, 'release notes script never executed');
-    await page.waitForSelector('[data-testid="sidebar-update-pill"]');
-    await page.screenshot({ path: path.join(evidenceDir, 'ui-13-updates-available.png') });
+    await page.waitForFunction(() => document.querySelector('[data-testid="updates-status-banner"]')?.textContent?.toLowerCase().includes('signature') || document.querySelector('[data-testid="updates-card"]')?.textContent?.toLowerCase().includes('signature'), { timeout: 15000 });
+    const badSigState = await invoke('updatesGetState');
+    assert(badSigState.status === 'error' && /signature/i.test(badSigState.lastError || ''), `wrong-key signature rejected: ${badSigState.lastError}`);
+    assert((await page.locator('[data-testid="updates-release-notes"]').count()) === 0, 'untrusted release notes from invalid signature never rendered');
+    assert((await page.evaluate(() => window.__xssPwned)) !== true, 'no script execution from rejected manifest');
+    await page.screenshot({ path: path.join(evidenceDir, 'ui-13-updates-untrusted-rejected.png') });
 
-    feedScenario = 'same';
-    const sameRes = await invoke('updatesCheck', { manual: true });
-    assert(sameRes.status === 'not-available', `equal version not offered: ${sameRes.status}`);
+    feedScenario = 'unsigned';
+    const unsignedRes = await invoke('updatesCheck', { manual: true });
+    assert(unsignedRes.status === 'error' && /signature/i.test(unsignedRes.lastError || ''), `unsigned manifest rejected: ${unsignedRes.lastError}`);
 
-    feedScenario = 'older';
-    const olderRes = await invoke('updatesCheck', { manual: true });
-    assert(olderRes.status === 'not-available', `older version not offered: ${olderRes.status}`);
-
-    feedScenario = 'corrupt';
-    const corruptRes = await invoke('updatesCheck', { manual: true });
-    assert(corruptRes.status === 'error' && corruptRes.lastError, `corrupt metadata produced error state: ${corruptRes.status}`);
+    feedScenario = 'missing-manifest';
+    const missingRes = await invoke('updatesCheck', { manual: true });
+    assert(missingRes.status === 'error' && /manifest/i.test(missingRes.lastError || ''), `release without signed manifest rejected: ${missingRes.lastError}`);
 
     feedScenario = 'offline';
     const offlineRes = await invoke('updatesCheck', { manual: true });
     assert(offlineRes.status === 'error' && /internet|reach|server/i.test(offlineRes.lastError || ''), `offline error message understandable: ${offlineRes.lastError}`);
 
     const notReadyInstall = await invoke('updatesRestartAndInstall');
-    assert(notReadyInstall.ok === false && notReadyInstall.code === 'UPDATE_NOT_DOWNLOADED', `install refused when nothing downloaded: ${JSON.stringify(notReadyInstall)}`);
+    assert(notReadyInstall.ok === false && ['UPDATE_NOT_DOWNLOADED', 'GUIDED_INSTALL_UNAVAILABLE'].includes(notReadyInstall.code), `install refused when nothing staged: ${JSON.stringify(notReadyInstall)}`);
     assert((await page.locator('[data-testid="app-shell"]').count()) === 1, 'app never quit during blocked install check');
+  });
 
-    feedScenario = 'same';
+  await step('30 Persian language and full RTL layout with Dark and Light themes (minimum 1024px width without overflow) plus English LTR restoration', async () => {
     await closeOverlays();
-    await page.click('[data-testid="sidebar-update-later"]').catch(() => undefined);
+    await openAccountNav('open-settings-item', 'overlay-settings');
+    await invoke('settingsUpdate', { patch: { language: 'fa', theme: 'dark' } });
+    await page.click('.tab-btn:has-text("درباره و آپدیت")');
+    await page.waitForTimeout(400);
+    const darkRtl = await page.evaluate(() => ({ dir: document.documentElement.getAttribute('dir'), lang: document.documentElement.getAttribute('lang') }));
+    assert(darkRtl.dir === 'rtl' && darkRtl.lang === 'fa', `RTL attributes applied: ${JSON.stringify(darkRtl)}`);
+    assert((await page.locator('[data-testid="updates-check-btn"]').innerText()).includes('بررسی'), 'Persian button label rendered');
+    await page.screenshot({ path: path.join(evidenceDir, 'ui-14-fa-rtl-dark.png') });
+
+    await invoke('settingsUpdate', { patch: { theme: 'light' } });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 720));
+    await page.waitForTimeout(500);
+    const layout = await page.evaluate(() => ({ dir: document.documentElement.getAttribute('dir'), theme: document.documentElement.getAttribute('data-theme'), scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth }));
+    assert(layout.dir === 'rtl' && layout.theme === 'light', `RTL + light theme active: ${JSON.stringify(layout)}`);
+    assert(layout.scrollW <= layout.innerW + 2, `no horizontal overflow in RTL light 1024px: ${JSON.stringify(layout)}`);
+    await page.screenshot({ path: path.join(evidenceDir, 'ui-15-fa-rtl-light-1024.png') });
+
+    await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+    await page.waitForTimeout(400);
+    assert((await page.evaluate(() => document.documentElement.getAttribute('dir'))) === 'ltr', 'restored English LTR');
+    await closeOverlays();
   });
 
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));
-  record('30 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
+  record('31 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
 } catch (err) {
   record('E2E fatal harness error', 'FAIL', (err && err.stack ? err.stack : String(err)).slice(0, 600));
 } finally {

@@ -1,11 +1,12 @@
-# Installation and Setup (macOS Apple Silicon)
+# Installation and Setup (macOS — Apple Silicon and Intel)
 
 Language: **English** · [فارسی](fa/installation.md) · Back to [README](../../README.md)
 
 ## Supported system
 
-- **Hardware/OS:** Mac with Apple Silicon (`arm64`). Verified on macOS 27.2 (Apple M4 Pro) and GitHub-hosted `macos-26` arm64 runners.
-- **Not supported today:** Intel Macs, Windows, Linux. No builds or tests are run for those platforms and they are not claimed as supported.
+- **Hardware/OS:** macOS with **Apple Silicon (`arm64`)** or **Intel (`x86_64` / `x64`)**. Separate DMG and ZIP builds are produced for both architectures. Verified natively on macOS 27.2.1 (Apple M4 Pro, `arm64`).
+- **Intel (`x64`) test status (honest):** `x64` DMG/ZIP packages are built, separately verified for exact `x86_64` binary slice (`lipo`) in executable and universal helpers, bundle id, Ad-hoc signature and icons. **Running the `x64` binary on physical Intel hardware was not tested here**, and Rosetta 2 is not installed on the verification Mac (it was not installed via `sudo` to keep the system untouched). Intel users should report any issue via GitHub Issues once public.
+- **Not supported today:** Windows and Linux.
 - **Engine:** Official Kimi Code CLI **2.x** (verified with `2.11.0`, ACP SDK `1.9.0`). Kimia does not bundle, download silently, or modify the CLI.
 
 ## 1. Install and authenticate Kimi Code CLI
@@ -23,24 +24,48 @@ Kimia checks standard binary locations automatically (`~/.kimi-code/bin/kimi`, `
 
 ## 2. Install Kimia from a GitHub Release DMG (once a release is published)
 
-1. Open the repository's [latest release page](https://github.com/Mohammad-Alipour/kimia/releases/latest). Note: until the repository and a signed release are made public by the owner, this URL only works for authorized collaborators and no public stable release exists yet.
-2. Download `Kimia-<version>-arm64.dmg` and `SHA256SUMS.txt`.
+1. Open the repository's [latest release page](https://github.com/Mohammad-Alipour/kimia/releases/latest). Note: until the repository and a release are made public by the owner, this URL only works for authorized collaborators and no public stable release exists yet.
+2. Download the DMG matching your Mac chip and `SHA256SUMS.txt` (plus `kimia-release.json` and `kimia-release.json.sig` if you want to verify the signed manifest):
+   - Apple Silicon (`uname -m` → `arm64`): `Kimia-<version>-arm64.dmg`
+   - Intel (`uname -m` → `x86_64`): `Kimia-<version>-x64.dmg`
 3. Verify checksum and architecture:
 
    ```bash
-   shasum -a 256 Kimia-0.2.0-arm64.dmg
-   grep "Kimia-0.2.0-arm64.dmg" SHA256SUMS.txt
+   uname -m
+   shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+   ```
+
+   Optional verification of the Ed25519-signed release manifest using the public key shipped in source (`resources/keys/release-ed25519-public.pem`):
+   ```bash
+   openssl base64 -d -in kimia-release.json.sig -out /tmp/kimia-release.sig
+   openssl pkeyutl -verify -pubin -inkey resources/keys/release-ed25519-public.pem -rawin -in kimia-release.json -sigfile /tmp/kimia-release.sig
    ```
 
 4. Open the DMG and drag **`Kimia.app`** into **`/Applications`** (or `~/Applications`). The DMG volume title is `Kimia <version>` and shows a drag-to-Applications shortcut.
-5. Launch **Kimia** from Finder/Launchpad. On a signed, notarized release Gatekeeper verifies the Developer ID signature and notarization ticket normally.
-   - **Never** disable Gatekeeper globally or strip quarantine via `xattr` to force-run an unsigned third-party build.
-   - An unsigned development build is only intended when *you* built it locally from source (below).
+5. Launch **Kimia** from Finder/Launchpad. Release builds are **Ad-hoc signed without a paid Apple Developer ID** so macOS may not open them on the first try after download:
+   - Standard macOS flow (**Gatekeeper stays enabled globally**):
+     1. Try to open Kimia once (Gatekeeper shows a *"Not Opened"* notice with **Done**).
+     2. Open **System Settings → Privacy & Security** and scroll down to the **Security** section.
+     3. Click **Open Anyway** next to the Kimia entry, confirm with Touch ID or your Mac password, then click **Open**.
+   - **Never** disable Gatekeeper globally (`sudo spctl --master-disable`), never run `xattr -dr com.apple.quarantine` / `xattr -cr` on downloaded bundles, and never disable SIP. Kimia never performs any of those actions. Only use Open Anyway on a release you have verified via SHA-256 (and the signed manifest) and downloaded from the official repository Releases page.
 6. Open **Settings → Engine** in Kimia: confirm `Kimi Code CLI Engine` shows `authenticated` and a version, or click **Sign in with official Kimi** (opens a terminal view running `kimi login` and re-checks auth automatically).
 
-## 3. Build from source (development / personal local use)
+## 3. Homebrew installation (prepared — NOT yet operational remotely)
 
-Prerequisites: Node.js `>= 24.15`, npm 11, Xcode Command Line Tools (`xcode-select --install`).
+The tap and Cask are prepared in `packaging/homebrew-tap/`, and real local `brew install --cask` / `brew upgrade --cask` were verified with a temporary local tap and real Caskroom links (see `docs/validation/homebrew-local-evidence.json`).
+
+**Until the owner publishes a public `Mohammad-Alipour/homebrew-tap` repository and a public GitHub Release, the following command is NOT operational and should not be used yet:**
+
+```bash
+# NOT YET OPERATIONAL (pending public tap repo and public release by owner):
+brew install --cask mohammad-alipour/tap/kimia
+```
+
+Homebrew-managed installs are detected by Kimia (including custom `--appdir` Caskroom symlinks) and update via Homebrew (`brew upgrade --cask mohammad-alipour/tap/kimia`) rather than Kimia's internal in-place replacement — avoiding conflicts. Because Homebrew applies `com.apple.quarantine` to casks, first launch of a Homebrew-installed Ad-hoc app may also require the standard **Open Anyway** step above. See [Homebrew tap README](../../packaging/homebrew-tap/README.md).
+
+## 4. Build from source (development / personal local use)
+
+Prerequisites: Node.js `>= 24.15`, npm 11, Xcode Command Line Tools (`xcode-select --install` — provides `swiftc`, `sips`, `iconutil`, `codesign`).
 
 ```bash
 git clone https://github.com/Mohammad-Alipour/kimia.git
@@ -55,34 +80,37 @@ npm run build
 npm start
 ```
 
-To build and install a local **unsigned development** bundle into `~/Applications/Kimia.app`:
+Build Ad-hoc signed release packages locally and verify/install into `~/Applications/Kimia.app`:
 
 ```bash
-npm run dist          # builds DMG + updater ZIP into release/ (unsigned, --publish never)
-npm run verify:dist   # checks arm64, bundle id, icons, app-update.yml and launches via LaunchServices
+npm run dist            # arm64 DMG + ZIP (Ad-hoc signed via scripts/after-pack.cjs)
+npm run dist:x64        # x64 (Intel) DMG + ZIP (Ad-hoc signed)
+npm run dist:both       # both architectures DMG + ZIP
+npm run verify:dist     # verifies arm64 arch, bundle id, codesign, icons, installs & launches
+npm run verify:dist:x64 # read-only verification of x64 DMG/ZIP and exact x86_64 arch
 ```
 
-Because local `npm run dist` builds are unsigned, macOS will show a Gatekeeper prompt if they were quarantined on download — for a locally built bundle you created yourself, open it via Finder **right-click → Open** the first time if macOS asks. Never apply this advice to builds downloaded from unverified sources.
+`npm run dist` uses `identity: null` in `electron-builder.yml`, then `scripts/after-pack.cjs` applies free local **Ad-hoc** signing (`codesign --force --deep --sign - --identifier ai.kimibot.desktop`) and verifies `codesign --verify --deep --strict` before DMG/ZIP creation. Nothing is uploaded (`--publish never`) and no Apple certificate is needed. Locally built bundles you create yourself are not browser-quarantined and run normally; do not apply self-signed/Ad-hoc trust blindly to bundles from strangers.
 
-## 4. Where Kimia stores data
+## 5. Where Kimia stores data
 
 - Default data directory: `~/Library/Application Support/KimiBot` (deliberately **unchanged** from Kimi Bot `0.1.x`; directory permissions `0700`).
 - Main database: `~/Library/Application Support/KimiBot/kimi-bot.sqlite` (WAL mode).
-- Pre-migration backups: `~/Library/Application Support/KimiBot/backups/pre-migrate-*.sqlite` (only written when an existing DB needs schema migration; mode `0600`; latest 5 kept).
-- In-app backups: created via Settings → Data & Backup → **Create SQLite backup** (also in default backups folder).
+- Pre-migration backups: `~/Library/Application Support/KimiBot/backups/pre-migrate-*.sqlite` (mode `0600`; latest 5 kept).
+- Pre-update safety backups and updater downloads: `~/Library/Application Support/KimiBot/backups/` and `.../updates/downloads/` (inside the data dir, mode `0700`).
 - Browser session partitions: inside the Electron `userData` directory above.
-- `KIMI_BOT_DATA_DIR=/custom/path` environment variable overrides the data directory (used by automated tests; leave unset for normal use).
+- `KIMI_BOT_DATA_DIR=/custom/path` (or `--kimia-data-dir=/custom/path`) overrides the data directory; guided install preserves this custom path when relaunching.
 
-## 5. Upgrading from `Kimi Bot.app` to `Kimia.app`
+## 6. Upgrading from `Kimi Bot.app` (`0.1.x`) or older `Kimia` (`0.2.x`)
 
-- Close the old `Kimi Bot` app completely (including background tray mode).
-- Install `Kimia.app` into `/Applications` (or `~/Applications`).
-- Remove or archive the old `Kimi Bot.app` so two bundles do not both register with LaunchServices or run concurrently against the same SQLite database.
-- Launch `Kimia.app`: projects, agents, conversations, drafts, tasks, settings and encrypted MCP secrets load from the existing `KimiBot` directory.
+- Close the old app completely (including background tray mode).
+- Install new `Kimia.app` into `/Applications` (or `~/Applications`), replacing the old `Kimi Bot.app` (remove or archive the old `Kimi Bot.app` so two bundles do not run concurrently against the same SQLite database).
+- `bundle id` (`ai.kimibot.desktop`), data directory (`~/Library/Application Support/KimiBot`), SQLite file and Keychain service (`Kimi Bot Safe Storage`) stay unchanged — projects, agents, conversations, drafts, tasks, settings and encrypted MCP secrets load from the existing `KimiBot` directory.
+- In-app updater users on `0.3.0+` can use Settings → About → Updates; see [Release & Update guide](release-update.md) for security verification, backups and automatic rollback.
 
-## 6. Uninstalling
+## 7. Uninstalling
 
 1. Quit Kimia and disable Launch at login if enabled (Settings → General).
-2. Drag `Kimia.app` to Trash.
+2. Drag `Kimia.app` to Trash (or for a Homebrew-installed cask, run `brew uninstall --cask mohammad-alipour/tap/kimia` once tap is public).
 3. Optional (removes your local chats/settings — back up first if you want them): remove `~/Library/Application Support/KimiBot`.
 4. Removing `kimi` itself or `~/.kimi-code` is separate and managed by the official Kimi Code CLI, not Kimia.

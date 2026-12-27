@@ -9,7 +9,8 @@ Language: **English** · Back to [README](../../README.md) · Deep specs: [docs/
 │  index.ts (lifecycle, menus, tray, Dock icon, safeStorage key pin)                    │
 │  ipc.ts ('kb:invoke' → sender/frame/origin check → Zod IPC_CONTRACT → dispatch)       │
 │  browser.ts (sandboxed WebContentsView tabs, leases, browser policy + approval gates) │
-│  updater.ts (electron-updater wrapper, real progress, install guard, backup)          │
+│  updater.ts (custom GitHub updater: Ed25519 manifest, SHA-256, maintenance guard)     │
+│  update-zip.ts (safe ZIP pre-check)   update-installer.ts (guided swap + rollback)    │
 │  app-icon.ts (DockIconController on nativeTheme)   secrets.ts (safeStorage cipher)    │
 └───────────────┬───────────────────────────────────────────────┬──────────────────────┘
                 │ Orchestrator (in-process, single business owner)│ contextBridge
@@ -32,7 +33,7 @@ Native Swift helpers: resources/native/kb-pty (PTY), kb-cu-helper (target-locked
 - Pure TypeScript + `zod` only (no Electron, no Node `fs`).
 - Domain schemas (`Agent`, `Project`, `Conversation`, `Task`, `Approval`, `McpServerDef`, `AppSettings` etc.) in `schemas.ts`.
 - `IPC_CONTRACT` map in `ipc.ts`: every renderer-invokable method has a `req` Zod schema. Adding an IPC method requires adding it to `IPC_CONTRACT`, handling it in `apps/desktop/src/main/ipc.ts` `switch (channel)` and calling `api('<name>', payload)` from renderer.
-- Pure update/icon policy helpers in `update-policy.ts` (`resolveEffectiveIconMode`, `sanitizeReleaseNotes`, `evaluateInstallGuard`, `isAllowedLoopbackFeedUrl`, `isTrustedReleasePageUrl`, `friendlyUpdateError`) so both main and unit tests share exact policy logic.
+- Pure update/icon policy helpers in `update-policy.ts` (`resolveEffectiveIconMode`, `sanitizeReleaseNotes`, `evaluateInstallGuard`, `isAllowedLoopbackFeedUrl`, `isTrustedReleasePageUrl`, `friendlyUpdateError`, `isHomebrewCaskroomPath`, `isHomebrewManagedBundlePath`, `evaluateDiskSpace`) and `release-manifest.ts` (`ReleaseManifestSchema` and embedded `TRUSTED_RELEASE_PUBLIC_KEY_PEM` — browser-safe, no `node:crypto`) so main, renderer and unit tests share exact policy logic.
 
 ### `packages/storage`
 - `node:sqlite` `DatabaseSync` (`packages/storage/src/db.ts`) — chosen over native `better-sqlite3` to avoid Electron/Node ABI rebuilds (documented in `docs/decisions/0001-toolchain-and-sqlite.md`).
@@ -60,7 +61,9 @@ Native Swift helpers: resources/native/kb-pty (PTY), kb-cu-helper (target-locked
 - `index.ts`: explicit `userData` path (`~/Library/Application Support/KimiBot`), `prepareSecretStorageKey()` warm-up before `app.setName('Kimia')`, native application menu, tray background mode, quit confirmation when active work exists, `DockIconController` and `AppUpdateManager` wiring, strict `BrowserWindow` webPreferences, single-instance lock (`KIMI_BOT_DISABLE_SINGLE_INSTANCE` for parallel tests).
 - `ipc.ts`: single `kb:invoke` dispatcher with sender/origin verification and Zod validation. Side effects such as `shell.openExternal`, native dialogs and `app.relaunch()` live here (never in renderer).
 - `browser.ts`: `WebContentsView` tab lifecycle with persistent partition per browser profile, bounds sync with renderer placeholder, tab leases, workflow recording, and gateway bridge for agent browser tools enforcing exact approval digests.
-- `updater.ts`: `AppUpdateManager` wrapping `electron-updater` singleton `autoUpdater` (`import electronUpdater from 'electron-updater'` default-interop destructure). Externalized in esbuild and packed via `package.json` `dependencies` so its CJS modules load normally from `app.asar`.
+- `updater.ts`: `AppUpdateManager` — custom GitHub Releases updater (replaces `electron-updater`). Fetches stable (`/releases/latest`) or beta (`/releases?per_page=30`) metadata, downloads `kimia-release.json` + `.sig`, verifies Ed25519 signature on raw bytes via `packages/core/src/release-crypto.ts` before Zod parsing, enforces HTTPS host/redirect allowlist, strict SemVer (`semver.gt` — bundled pure-JS dependency) and `process.arch` asset matching, streams ZIP to `<dataDir>/updates/downloads/` with streaming SHA-256, disk-space preflight (`evaluateDiskSpace`), 30s stall timeout, up to 2 transient socket retries and `AbortController` cancel. After `update-zip.ts` safe extraction and `validateMacAppBundle` (bundle id, version, `lipo` arch, `codesign --verify --deep --strict`), enters `downloaded`. Install path activates orchestrator maintenance gate (blocking new jobs/messages/tasks before side effects), runs online SQLite backup, re-validates bundle and active work after async steps, spawns `update-installer.ts` helper and triggers graceful `prepareQuitForInstall` after returning IPC response.
+- `update-zip.ts`: `yauzl` entry pre-validation (no `..`/absolute/drive/backslash/NUL paths, entry count/size caps, symlink target containment, no special files), file-first then symlink extraction via `original-fs` (avoids Electron's `fs` asar write hook on `app.asar`), and `validateMacAppBundle` using `PlistBuddy`, `lipo` and `codesign`.
+- `update-installer.ts`: builds the fixed shell helper script (validated fixed args only, never appends user-supplied flags) and `readAndConsumeInstallResult` one-time post-restart result reader. Helper waits up to 120 s for old PID without killing, keeps sibling `.Kimia-backup-<pid>.app` and restores it on post-swap `codesign`/version failure.
 - `app-icon.ts`: resolves `dark`/`light`/`system` against `nativeTheme.shouldUseDarkColors`, loads `resources/icons/icon-<effective>.png` via `nativeImage`, calls `app.dock.setIcon`, listens to `nativeTheme` `'updated'`, and pushes `kb:icon-state` to renderer so UI labels/previews stay in sync.
 - `secrets.ts`: Electron `safeStorage` `SecretCipher` implementation and Keychain warm-up pin.
 

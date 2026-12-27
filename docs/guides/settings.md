@@ -58,17 +58,27 @@ Behavior and guarantees:
 - **Export sanitized diagnostics** creates a `.tar.gz` bundle in the data folder with logs/config metadata stripped of secrets and opens its containing folder.
 - **Backups & restore:** each listed backup offers **Dry-run & restore…** which runs `appDryRunRestore` integrity/schema checks and shows a report modal before enabling **Restore & restart app** (which restores the database file and relaunches Electron after ~800 ms).
 
+## Interface language
+
+- **Settings → General → Appearance → Language** (`data-testid="language-select"`): **English** (default) or **فارسی (Persian)**. Switching to Persian sets `dir="rtl"` and `lang="fa"` on `<html>` and translates settings navigation/headings, Appearance, General, About, Updates card and update actions; switching back restores `dir="ltr"`. Code blocks, monospace paths and version numbers stay LTR (`dir="ltr"` CSS rule on `.mono` / `.pre-box`) in RTL mode.
+
 ## About tab (and Settings → About / Updates)
 
-- **Brand card:** Kimia logo, name and version (`Kimia 0.2.0`), tagline `Your personal AI workspace · Powered by Kimi Code`, non-affiliation notice, database schema version and third-party notices.
-- **Updates card:**
-  - Signing status badge: `Developer ID signed` (green) vs `Unsigned dev build` (amber) vs `Signature: dev/unpacked`.
-  - Installed version and **Last checked** timestamp.
+- **Brand card:** Kimia logo, name and version (`Kimia 0.3.0`), tagline `Your personal AI workspace · Powered by Kimi Code`, non-affiliation notice, database schema version and third-party notices (Electron, ACP SDK Apache-2.0, semver, yauzl — `electron-updater` removed).
+- **Updates card (`data-testid="updates-card"`):**
+  - Badges: CPU architecture (`arm64` or `x64`) and install mode (`Guided in-app install` / `Homebrew-managed` / manual DMG).
+  - **Current Version**, **Last checked** timestamp, and **Update Channel** selector (`Stable` / `Beta` — `betaUpdates`).
   - Toggles:
-    - `Check automatically after launch and every 4 hours` (`autoCheckUpdates`, default `true`)
-    - `Automatically download available updates` (`autoDownloadUpdates`, default `false`; install still requires user click + confirmation)
-    - `Beta channel` (`betaUpdates`, default `false`; opt-in pre-releases, downgrade disabled)
-  - Status banner with real state: `idle`, `checking`, `available`, `not-available`, `downloading` (real `electron-updater` progress bar & percentage), `downloaded`, or `error` with human-readable message.
-  - Release notes rendered strictly as plain text (HTML/scripts stripped and React-escaped).
-  - Buttons: **Check for Updates**, **Download & Install**, **Cancel** (during download), **Retry** (after error), **Restart & Install** (when ready; refuses while agent turns, opening/queued jobs, pending approvals or CU leases exist and creates a safety DB backup before restart on signed builds), and **Download from GitHub Releases** (opens hardcoded `https://github.com/Mohammad-Alipour/kimia/releases/latest` in your default browser).
-- Also accessible from native menu **Kimia → Check for Updates…** and the sidebar update pill (with **Later** dismissal for the current version). **About Kimia** in the account menu opens the brand About modal.
+    - `Automatically Check for Updates (after launch and every 4 hours)` (`autoCheckUpdates`, default `true`)
+    - `Automatically Download Updates` (`autoDownloadUpdates`, default `false`; install and restart always still require user confirmation)
+  - Status banner with real state (`idle`, `checking`, `available`, `downloading` with real percentage and transferred bytes, `preparing` for ZIP extraction/validation, `downloaded`, `installing`, `not-available`, or `error` with a friendly non-leaky reason) and transient retry counter during automatic socket retries.
+  - When a version is available: new version, publish date, download size and plain-text Release Notes (scripts/HTML stripped and React-escaped).
+  - Postpone notice banner (`postInstallNotice`) after guided install or rollback with a working **Dismiss** button (`updatesDismissNotice`).
+  - Real action buttons (shown only when applicable — never decorative):
+    - **Check for Updates** (`updates-check-btn`) and **Download from GitHub Releases** (opens official Releases page in browser).
+    - **Download Update** (`updates-download-btn`) when a newer signed version is found (disabled/replaced while downloading).
+    - **Cancel** (`updates-cancel-btn`) during active download and **Retry** (`updates-retry-btn`) after error/cancel.
+    - **Later** (`updates-later-btn` / `updatesSnooze`) to snooze the offered version (also hides sidebar update pill for that version).
+    - **Install Update** (`updates-install-btn`) **only when `canGuidedInstall === true`** (packaged macOS non-Homebrew install with a verified staged bundle). Refuses with visible feedback if turns/jobs/approvals/CU leases are active.
+    - **Homebrew-managed panel** (`homebrew-update-panel`) on Homebrew installs: explains internal replacement is disabled and provides **Copy brew upgrade command** (`updates-copy-brew-btn`) writing `brew upgrade --cask mohammad-alipour/tap/kimia` to the real system clipboard plus a confirmation toast.
+- Also accessible from native menu **Kimia → Check for Updates…**, account menu **Check for Updates** and the sidebar update pill (with **Later** dismissal and **Cancel** where applicable). Full security and install details: [Release & Update guide](release-update.md).

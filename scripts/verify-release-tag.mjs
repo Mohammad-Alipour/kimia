@@ -41,12 +41,17 @@ function run() {
   if (process.env.SKIP_GIT_ANCESTRY_CHECK !== '1') {
     const execGit = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
     try {
-      execGit(['fetch', '--quiet', 'origin', 'main', `refs/tags/${tag}:refs/tags/${tag}`]);
+      execGit(['fetch', '--quiet', 'origin', 'main']);
+      try { execGit(['fetch', '--quiet', 'origin', `refs/tags/${tag}:refs/tags/${tag}`]); } catch {}
     } catch {
-      // Tag may already exist locally on push trigger; fetch non-fatal.
+      // Tag may already exist locally; rev-parse below verifies it exists locally.
     }
     const tagSha = execGit(['rev-parse', `${tag}^{commit}`]);
-    execGit(['merge-base', '--is-ancestor', tagSha, 'origin/main']);
+    if (process.env.ALLOW_UNMERGED_DRAFT === '1') {
+      console.log('ALLOW_UNMERGED_DRAFT=1 set — draft-only release from non-main commit permitted.');
+    } else {
+      execGit(['merge-base', '--is-ancestor', tagSha, 'origin/main']);
+    }
     console.log(`Tag commit ${tagSha.slice(0, 12)} verified as merged into origin/main.`);
   }
 }

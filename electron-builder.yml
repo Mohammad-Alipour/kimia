@@ -1,11 +1,11 @@
 appId: ai.kimibot.desktop
 productName: Kimia
 artifactName: Kimia-${version}-${arch}.${ext}
-electronUpdaterCompatibility: '>= 2.16'
 copyright: Copyright (c) 2026 Kimia contributors. Unofficial independent application.
 directories:
   output: release
   buildResources: resources
+afterPack: scripts/after-pack.cjs
 files:
   - dist/main/**/*
   - dist/preload/**/*
@@ -33,11 +33,6 @@ asar: true
 npmRebuild: false
 buildDependenciesFromSource: false
 nodeGypRebuild: false
-publish:
-  - provider: github
-    owner: Mohammad-Alipour
-    repo: kimia
-    channel: latest
 mac:
   target:
     - target: dmg

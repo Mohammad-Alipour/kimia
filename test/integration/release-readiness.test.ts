@@ -69,8 +69,7 @@ describe('Pre-migration SQLite safety backup and install guard on real Orchestra
         const s = orch.appGetState();
         return evaluateInstallGuard({
           status: 'downloaded',
-          canAutoInstall: true,
-          squirrelReady: true,
+          guidedInstallAllowed: true,
           activeRuns: s.activeRuns,
           queuedJobs: s.queuedJobs,
           openingJobs: s.openingJobs,
@@ -94,6 +93,30 @@ describe('Pre-migration SQLite safety backup and install guard on real Orchestra
 
       orch.store.db.run("UPDATE approvals SET status = 'rejected' WHERE id = 'ap-upd-1'");
       expect(guardFromRealState()).toMatchObject({ ok: true, code: 'OK' });
+    } finally {
+      await orch.close();
+    }
+  });
+
+  it('update maintenance mode blocks conversationSend, taskCreate and releases cleanly without orphan task rows', async () => {
+    const dataDir = tmp();
+    const gatewayScript = await ensureTestGatewayBuilt();
+    const orch = new Orchestrator({
+      appDataDir: dataDir, appVersion: '0.3.0', gatewayScriptPath: gatewayScript,
+      ptyHelperPath: null, cuHelperPath: path.join(tmp(), 'no-cu'),
+    });
+    await orch.init({ autoProbeEngine: false, startRoutines: false });
+    try {
+      const p = await orch.projectCreate({ path: tmp() });
+      const a = await orch.agentCreate({ projectId: p.id, name: 'GateBot', role: 'general', instructions: 'test' });
+      const c = await orch.conversationCreate({ projectId: p.id, kind: 'direct', agentIds: [a.id] });
+      orch.setUpdateMaintenanceMode(true);
+      expect(orch.isUpdateMaintenanceMode()).toBe(true);
+      await expect(orch.conversationSend({ conversationId: c.id, text: 'should be blocked', clientRequestId: 'block-1', mentions: [], attachmentIds: [], asTask: false })).rejects.toMatchObject({ code: 'UPDATE_INSTALL_IN_PROGRESS' });
+      await expect(orch.taskCreate({ projectId: p.id, agentId: a.id, brief: 'blocked task', priority: 50, dependsOnIds: [], useWorktree: false, attachmentIds: [] })).rejects.toMatchObject({ code: 'UPDATE_INSTALL_IN_PROGRESS' });
+      expect(orch.store.listTasks({ projectId: p.id }).length).toBe(0);
+      orch.setUpdateMaintenanceMode(false);
+      expect(orch.isUpdateMaintenanceMode()).toBe(false);
     } finally {
       await orch.close();
     }

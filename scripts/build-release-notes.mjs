@@ -7,34 +7,29 @@ export function buildReleaseNotes(version, changelogMarkdown) {
   const section = extractChangelogSection(changelogMarkdown, version).replace(/^##[^\n]*\n/, '').trim();
   return `# Kimia ${version}
 
-Your personal AI workspace — independent macOS (Apple Silicon, arm64) desktop agent workspace. Powered by Kimi Code.
+Your personal AI workspace — independent macOS desktop agent workspace powered by Kimi Code (ACP). Unofficial project, not affiliated with or endorsed by Moonshot AI.
 
 ## English Release Notes
 
 ${section || `Release ${version} of Kimia. See CHANGELOG.md for full history.`}
 
-## خلاصه فارسی (ریلیز ${version})
+## خلاصه فارسی (نسخهٔ ${version})
 
-- نام تجاری محصول به **Kimia** تغییر کرده است (پروژهٔ مستقل و غیررسمی که با موتور رسمی Kimi Code از طریق ACP کار می‌کند و هیچ وابستگی یا تأییدی از Moonshot AI ندارد).
-- آیکون اختصاصی طراحی ۰۳ (Dark / Light / System از Settings → General → Appearance) با حفظ اطلاعات، تنظیمات و رمزهای Keychain نسخه‌های قبلی.
-- انتشار روی macOS فقط برای معماری **Apple Silicon (arm64)** ارائه می‌شود.
+- بسته‌ها برای هر دو معماری **Apple Silicon (arm64)** و **Intel (x64)** با امضای رایگان Ad-hoc ساخته شده‌اند و برای انتشار به خرید حساب Apple Developer نیاز نیست.
+- اگر هنگام اولین اجرای بستهٔ دانلودشده macOS آن را مسدود کرد، پس از تطبیق هش SHA-256 از مسیر استاندارد **System Settings → Privacy & Security → Open Anyway** اقدام کنید. هرگز Gatekeeper را غیرفعال نکنید و فایل‌ها را با \`xattr\` دست‌کاری نکنید.
+- آپدیت درون‌برنامه توسط سیستم اختصاصی Kimia با امضای Ed25519 مانیفست انتشار و SHA-256 فایل‌ها تأیید می‌شود. برای نسخهٔ نصب‌شده با Homebrew (در صورت فعال بودن Tap عمومی) از \`brew upgrade --cask mohammad-alipour/tap/kimia\` استفاده کنید.
 
-## نصب روی macOS Apple Silicon
+## Downloads & verification (macOS)
 
-1. فایل \`Kimia-${version}-arm64.dmg\` را دانلود و باز کنید و \`Kimia.app\` را به پوشه \`Applications\` بکشید.
-2. رمزنگاری و امضای معتبر Apple Developer ID در صورت انتشار رسمی لازم است. هیچ دستور دور زدن Gatekeeper استفاده نکنید؛ اگر macOS نسخهٔ امضانشده را مسدود کرد، از ساخت signed/notarized رسمی منتظر بمانید.
-3. پیش‌نیاز: نصب و ورود به **Kimi Code CLI 2.x** (\`kimi login\`).
+- Apple Silicon: \`Kimia-${version}-arm64.dmg\` (or \`.zip\`)
+- Intel: \`Kimia-${version}-x64.dmg\` (or \`.zip\`)
+- Signed update manifest: \`kimia-release.json\` + \`kimia-release.json.sig\` (Ed25519)
+- Checksums: \`SHA256SUMS.txt\`
 
-## Artifacts (macOS arm64 only)
-
-- \`Kimia-${version}-arm64.dmg\` — installer for first-time manual installation
-- \`Kimia-${version}-arm64.zip\` + \`latest-mac.yml\` (+ blockmaps) — Squirrel.Mac auto-update payload and metadata (signed releases only)
-- \`SHA256SUMS.txt\` — SHA-256 checksums of published files
-
-To verify checksums after downloading:
+Verify checksums after downloading (in the folder containing the downloaded files):
 
 \`\`\`bash
-shasum -a 256 -c SHA256SUMS.txt
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 \`\`\`
 `;
 }

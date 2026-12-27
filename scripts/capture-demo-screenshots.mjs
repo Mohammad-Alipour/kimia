@@ -24,7 +24,7 @@ fs.writeFileSync(path.join(wsDir, 'README.md'), '# Demo workspace for screenshot
 
 // Create demo-only ACP responder by replacing sample reply text in test-only fake CLI
 const fakeSrc = fs.readFileSync(path.join(root, 'test/helpers/fake-kimi-cli.mjs'), 'utf8');
-const demoReply = `Here is a practical 3-step release plan for Kimia v0.2.0:\n\n- **Verify quality gates:** confirm lint, unit/integration tests and Electron E2E are green on the release branch.\n- **Review changes safely:** inspect diffs and keep Always Ask approvals on file writes and commands.\n- **Publish after sign-off:** tag the merged commit and build the signed, notarized arm64 DMG before enabling auto-update.\n\nNo files were modified in this planning reply.`;
+const demoReply = `Here is a practical 3-step release plan for Kimia v0.3.0:\n\n- **Verify quality gates:** confirm lint, unit/integration tests and Electron E2E are green on the release branch.\n- **Review changes safely:** inspect diffs and keep Always Ask approvals on file writes and commands.\n- **Publish after sign-off:** review the Draft Release, verify the Ed25519-signed manifest and SHA-256 checksums, then publish for arm64 and Intel.\n\nNo files were modified in this planning reply.`;
 const demoCli = path.join(demoDir, 'demo-kimi-cli.mjs');
 const patched = fakeSrc
   .replace("const reply = `Fixture reply: ${userText.slice(0, 140)}`;", `const reply = ${JSON.stringify(demoReply)};`)
@@ -79,7 +79,7 @@ try {
   await page.locator(`[data-testid="workspace-option"][data-project-id="${proj.id}"]`).click();
   await sleep(400);
 
-  await invoke('conversationSend', { conversationId: group.id, text: '@Atlas Please outline a concise release plan for Kimia v0.2.0 in three clear steps. Do not modify files.', mentions: [atlas.id], clientRequestId: crypto.randomUUID(), attachmentIds: [] });
+  await invoke('conversationSend', { conversationId: group.id, text: '@Atlas Please outline a concise release plan for Kimia v0.3.0 in three clear steps. Do not modify files.', mentions: [atlas.id], clientRequestId: crypto.randomUUID(), attachmentIds: [] });
   for (let i = 0; i < 60; i++) {
     await sleep(300);
     const st = await invoke('appGetState');
@@ -98,7 +98,7 @@ try {
   await page.locator('[data-testid="roster-entry"]').filter({ hasText: 'Atlas' }).first().click();
   await sleep(400);
   if (directAtlas) {
-    await invoke('conversationSend', { conversationId: directAtlas.id, text: 'What should we double-check before tagging v0.2.0?', clientRequestId: crypto.randomUUID(), mentions: [], attachmentIds: [] });
+    await invoke('conversationSend', { conversationId: directAtlas.id, text: 'What should we double-check before tagging v0.3.0?', clientRequestId: crypto.randomUUID(), mentions: [], attachmentIds: [] });
     for (let i = 0; i < 60; i++) {
       await sleep(250);
       const st = await invoke('appGetState');

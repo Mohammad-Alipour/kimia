@@ -75,7 +75,7 @@ describe('Kimia rebrand, App Icon and Auto Update pure policy', () => {
   });
 
   it('install guard blocks non-downloaded, active runs, opening/queued jobs, pending approvals, CU lease, unsigned and unverified builds', () => {
-    const base = { status: 'downloaded', canAutoInstall: true, squirrelReady: true, activeRuns: 0, queuedJobs: 0, openingJobs: 0, pendingApprovals: 0, cuLeaseActive: false };
+    const base = { status: 'downloaded', guidedInstallAllowed: true, activeRuns: 0, queuedJobs: 0, openingJobs: 0, pendingApprovals: 0, cuLeaseActive: false };
     expect(evaluateInstallGuard(base).ok).toBe(true);
     for (const over of [
       { activeRuns: 1 },
@@ -88,8 +88,7 @@ describe('Kimia rebrand, App Icon and Auto Update pure policy', () => {
       expect(r.ok).toBe(false);
       expect(r.code).toBe('UPDATE_WORK_ACTIVE');
     }
-    expect(evaluateInstallGuard({ ...base, canAutoInstall: false }).code).toBe('UPDATE_UNSIGNED_BUILD');
-    expect(evaluateInstallGuard({ ...base, squirrelReady: false }).code).toBe('UPDATE_SQUIRREL_NOT_READY');
+    expect(evaluateInstallGuard({ ...base, guidedInstallAllowed: false }).code).toBe('GUIDED_INSTALL_UNAVAILABLE');
     expect(evaluateInstallGuard({ ...base, status: 'downloading' }).code).toBe('UPDATE_NOT_DOWNLOADED');
   });
 
@@ -97,7 +96,7 @@ describe('Kimia rebrand, App Icon and Auto Update pure policy', () => {
     expect(friendlyUpdateError(new Error('connect ENOTFOUND api.github.com'))).toContain('internet connection');
     expect(friendlyUpdateError(new Error('HttpError: 404 Not Found'))).toContain('release feed');
     expect(friendlyUpdateError(new Error('sha512 checksum mismatch'))).toContain('checksum');
-    expect(friendlyUpdateError(new Error('Code signature did not pass validation'))).toContain('signature');
+    expect(friendlyUpdateError(new Error('RELEASE_SIGNATURE_INVALID'))).toContain('signature');
     const generic = friendlyUpdateError(new Error('Failed at https://token123:secret@example.com/feed?api_key=abc'));
     expect(generic).not.toContain('token123');
     expect(generic).not.toContain('secret');
@@ -120,6 +119,6 @@ describe('Kimia rebrand, App Icon and Auto Update pure policy', () => {
     expect(notes).not.toContain('## [0.1.0]');
     expect(notes).toContain('خلاصه فارسی');
     expect(notes).toContain('Kimia-0.2.0-arm64.dmg');
-    expect(notes).toContain('latest-mac.yml');
+    expect(notes).toContain('kimia-release.json');
   });
 });

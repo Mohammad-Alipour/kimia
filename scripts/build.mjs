@@ -56,7 +56,7 @@ await Promise.all([
     platform: 'node',
     format: 'esm',
     target: 'node22',
-    external: ['electron', 'node:*', 'electron-updater'],
+    external: ['electron', 'node:*'],
     banner: { js: esmBanner },
     alias: aliasMap,
     sourcemap: true,

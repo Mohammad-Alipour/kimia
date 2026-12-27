@@ -17,7 +17,9 @@ concurrency:
 jobs:
   quality-and-tests:
     name: Lint, typecheck, unit/integration tests and build
-    runs-on: [self-hosted, kimia] # Self-hosted Apple Silicon runner mac-alip-kimia on owner Mac
+    # Safe runner rule: self-hosted runner (repo variable KIMIA_CI_RUNNER, e.g. ["self-hosted","kimia"])
+    # is used ONLY while repo is private AND event is not a fork PR. Otherwise falls back to GitHub-hosted macos-15.
+    runs-on: ${{ ((github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.KIMIA_CI_RUNNER) && fromJSON(vars.KIMIA_CI_RUNNER)) || 'macos-15' }}
     timeout-minutes: 25
     steps:
       - name: Checkout
@@ -38,7 +40,7 @@ jobs:
           node node_modules/esbuild/install.js || true
           (cd node_modules/electron && node install.js)
 
-      - name: Build native Swift helpers (arm64)
+      - name: Build native Swift helpers (universal arm64 + x86_64)
         run: bash scripts/build-cu-helper.sh
 
       - name: Secret scan (working tree and full git history)
@@ -64,9 +66,9 @@ jobs:
         run: npm run test:e2e
 
   package-smoke:
-    name: Build unsigned arm64 DMG smoke artifact
-    runs-on: [self-hosted, kimia]
-    timeout-minutes: 25
+    name: Build and verify arm64 and x64 DMG/ZIP packages (Ad-hoc)
+    runs-on: ${{ ((github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.KIMIA_CI_RUNNER) && fromJSON(vars.KIMIA_CI_RUNNER)) || 'macos-15' }}
+    timeout-minutes: 30
     needs: quality-and-tests
     steps:
       - name: Checkout
@@ -80,32 +82,29 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Ensure esbuild and Electron binaries (npm 11 postinstall policy)
+      - name: Ensure esbuild and Electron binaries
         run: |
           node node_modules/esbuild/install.js || true
           (cd node_modules/electron && node install.js)
 
-      - name: Package arm64 DMG + updater ZIP (unsigned development artifact)
-        run: npm run dist
+      - name: Build universal Swift helpers (arm64 + x86_64)
+        run: bash scripts/build-cu-helper.sh
 
-      - name: Verify arm64 bundle, updater metadata and DMG structure
-        run: |
-          DMG="$(ls release/Kimia-*-arm64.dmg | head -1)"
-          shasum -a 256 "$DMG"
-          lipo -archs "release/mac-arm64/Kimia.app/Contents/MacOS/Kimia"
-          test -f release/latest-mac.yml
-          test -f "release/mac-arm64/Kimia.app/Contents/Resources/app-update.yml"
-          test -f "release/mac-arm64/Kimia.app/Contents/Resources/icon.icns"
-          test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" release/mac-arm64/Kimia.app/Contents/Info.plist)" = "ai.kimibot.desktop"
-          ls release/Kimia-*-arm64.zip
+      - name: Package Ad-hoc arm64 and x64 DMG + ZIP
+        run: npm run dist:both
 
-      # Optional convenience upload: Azure Blob endpoints (*.blob.core.windows.net) used by upload-artifact
-      # are unreachable from the local runner's network. Set repo variable KIMIA_UPLOAD_CI_ARTIFACTS=true to enable.
-      - name: Upload unsigned development DMG (opt-in)
+      - name: Verify arm64 package separately
+        run: node scripts/verify-package-arch.mjs --arch arm64
+
+      - name: Verify x64 package separately
+        run: node scripts/verify-package-arch.mjs --arch x64
+
+      - name: Upload DMG artifacts (opt-in)
         if: vars.KIMIA_UPLOAD_CI_ARTIFACTS == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Kimia-arm64-unsigned-dev
+          name: Kimia-dmgs-adhoc-dev
           path: |
             release/Kimia-*-arm64.dmg
+            release/Kimia-*-x64.dmg
           if-no-files-found: error

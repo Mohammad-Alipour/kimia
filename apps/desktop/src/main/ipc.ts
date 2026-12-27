@@ -1,7 +1,8 @@
-import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
+import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { AppError, IPC_CONTRACT, KIMIA_LATEST_RELEASE_URL, type AppIconMode, type IpcChannelName } from '@kimi-bot/protocol';
+import { AppError, IPC_CONTRACT, KIMIA_LATEST_RELEASE_URL,
+  KIMIA_HOMEBREW_UPGRADE_CMD, type AppIconMode, type IpcChannelName } from '@kimi-bot/protocol';
 import type { Orchestrator } from '@kimi-bot/core';
 import { canonicalExisting } from '@kimi-bot/tools';
 import type { BrowserWorkspace } from './browser.js';
@@ -118,6 +119,13 @@ async function dispatch(
       return ctx.updater.restartAndInstall();
     case 'updatesOpenManualRelease':
       await shell.openExternal(KIMIA_LATEST_RELEASE_URL);
+      return { ok: true };
+    case 'updatesSnooze':
+      return ctx.updater.snoozeCurrentVersion();
+    case 'updatesDismissNotice':
+      return ctx.updater.clearPostInstallNotice();
+    case 'updatesCopyHomebrewCommand':
+      clipboard.writeText(KIMIA_HOMEBREW_UPGRADE_CMD);
       return { ok: true };
 
     // Projects & repos

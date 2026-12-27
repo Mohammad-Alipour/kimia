@@ -7,11 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing merged tag vX.Y.Z (must equal package.json version)'
+        description: 'Release tag vX.Y.Z (must equal package.json version)'
         required: true
         type: string
-      allow_unsigned_draft:
-        description: 'Explicit opt-in: build unsigned dev DMG into a DRAFT release only (never public/latest)'
+      publish_public:
+        description: 'Explicit opt-in ONLY: publish non-draft public release (owner approval required). Default creates DRAFT only.'
+        default: false
+        type: boolean
+      use_developer_id:
+        description: 'Optional future Apple Developer ID signing + notarization (requires CSC and Apple secrets). Default is Ad-hoc.'
         default: false
         type: boolean
 
@@ -23,15 +27,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release-macos-arm64:
-    name: Verify, build, sign/notarize and publish GitHub Release
-    runs-on: [self-hosted, kimia]
+  release-macos:
+    name: Quality gates, build arm64+x64 DMG/ZIP, sign manifest and create Draft Release
+    # GitHub-hosted macos-15 by default. While private, vars.KIMIA_RELEASE_RUNNER may opt into local self-hosted runner.
+    runs-on: ${{ (github.event.repository.private && vars.KIMIA_RELEASE_RUNNER && fromJSON(vars.KIMIA_RELEASE_RUNNER)) || 'macos-15' }}
     timeout-minutes: 45
     permissions:
       contents: write
     environment: release
     env:
-      KIMIA_VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      ALLOW_UNMERGED_DRAFT: ${{ (github.event_name == 'workflow_dispatch' && !inputs.publish_public) && '1' || '0' }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,7 +49,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.x'
-          cache: npm
 
       - name: Install dependencies (locked)
         run: npm ci --no-audit --no-fund
@@ -52,12 +58,10 @@ jobs:
           node node_modules/esbuild/install.js || true
           (cd node_modules/electron && node install.js)
 
-      - name: Build native Swift helpers (arm64)
+      - name: Build universal Swift helpers (arm64 + x86_64)
         run: bash scripts/build-cu-helper.sh
 
-      - name: Validate tag, version and merged-to-main ancestry
-        env:
-          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      - name: Validate tag, version and merge ancestry (unless draft-only test dispatch)
         run: node scripts/verify-release-tag.mjs
 
       - name: Refuse duplicate non-draft release
@@ -69,42 +73,28 @@ jobs:
             exit 1
           fi
 
-      - name: Secret scan, lint, typecheck and unit/integration tests
+      - name: Secret scans, lint, strict typecheck and unit/integration tests
         run: |
           npm run secret:scan
+          npm run audit:history
           npm run lint
           npm run typecheck
           npm test
-          npm run build
 
-      - name: Check Apple signing & notarization credentials
-        id: creds
+      - name: Production build and Electron UI E2E
         env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          KIMI_BOT_NO_LIVE_PROVIDER: '1'
         run: |
-          HAS_NOTARY="false"
-          if [ -n "$APPLE_API_KEY_ID" ] && [ -n "$APPLE_API_ISSUER" ] && [ -n "$APPLE_API_KEY_P8_BASE64" ]; then
-            HAS_NOTARY="true"
-          elif [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
-            HAS_NOTARY="true"
-          fi
-          if [ -n "$CSC_LINK" ] && [ -n "$CSC_KEY_PASSWORD" ] && [ "$HAS_NOTARY" = "true" ]; then
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-            echo "Apple Developer ID signing and notarization credentials detected."
-          else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "Apple signing/notarization credentials missing: signed public release will NOT be published."
-          fi
+          npm run build
+          npm run test:e2e
 
-      - name: Build signed, hardened-runtime and notarized arm64 DMG + updater ZIP
-        if: steps.creds.outputs.signed == 'true'
+      - name: Package Ad-hoc arm64 and x64 DMG + ZIP (default path — no Apple Developer ID needed)
+        if: ${{ !inputs.use_developer_id }}
+        run: |
+          CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --arm64 --x64 --publish never --config electron-builder.yml
+
+      - name: Package optional Developer ID signed arm64 and x64 DMG + ZIP
+        if: ${{ inputs.use_developer_id }}
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -115,65 +105,105 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'true'
+          KIMIA_ENABLE_DEVELOPER_ID: '1'
         run: |
           if [ -n "$APPLE_API_KEY_P8_BASE64" ] && [ -n "$APPLE_API_KEY_ID" ] && [ -n "$APPLE_API_ISSUER" ]; then
             echo "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
             chmod 600 "$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
             export APPLE_API_KEY="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
           fi
-          npx electron-builder --mac --arm64 --publish never --config electron-builder.signed.yml
-          APP_PATH="$(find release -maxdepth 3 -name 'Kimia.app' -type d | head -1)"
-          echo "Verifying codesign and Gatekeeper on $APP_PATH"
-          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
-          xcrun stapler validate "$APP_PATH"
-          spctl -a -t exec -vv "$APP_PATH"
-          for DMG in release/Kimia-*-arm64.dmg; do xcrun stapler staple "$DMG"; done
-          echo "APPLE_NOTARIZED=1" >> "$GITHUB_ENV"
+          npx electron-builder --mac --arm64 --x64 --publish never --config electron-builder.developer-id.yml
 
-      - name: Block public release when unsigned (default safe behavior)
-        if: steps.creds.outputs.signed != 'true' && inputs.allow_unsigned_draft != true
+      - name: Verify each architecture package separately
         run: |
-          echo "::error::Public release blocked: Apple Developer ID signing and notarization secrets are not configured. Configure CSC_LINK/CSC_KEY_PASSWORD and notarization secrets (see docs/guides/release-update.md), or explicitly run a DRAFT-only unsigned dev test via workflow_dispatch."
-          exit 1
+          node scripts/verify-package-arch.mjs --arch arm64
+          node scripts/verify-package-arch.mjs --arch x64
 
-      - name: Build unsigned dev package for explicit DRAFT-only test
-        if: steps.creds.outputs.signed != 'true' && inputs.allow_unsigned_draft == true
-        run: npm run dist
+      - name: Generate release notes (EN + FA summary)
+        run: node scripts/build-release-notes.mjs
 
-      - name: Generate SHA256 checksums and release notes
+      - name: Prepare release naming flags
+        id: rel
         run: |
-          cd release
-          shopt -s nullglob
-          FILES=(Kimia-*.dmg Kimia-*.zip latest-mac.yml *.blockmap)
-          ls "${FILES[@]}"
-          shasum -a 256 "${FILES[@]}" > SHA256SUMS.txt
-          cd ..
-          node scripts/build-release-notes.mjs
+          VER="${RELEASE_TAG#v}"
+          PRERELEASE="false"
+          CHANNEL="stable"
+          LATEST="true"
+          if [[ "$VER" == *-* ]]; then PRERELEASE="true"; CHANNEL="beta"; LATEST="false"; fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
 
-      - name: Publish signed GitHub Release (or mark draft on prerelease tag)
-        if: steps.creds.outputs.signed == 'true'
+      - name: Sign Ed25519 release manifest and generate SHA256SUMS
+        env:
+          KIMIA_RELEASE_SIGNING_KEY: ${{ secrets.KIMIA_RELEASE_SIGNING_KEY }}
+          CHANNEL: ${{ steps.rel.outputs.channel }}
+        run: |
+          test -n "$KIMIA_RELEASE_SIGNING_KEY" || { echo "KIMIA_RELEASE_SIGNING_KEY secret missing — refusing to release unsigned manifest"; exit 1; }
+          node scripts/release-signing.mjs --dir release --version "$RELEASE_TAG" --arches arm64,x64 --channel "$CHANNEL"
+
+      - name: Build Homebrew cask from verified DMG hashes
+        run: |
+          node scripts/update-homebrew-cask.mjs
+          cp packaging/homebrew-tap/Casks/kimia.rb release/homebrew-kimia.rb
+
+      - name: Preflight verify signed release artifacts before upload
+        run: |
+          node scripts/verify-release-artifacts.mjs --arches arm64,x64
+
+      - name: Create or update Draft Release for owner review (default safe behavior)
+        if: ${{ github.event_name == 'push' || !inputs.publish_public }}
         env:
           GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.rel.outputs.version }}
+          PRERELEASE: ${{ steps.rel.outputs.prerelease }}
+          LATEST: ${{ steps.rel.outputs.latest }}
         run: |
-          shopt -s nullglob
-          FILES=(release/Kimia-*.dmg release/Kimia-*.zip release/latest-mac.yml release/SHA256SUMS.txt release/*.blockmap)
-          ARGS=(--repo "$GITHUB_REPOSITORY" --title "Kimia ${RELEASE_TAG}" --notes-file release/release-notes.md)
-          if [[ "$RELEASE_TAG" == *-* ]]; then
-            ARGS+=(--prerelease)
+          FILES=(
+            "release/Kimia-${V}-arm64.dmg"
+            "release/Kimia-${V}-x64.dmg"
+            "release/Kimia-${V}-arm64.zip"
+            "release/Kimia-${V}-x64.zip"
+            release/SHA256SUMS.txt
+            release/kimia-release.json
+            release/kimia-release.json.sig
+            release/homebrew-kimia.rb
+            release/release-notes.md
+          )
+          FLAGS=(--repo "$GITHUB_REPOSITORY" --title "Kimia ${RELEASE_TAG}" --notes-file release/release-notes.md --prerelease="$PRERELEASE" --latest="$LATEST")
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${FILES[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$RELEASE_TAG" "${FLAGS[@]}" --draft=true
           else
-            ARGS+=(--latest)
+            EXTRA=()
+            if [ "$GITHUB_EVENT_NAME" = "push" ]; then EXTRA+=(--verify-tag); else EXTRA+=(--target "$GITHUB_SHA"); fi
+            gh release create "$RELEASE_TAG" "${FILES[@]}" "${FLAGS[@]}" --draft "${EXTRA[@]}"
           fi
-          gh release create "$RELEASE_TAG" "${FILES[@]}" "${ARGS[@]}" --verify-tag
 
-      - name: Publish explicit unsigned DRAFT release only
-        if: steps.creds.outputs.signed != 'true' && inputs.allow_unsigned_draft == true
+      - name: Publish public release (explicit owner opt-in via workflow_dispatch publish_public=true only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_public }}
         env:
           GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.rel.outputs.version }}
+          PRERELEASE: ${{ steps.rel.outputs.prerelease }}
+          LATEST: ${{ steps.rel.outputs.latest }}
         run: |
-          shopt -s nullglob
-          FILES=(release/Kimia-*.dmg release/Kimia-*.zip release/latest-mac.yml release/SHA256SUMS.txt release/*.blockmap)
-          gh release create "$RELEASE_TAG" "${FILES[@]}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft \
-            --title "Kimia ${RELEASE_TAG} (UNSIGNED DEV DRAFT)" \
-            --notes-file release/release-notes.md --verify-tag
+          FILES=(
+            "release/Kimia-${V}-arm64.dmg"
+            "release/Kimia-${V}-x64.dmg"
+            "release/Kimia-${V}-arm64.zip"
+            "release/Kimia-${V}-x64.zip"
+            release/SHA256SUMS.txt
+            release/kimia-release.json
+            release/kimia-release.json.sig
+            release/homebrew-kimia.rb
+            release/release-notes.md
+          )
+          FLAGS=(--repo "$GITHUB_REPOSITORY" --title "Kimia ${RELEASE_TAG}" --notes-file release/release-notes.md --prerelease="$PRERELEASE" --latest="$LATEST" --verify-tag)
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${FILES[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$RELEASE_TAG" "${FLAGS[@]}" --draft=false
+          else
+            gh release create "$RELEASE_TAG" "${FILES[@]}" "${FLAGS[@]}"
+          fi

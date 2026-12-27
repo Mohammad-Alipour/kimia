@@ -1,17 +1,17 @@
 {
-  "testedAt": "2026-12-26T13:20:39.012Z",
-  "mode": "Real packaged Kimi Bot 0.1.0 and Kimia 0.2.0 apps on real macOS Keychain safeStorage and real SQLite",
+  "testedAt": "2026-12-27T09:14:38.848Z",
+  "mode": "Real packaged Kimia upgrade 0.2.0 -> 0.3.0 on real macOS Keychain safeStorage and real SQLite",
   "dockPixelScreenCapture": "BLOCKED (host process has no macOS Screen Recording TCC grant; Dock verified via real app.dock.setIcon NativeImage byte hashes and bundle icon.icns)",
   "passed": 11,
   "failed": 0,
   "results": [
     {
-      "name": "Baseline packaged app is legacy Kimi Bot (0.1.x)",
+      "name": "Baseline packaged app (version 0.2.0) starts on isolated data dir",
       "state": "PASS",
-      "detail": "{\"name\":\"Kimi Bot\",\"version\":\"0.1.0\",\"userData\":\"/var/folders/9b/7b2mm64n3k9dwb5rxbcf1sbr0000gn/T/kimia-upg-data-sWfFrX\"}"
+      "detail": "{\"name\":\"Kimia\",\"version\":\"0.2.0\",\"userData\":\"/var/folders/9b/7b2mm64n3k9dwb5rxbcf1sbr0000gn/T/kimia-upg-data-wiW3vw\"}"
     },
     {
-      "name": "Legacy Kimi Bot completed a real ACP turn and persisted chat messages",
+      "name": "Baseline app completed a real ACP turn and persisted chat messages",
       "state": "PASS",
       "detail": "messageCount=2"
     },
@@ -21,14 +21,14 @@
       "detail": "mcpTestOk=true, masked=__KB_SECRET_SET__"
     },
     {
-      "name": "New packaged app is branded Kimia 0.2.0 yet uses exact same userData and dataDir (no fresh DB)",
+      "name": "New packaged app is branded Kimia at expected new version and uses exact same userData and dataDir (no fresh DB)",
       "state": "PASS",
-      "detail": "{\"name\":\"Kimia\",\"version\":\"0.2.0\",\"userData\":\"/var/folders/9b/7b2mm64n3k9dwb5rxbcf1sbr0000gn/T/kimia-upg-data-sWfFrX\",\"bundleType\":true}"
+      "detail": "{\"name\":\"Kimia\",\"version\":\"0.3.0\",\"userData\":\"/var/folders/9b/7b2mm64n3k9dwb5rxbcf1sbr0000gn/T/kimia-upg-data-wiW3vw\",\"bundleType\":true}"
     },
     {
-      "name": "Projects, bots, message history and light UI theme survive Kimi Bot → Kimia upgrade",
+      "name": "Projects, bots, message history and light UI theme survive version upgrade",
       "state": "PASS",
-      "detail": "msgCount=2 (was 2), theme=light, appIcon=dark"
+      "detail": "msgCount=2 (was 2), theme=light, appIcon=dark, composerDraftBeforeUpgradeQuit='Draft kept across upgrade'"
     },
     {
       "name": "Legacy Keychain-encrypted MCP secret decrypts inside rebranded Kimia.app and mcpTest connects",
@@ -51,9 +51,9 @@
       "detail": "restoredMode=light, hashMatch=true"
     },
     {
-      "name": "Packaged unsigned build reports truthful signing status and blocks auto-install path honestly",
+      "name": "Packaged Ad-hoc build reports truthful guided-replace install capability and mode",
       "state": "PASS",
-      "detail": "{\"signingStatus\":\"unsigned\",\"canAutoInstall\":false}"
+      "detail": "{\"installMode\":\"guided-replace\",\"canGuidedInstall\":true}"
     },
     {
       "name": "Bundle default icon in Info.plist/Resources is Dark ICNS (iconutil standard) for Finder and first launch",

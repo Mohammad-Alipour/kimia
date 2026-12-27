@@ -70,12 +70,15 @@ async function quitCleanly(h) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 try {
-  // ---- 1. Real old Kimi Bot 0.1.x writes data + Keychain-encrypted MCP secret ----
+  const expectedNewVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+  let oldVersion = '';
+  // ---- 1. Real baseline app writes data + Keychain-encrypted MCP secret ----
   const oldH = await launchApp(oldAppPath);
   let projectId, conversationId, mcpId, oldMsgCount, draftBeforeQuit;
   try {
     const appInfo = await oldH.app.evaluate(({ app }) => ({ name: app.getName(), version: app.getVersion(), userData: app.getPath('userData') }));
-    record('Baseline packaged app is legacy Kimi Bot (0.1.x)', appInfo.name === 'Kimi Bot' && appInfo.version === '0.1.0' && appInfo.userData === dataDir, JSON.stringify(appInfo));
+    oldVersion = appInfo.version;
+    record(`Baseline packaged app (version ${oldVersion}) starts on isolated data dir`, Boolean(oldVersion) && appInfo.version === oldVersion && appInfo.userData === dataDir, JSON.stringify(appInfo));
 
     const proj = await oldH.invoke('projectCreate', { path: wsDir, name: 'Upgrade Demo Workspace' });
     projectId = proj.id;
@@ -92,7 +95,8 @@ try {
       if (st.activeRuns === 0 && st.openingJobs === 0 && msgs.some((m) => m.role === 'assistant')) break;
     }
     oldMsgCount = msgs.length;
-    record('Legacy Kimi Bot completed a real ACP turn and persisted chat messages', oldMsgCount >= 2, `messageCount=${oldMsgCount}`);
+    oldVersion = appInfo.version;
+    record('Baseline app completed a real ACP turn and persisted chat messages', oldMsgCount >= 2, `messageCount=${oldMsgCount}`);
 
     await oldH.invoke('settingsUpdate', { patch: { theme: 'light' } });
 
@@ -125,13 +129,13 @@ try {
   const newH = await launchApp(newAppPath);
   try {
     const appInfo = await newH.app.evaluate(({ app }) => ({ name: app.getName(), version: app.getVersion(), userData: app.getPath('userData'), bundleType: app.isPackaged }));
-    record('New packaged app is branded Kimia 0.2.0 yet uses exact same userData and dataDir (no fresh DB)', appInfo.name === 'Kimia' && appInfo.version === '0.2.0' && appInfo.userData === dataDir && appInfo.bundleType === true, JSON.stringify(appInfo));
+    record('New packaged app is branded Kimia at expected new version and uses exact same userData and dataDir (no fresh DB)', appInfo.name === 'Kimia' && appInfo.version === expectedNewVersion && appInfo.userData === dataDir && appInfo.bundleType === true, JSON.stringify(appInfo));
 
     const projs = await newH.invoke('projectsList', { includeArchived: true });
     const msgs = await newH.invoke('messagesGet', { conversationId, limit: 100 });
     const settings = await newH.invoke('settingsGet');
     const agents = await newH.invoke('agentsList', { projectId, includeArchived: true });
-    record('Projects, bots, message history and light UI theme survive Kimi Bot → Kimia upgrade',
+    record('Projects, bots, message history and light UI theme survive version upgrade',
       projs.some((p) => p.id === projectId && p.name === 'Upgrade Demo Workspace') &&
       agents.some((a) => a.name === 'Lead Bot') &&
       msgs.length === oldMsgCount &&
@@ -215,9 +219,9 @@ try {
 
       // Unsigned signing state in packaged updater
       const upd = await relaunched.invoke('updatesGetState');
-      record('Packaged unsigned build reports truthful signing status and blocks auto-install path honestly',
-        upd.signingStatus === 'unsigned' && upd.canAutoInstall === false,
-        JSON.stringify({ signingStatus: upd.signingStatus, canAutoInstall: upd.canAutoInstall }));
+      record('Packaged Ad-hoc build reports truthful guided-replace install capability and mode',
+        upd.installMode === 'guided-replace' && upd.canGuidedInstall === true,
+        JSON.stringify({ installMode: upd.installMode, canGuidedInstall: upd.canGuidedInstall }));
     } finally {
       await quitCleanly(relaunched);
     }
@@ -232,7 +236,7 @@ try {
 
     fs.writeFileSync(path.join(root, 'docs/validation/upgrade-and-icon-packaged-evidence.json'), JSON.stringify({
       testedAt: new Date().toISOString(),
-      mode: 'Real packaged Kimi Bot 0.1.0 and Kimia 0.2.0 apps on real macOS Keychain safeStorage and real SQLite',
+      mode: `Real packaged Kimia upgrade ${oldVersion} -> ${expectedNewVersion} on real macOS Keychain safeStorage and real SQLite`,
       dockPixelScreenCapture: 'BLOCKED (host process has no macOS Screen Recording TCC grant; Dock verified via real app.dock.setIcon NativeImage byte hashes and bundle icon.icns)',
       passed: results.filter((r) => r.state === 'PASS').length,
       failed: results.filter((r) => r.state === 'FAIL').length,

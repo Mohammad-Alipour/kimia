@@ -7,6 +7,9 @@ export const APP_ICON_MODES = ['dark', 'light', 'system'] as const;
 
 export const KIMIA_RELEASES_URL = 'https://github.com/Mohammad-Alipour/kimia/releases';
 export const KIMIA_LATEST_RELEASE_URL = 'https://github.com/Mohammad-Alipour/kimia/releases/latest';
+export const KIMIA_GITHUB_RELEASES_API = 'https://api.github.com/repos/Mohammad-Alipour/kimia/releases/latest';
+export const KIMIA_GITHUB_RELEASES_LIST_API = 'https://api.github.com/repos/Mohammad-Alipour/kimia/releases?per_page=30';
+export const KIMIA_HOMEBREW_UPGRADE_CMD = 'brew upgrade --cask mohammad-alipour/tap/kimia';
 
 export function resolveEffectiveIconMode(mode: IconMode, systemUsesDark: boolean): 'dark' | 'light' {
   if (mode === 'dark' || mode === 'light') return mode;
@@ -46,7 +49,7 @@ export function sanitizeReleaseNotes(raw: unknown, maxLength = 6000): string {
 export function isAllowedLoopbackFeedUrl(raw: string): boolean {
   try {
     const u = new URL(raw);
-    if (u.protocol !== 'http:' || u.username || u.password || u.hash || u.search) return false;
+    if (u.protocol !== 'http:' || u.username || u.password || u.hash) return false;
     return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]';
   } catch {
     return false;
@@ -64,10 +67,35 @@ export function isTrustedReleasePageUrl(raw: string | null | undefined): boolean
   }
 }
 
+/** Manifest / API download URLs are pinned to official Kimia GitHub releases over HTTPS, or loopback in explicit test mode. */
+export function isTrustedAssetDownloadUrl(raw: string, allowLoopbackTest: boolean): boolean {
+  if (allowLoopbackTest) return isAllowedLoopbackFeedUrl(raw);
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' || u.hostname !== 'github.com' || u.username || u.password || u.port || u.hash) return false;
+    if (!u.pathname.startsWith('/Mohammad-Alipour/kimia/releases/download/')) return false;
+    return !u.pathname.split('/').includes('..');
+  } catch {
+    return false;
+  }
+}
+
+/** Redirect targets during download must stay on GitHub asset hosts (or loopback in test mode). */
+export function isTrustedRedirectTarget(raw: string, allowLoopbackTest: boolean): boolean {
+  if (allowLoopbackTest) return isAllowedLoopbackFeedUrl(raw);
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' || u.username || u.password) return false;
+    const h = u.hostname.toLowerCase();
+    return h === 'github.com' || h.endsWith('.githubusercontent.com');
+  } catch {
+    return false;
+  }
+}
+
 export interface InstallGuardInput {
   status: string;
-  canAutoInstall: boolean;
-  squirrelReady: boolean;
+  guidedInstallAllowed: boolean;
   activeRuns: number;
   queuedJobs: number;
   openingJobs: number;
@@ -77,13 +105,20 @@ export interface InstallGuardInput {
 
 export interface InstallGuardResult {
   ok: boolean;
-  code: 'OK' | 'UPDATE_NOT_DOWNLOADED' | 'UPDATE_WORK_ACTIVE' | 'UPDATE_UNSIGNED_BUILD' | 'UPDATE_SQUIRREL_NOT_READY';
+  code: 'OK' | 'UPDATE_NOT_DOWNLOADED' | 'UPDATE_WORK_ACTIVE' | 'GUIDED_INSTALL_UNAVAILABLE';
   reasons: string[];
 }
 
 export function evaluateInstallGuard(input: InstallGuardInput): InstallGuardResult {
+  if (!input.guidedInstallAllowed) {
+    return {
+      ok: false,
+      code: 'GUIDED_INSTALL_UNAVAILABLE',
+      reasons: ['In-place guided install is unavailable for this installation (use Homebrew upgrade or the manual DMG installer).'],
+    };
+  }
   if (input.status !== 'downloaded') {
-    return { ok: false, code: 'UPDATE_NOT_DOWNLOADED', reasons: ['An update must be fully downloaded before installing.'] };
+    return { ok: false, code: 'UPDATE_NOT_DOWNLOADED', reasons: ['The update package must be downloaded, hash-verified and staged before installing.'] };
   }
   const reasons: string[] = [];
   if (input.activeRuns > 0) reasons.push(`${input.activeRuns} agent run(s) currently active`);
@@ -94,42 +129,64 @@ export function evaluateInstallGuard(input: InstallGuardInput): InstallGuardResu
   if (reasons.length > 0) {
     return { ok: false, code: 'UPDATE_WORK_ACTIVE', reasons };
   }
-  if (!input.canAutoInstall) {
-    return {
-      ok: false,
-      code: 'UPDATE_UNSIGNED_BUILD',
-      reasons: ['Automatic macOS update installation requires an Apple Developer ID signed and notarized build. Use Download from GitHub Releases to install the DMG manually.'],
-    };
-  }
-  if (!input.squirrelReady) {
-    return {
-      ok: false,
-      code: 'UPDATE_SQUIRREL_NOT_READY',
-      reasons: ['macOS is still verifying the downloaded update package. Try again in a moment.'],
-    };
-  }
   return { ok: true, code: 'OK', reasons: [] };
+}
+
+export function evaluateDiskSpace(freeBytes: number, downloadSizeBytes: number): { ok: boolean; requiredBytes: number; freeBytes: number } {
+  const requiredBytes = Math.ceil(downloadSizeBytes * 2 + 64 * 1024 * 1024);
+  return { ok: Number.isFinite(freeBytes) && freeBytes >= requiredBytes, requiredBytes, freeBytes };
 }
 
 export function friendlyUpdateError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? '');
-  if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|ECONNRESET|EAI_AGAIN|EPIPE|ERR_INTERNET_DISCONNECTED|net::ERR_|ERR_CONNECTION|ERR_NETWORK|ERR_EMPTY_RESPONSE|HttpError: 50[234]|offline/i.test(raw)) {
-    return 'Cannot reach the update server right now. Check your internet connection and press Retry.';
+  if (/RELEASE_SIGNATURE_INVALID|signature|ed25519/i.test(raw)) {
+    return 'The release signature could not be verified with Kimia’s trusted public key. Download rejected — do not install.';
   }
-  if (/404|HttpError: 404|Not Found/i.test(raw)) {
-    return 'No published release feed is available at the update source yet (or the repository is still private). Once a public GitHub Release is published, updates will appear here.';
+  if (/CHECKSUM_MISMATCH|sha-?256|checksum mismatch/i.test(raw)) {
+    return 'Downloaded file failed checksum (SHA-256) verification and was deleted. Please retry the download.';
   }
-  if (/sha512|checksum|hash mismatch|ERR_CHECKSUM/i.test(raw)) {
-    return 'Downloaded update failed checksum verification and was not installed. Retry the download or use the manual DMG from GitHub Releases.';
+  if (/INSUFFICIENT_DISK_SPACE|disk space|ENOSPC/i.test(raw)) {
+    return 'Not enough free disk space to download and prepare the update. Free some space and press Retry.';
   }
-  if (/signature|ERR_UPDATER_INVALID_SIGNATURE|Code signature/i.test(raw)) {
-    return 'macOS rejected the update package signature. Only signed and notarized updates can be installed automatically.';
+  if (/ARCH_MISMATCH|CPU architecture|wrong architecture/i.test(raw)) {
+    return 'Update package is for a different CPU architecture (Intel vs Apple Silicon) and was not installed.';
   }
-  if (/YAMLParseError|yaml|unexpected end of|ERR_UPDATER_INVALID_UPDATE_INFO|Cannot parse/i.test(raw)) {
-    return 'The update metadata file is invalid or corrupted. The update was not installed.';
+  if (/ZIP_|path traversal|invalid zip|not a zip|ZIP_ENTRY/i.test(raw)) {
+    return 'The downloaded update archive is invalid or contains unsafe entries and was rejected.';
+  }
+  if (/UPDATE_INSTALL_IN_PROGRESS|update install in progress/i.test(raw)) {
+    return 'An update installation is being prepared. New tasks cannot start until it finishes or is cancelled.';
   }
   if (/cancel/i.test(raw)) {
     return 'Update download cancelled.';
   }
+  if (/ENOTFOUND|ECONNREFUSED|socket hang up|ECONNABORTED|ETIMEDOUT|ECONNRESET|EAI_AGAIN|EPIPE|ERR_INTERNET_DISCONNECTED|net::ERR_|ERR_CONNECTION|ERR_NETWORK|ERR_EMPTY_RESPONSE|HttpError: 50[234]|HTTP 5\d\d|offline|timed out/i.test(raw)) {
+    return 'Cannot reach the update server right now. Check your internet connection and press Retry.';
+  }
+  if (/404|HttpError: 404|Not Found|rate limit/i.test(raw)) {
+    return 'The release feed is unavailable (HTTP 404 / private repository or rate limit). Public GitHub Releases are required for in-app updates.';
+  }
+  if (/release feed|private|prerelease/i.test(raw) && raw.length < 260) {
+    return raw;
+  }
   return raw.replace(/https?:\/\/\S+/g, '[url]').slice(0, 280) || 'Update check failed unexpectedly.';
+}
+
+export function isHomebrewCaskroomPath(realBundlePath: string): boolean {
+  return realBundlePath.split(/[\\/]+/).includes('Caskroom');
+}
+
+export function isHomebrewManagedBundlePath(
+  bundleRealPath: string,
+  caskroomAppLinks: ReadonlyArray<{ linkPath: string; resolvedTarget: string }>,
+): boolean {
+  if (isHomebrewCaskroomPath(bundleRealPath)) return true;
+  return caskroomAppLinks.some(
+    (entry) => isHomebrewCaskroomPath(entry.linkPath) && pathEqualsNormalized(entry.resolvedTarget, bundleRealPath),
+  );
+}
+
+function pathEqualsNormalized(a: string, b: string): boolean {
+  const trimSlash = (p: string) => p.replace(/[\\/]+$/, '');
+  return trimSlash(a) === trimSlash(b);
 }

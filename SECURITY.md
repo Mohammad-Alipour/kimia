@@ -8,8 +8,8 @@ Only the latest release line receives security fixes. Older preview builds (`0.1
 
 | Version | Supported |
 |---|---|
-| `0.2.x` (latest) | Yes |
-| `< 0.2.0` (legacy Kimi Bot preview) | No — please upgrade |
+| `0.3.x` (latest) | Yes |
+| `< 0.3.0` (including `0.2.x` and `0.1.x` previews) | No — please upgrade |
 
 ## Reporting a vulnerability
 
@@ -38,7 +38,7 @@ We aim to acknowledge reports within 72 hours and provide a remediation plan or 
 - Escaping agent scope in the team MCP gateway (cross-project access, stale tokens after permission disable, self-delegation or scope escalation).
 - Exposure of MCP secrets or Kimi credentials (plaintext in SQLite rows after migration, secrets in audit/diagnostics bundles, or tokens passed to child processes beyond the intended mechanism).
 - Computer Use lease confusion (acting on an unleased window/pid after window change, permission revocation, Stop or Emergency Stop).
-- Malicious auto-update metadata handling (executing release notes HTML/scripts, accepting arbitrary feed URLs or path inputs from renderer, downgrade or unsigned install bypass).
+- Malicious auto-update metadata handling (executing release notes HTML/scripts, accepting arbitrary feed URLs or installer paths from renderer, downgrade, unsigned-manifest install, invalid Ed25519 signature acceptance, SHA-256 mismatch, wrong-architecture package acceptance, ZIP path traversal/symlink escape, or update install racing with active agent tasks).
 
 ## Security hardening already implemented
 
@@ -49,7 +49,7 @@ We aim to acknowledge reports within 72 hours and provide a remediation plan or 
 - Preload runs in a sandboxed context with `contextIsolation: true`, `nodeIntegration: false`, and `setWindowOpenHandler` denying new windows in the main UI.
 - MCP sensitive fields are encrypted via Electron `safeStorage` (macOS Keychain) with `secret-ref:` references in SQLite; idempotent startup migration encrypts legacy plaintext values and preserves existing refs. MCP rotation/deletion resets trust and closes live sessions.
 - Child process environments strip `*_KEY` and `*_TOKEN` variables (`minimalChildEnv`) for engine/tool subprocesses; Kimi OAuth credentials remain managed by the official CLI itself.
-- Release notes are displayed as plain text (never injected as HTML); auto-update feed URLs cannot be set by renderer IPC; install requires no active work and (on macOS) a Developer ID signed build verified by Squirrel.
+- Release notes are displayed as plain text (never injected as HTML); update feed URLs and install paths cannot be set by renderer IPC. Updates require a GitHub-signed release manifest with a valid **Ed25519** signature under Kimia's pinned public key plus matching **SHA-256** and architecture. Guided install refuses during active agent work, enters maintenance mode blocking new tasks, backs up SQLite, re-checks state after async work and rolls back automatically on post-swap verification failure.
 
 ## Known security limitations (by design / deployment state)
 

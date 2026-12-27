@@ -39,6 +39,9 @@ export const IPC_CONTRACT = {
   updatesCancelDownload: { req: z.object({}).optional() },
   updatesRestartAndInstall: { req: z.object({}).optional() },
   updatesOpenManualRelease: { req: z.object({}).optional() },
+  updatesSnooze: { req: z.object({}).optional() },
+  updatesCopyHomebrewCommand: { req: z.object({}).optional() },
+  updatesDismissNotice: { req: z.object({}).optional() },
 
   // Projects & repositories & git
   projectsList: { req: z.object({ includeArchived: z.boolean().optional() }).optional() },

@@ -1,119 +1,191 @@
-# Release and Auto Update Guide
+# Release & Update System (Custom GitHub Releases Updater, Ad-hoc Signing, Homebrew)
 
-Language: **English** · [فارسی](fa/release-update.md) · Back to [README](../../README.md)
+Language: **English** · [فارسی](fa/release-update.md) · Back to [README](../../README.md) · Related: [Installation](installation.md), [SECURITY.md](../../SECURITY.md), [Public-release checklist](public-release-checklist.md)
 
-## Summary of how updates work on macOS
+## 1. Architecture and why Squirrel/electron-updater was replaced
 
-- Kimia uses **`electron-updater` `6.8.11`** with **`electron-builder` `26.18.0`** and **GitHub Releases** as provider (`owner: Mohammad-Alipour`, `repo: kimia`).
-- On macOS, `electron-updater`'s `MacUpdater` uses **Squirrel.Mac** under the hood. Two consequences are non-negotiable per official Electron Builder docs (<https://www.electron.build/auto-update>):
-  1. A **`zip`** target must be built alongside `dmg` so `latest-mac.yml` references the ZIP payload.
-  2. **macOS code signing is required** for updates to install. Squirrel.Mac validates the code signature of the incoming update bundle against the running app; unsigned or ad-hoc bundles are rejected. `electron-updater` also verifies `sha512` from `latest-mac.yml` during download.
-- **SemVer and channels:**
-  - Stable channel is electron-builder's `latest` channel (`latest-mac.yml`). Only non-prerelease versions are published to `/releases/latest` and marked `--latest` by the release workflow.
-  - Opt-in Beta channel sets `betaUpdates: true` in settings: `autoUpdater.channel = 'beta'`, `allowPrerelease = true` (reads `beta-mac.yml` / prerelease releases). After every channel assignment the app explicitly resets `allowDowngrade = false`, because electron-updater's channel setter otherwise sets `allowDowngrade = true` automatically. Downgrading is never offered by default.
+Kimia uses a **purpose-built GitHub Releases updater** (`AppUpdateManager` in `apps/desktop/src/main/updater.ts`) instead of `electron-updater` / Squirrel.Mac:
 
-## In-app Update Manager behavior (`apps/desktop/src/main/updater.ts`)
+- Squirrel.Mac requires Apple **Developer ID** signatures matching between the running and incoming app and refuses Ad-hoc signed bundles. Kimia's release policy is to **ship without a paid Apple Developer account** using **Ad-hoc** code signing plus cryptographic **Ed25519** release-manifest signing and **SHA-256** file verification.
+- Install on macOS is **guided in-app installation with user confirmation** (user clicks **Install Update**, app verifies everything, backs up data, quits gracefully, swaps bundles, verifies signature and relaunches, rolling back automatically on failure). It is **not** a silent background auto-installer, and the UI never claims silent unattended installation.
+- `electron-updater` and Squirrel-specific files (`app-update.yml`, `latest-mac.yml`) are not used by the app or release workflow.
 
-### What runs automatically
+Core files:
+- `apps/desktop/src/main/updater.ts` — release discovery, channel policy, signed-manifest verification, HTTPS/download policy, streaming SHA-256 download with progress/cancel/retry, disk-space preflight, maintenance mode and install orchestration.
+- `apps/desktop/src/main/update-zip.ts` — safe ZIP pre-validation/extraction (`yauzl` + `original-fs`) and `.app` bundle validation (bundle id, version, `lipo` arch, `codesign`).
+- `apps/desktop/src/main/update-installer.ts` — fixed helper shell script for graceful quit wait, pre-swap checks, backup move, bundle swap, post-swap verification, automatic rollback and result recording.
+- `packages/protocol/src/release-manifest.ts` — manifest Zod schema and embedded `TRUSTED_RELEASE_PUBLIC_KEY_PEM` (browser-safe).
+- `packages/protocol/src/update-policy.ts` — pure policy helpers: allowed URL/redirect hosts, install guard, disk-space rule, Homebrew detection and friendly error mapping.
+- `packages/core/src/release-crypto.ts` — SHA-256 streaming/file hashing and Ed25519 sign/verify helpers.
 
-- On startup (after `app.whenReady` and `Orchestrator` init), periodic timers start if `autoCheckUpdates` is enabled:
-  - Initial background check ~20 seconds after launch.
-  - Subsequent checks every **4 hours**.
-- Timers are `.unref()`ed so they never keep the app process alive. Errors in background checks are caught and recorded into state — never unhandled rejections and never repeated modal popups. A non-intrusive sidebar pill appears only when an update is available/downloading/downloaded (with **Later** to dismiss that version locally).
-- **Auto-download is OFF by default** (`autoDownloadUpdates: false`) and requires explicit opt-in in Settings → About → Updates. Even when enabled, installation/restart is **never** automatic (`autoInstallOnAppQuit = false`, `electron-updater`'s own `autoDownload` kept `false` so all downloads go through our controlled `download()` method with its own `CancellationToken`).
+## 2. Release artifacts and update feed
 
-### Manual actions and UI states (`Settings → About → Updates`)
+For version `X.Y.Z` and each architecture (`arm64`, `x64`), a release publishes:
 
-- **Check for Updates** (`updatesCheck`) → states `checking` → `available` / `not-available` / `error`.
-- **Download & Install** (`updatesDownload`) → `downloading` with real `percent`, `bytesPerSecond`, `transferredBytes`, `totalBytes` from `download-progress` events (IPC pushed at ~120 ms throttle; never synthetic progress). Duplicate clicks while a download is in flight are ignored via `downloadPromise` guard.
-- **Cancel** (`updatesCancelDownload`) → cancels the `CancellationToken`; `update-cancelled` event restores state to `available` (or `idle`).
-- **Retry** (`updatesCheck` or re-download on `available`) after an error.
-- Error mapping (`friendlyUpdateError`) turns DNS/refused/timeout/Chromium `net::ERR_*`/5xx into an offline message, `404` into a clear "release feed not available (or repository still private)" message, checksum mismatch into a checksum error, and signature rejection into a macOS signature message — never exposing raw URLs with credentials or stack traces.
-- **Release notes:** `releaseNotes` from metadata are converted to plain text by `sanitizeReleaseNotes` (removes `<script>`/`<style>` blocks and all tags, decodes basic entities, strips control chars, caps at 6000 chars) and rendered as a plain text React child (`white-space: pre-wrap`), never via `dangerouslySetInnerHTML`.
+| File | Purpose |
+|---|---|
+| `Kimia-X.Y.Z-arm64.dmg`, `Kimia-X.Y.Z-x64.dmg` | Manual installer disk images (`Kimia.app` + `Applications` shortcut). |
+| `Kimia-X.Y.Z-arm64.zip`, `Kimia-X.Y.Z-x64.zip` | In-app updater payload (extracted safely to stage the new `.app`). |
+| `kimia-release.json` | Signed manifest: `schemaVersion: 1`, `product: "Kimia"`, `appId: "ai.kimibot.desktop"`, `version`, `channel` (`stable` or `beta`), `platform: "darwin"`, `publishedAt`, `minCurrentVersion`, plain-text `releaseNotes`, and `assets[]` with `{platform, arch, format, fileName, sizeBytes, sha256}` per artifact. |
+| `kimia-release.json.sig` | Base64 **Ed25519** signature over the **exact raw UTF-8 bytes** of `kimia-release.json`. |
+| `SHA256SUMS.txt` | SHA-256 hex digests of all DMGs, ZIPs, `kimia-release.json` and `kimia-release.json.sig`. |
+| `homebrew-kimia.rb` | Generated Cask with per-architecture SHA-256 values matching the DMGs. |
+| `release-notes.md` | English notes from `CHANGELOG.md` + Persian summary + Open Anyway instructions (generated by `scripts/build-release-notes.mjs`). |
 
-### Safe install policy (`Restart & Install`)
+### Channels and endpoints
+- **Stable (default):** queries GitHub `GET /repos/Mohammad-Alipour/kimia/releases/latest` (GitHub excludes drafts and prereleases from this endpoint), verifies manifest with `channel: "stable"`. A `workflow_dispatch` public release is marked `--latest` only when the version has no prerelease suffix; `vX.Y.Z-beta.N` tags produce `channel: "beta"` in the manifest and `--prerelease` on GitHub Releases.
+- **Beta (opt-in `betaUpdates` / Update Channel = Beta):** queries `/releases?per_page=30`, ignores drafts, requires non-draft entries whose version SemVer is higher and whose manifest matches `channel: "beta"`. Switching channels discards cached downloads from the previous channel so a beta package cannot leak into a stable install.
+- **No client GitHub token:** the app never ships a GitHub PAT. Public GitHub Releases works anonymously only after the repository is public. While the repository is private, anonymous checks return HTTP 404 and Kimia shows a clear, non-fatal message pointing to manual/collaborator builds instead of embedding a secret.
+- **Custom data dir safety:** the updater tracks the actual data directory and the post-install helper relaunches via `/usr/bin/open -n <app> --args "--kimia-data-dir=<dir>"` when a non-default directory was active.
 
-`updatesRestartAndInstall` evaluates `evaluateInstallGuard` using **live Orchestrator state**:
+## 3. Cryptographic trust chain (Ed25519 + SHA-256)
 
-1. `status` must be `downloaded`.
-2. **Active work check (must all be zero/false):**
-   - active agent turns (`activeRuns`)
-   - starting/opening sessions (`openingJobs`)
-   - queued jobs (`queuedJobs`)
-   - pending approval cards (`pendingApprovals`)
-   - active Computer Use lease (`cu.getLease() !== null`)
-   If any is present → returns `{ ok: false, code: 'UPDATE_WORK_ACTIVE', reasons: [...] }`, writes an `update_install_blocked` audit entry and **never** calls `quitAndInstall`.
-3. **Signature check:** `canAutoInstall` is computed once at startup via `codesign -dv` on the app bundle and requires `Authority=Developer ID Application` with a non-empty TeamIdentifier and not ad-hoc. On unsigned builds `restartAndInstall` returns `UPDATE_UNSIGNED_BUILD` with instructions to use the manual DMG download (so unsigned users never trigger a broken half-quit).
-4. **Squirrel readiness:** `squirrelReady` is only set on Electron native `autoUpdater`'s `'update-downloaded'` event (Squirrel finished its own fetch/verification from the local proxy — not merely `electron-updater`'s early `update-downloaded` event). Otherwise returns `UPDATE_SQUIRREL_NOT_READY`.
-5. **Pre-update safety backup:** before calling `quitAndInstall`, `orch.appCreateBackup({})` creates a fresh SQLite backup. If backup creation throws, install is cancelled with `UPDATE_BACKUP_FAILED` rather than risking upgrade without a restore point.
-6. `prepareQuitForInstall` disposes embedded browser views and sets main's explicit-quit flags so `before-quit` and window `close` handlers don't block with the active-work dialog, then calls `autoUpdater.quitAndInstall(false, true)` (non-silent install with relaunch after install).
+1. Release CI signs with an **Ed25519 private key** stored only in GitHub Actions secret `KIMIA_RELEASE_SIGNING_KEY` (and an offline owner backup outside the repo at `~/.kimia-release-keys/release-ed25519-private.pem`, mode `0600`). **The private key is never committed, never embedded in `app.asar`, and never exposed to renderer or IPC.**
+2. The matching public key is embedded in the client (`TRUSTED_RELEASE_PUBLIC_KEY_PEM` in `packages/protocol/src/release-manifest.ts`, identical copy at `resources/keys/release-ed25519-public.pem`).
+3. On check, Kimia downloads `kimia-release.json` and `kimia-release.json.sig` over HTTPS, verifies the Ed25519 signature over the **raw bytes before `JSON.parse`**, then parses with `ReleaseManifestSchema`, rejects duplicate `platform:arch:format` entries, checks `appId`, `platform: "darwin"`, `channel` matching the selected channel, and verifies asset URLs resolve to approved release URLs.
+4. Manifest `version` must equal the release tag's SemVer (without `v`), must satisfy `minCurrentVersion` if set, and must be **strictly greater** (`semver.gt`) than the running `currentVersion`. Equal and older versions are never offered or downloaded.
+5. The asset for `process.platform === 'darwin'` and `process.arch` (`arm64` or `x64`) and `format: "zip"` is selected. Assets for the wrong architecture are never picked. When GitHub's asset `digest` (`sha256:...`) and `size` are available, they must also agree with the signed manifest.
+6. During download, bytes stream to `<dataDir>/updates/downloads/<file>.part-<pid>` while a streaming SHA-256 hash is computed. Only if byte count and SHA-256 match the signed manifest is `.part` renamed to the cached `.zip`. Any mismatch deletes the partial file and refuses installation.
 
-## Feed URL and token security
+### Key rotation / revocation
+If the signing private key is ever suspected compromised:
+1. Generate a new Ed25519 keypair offline (`openssl genpkey -algorithm ED25519`).
+2. Replace `KIMIA_RELEASE_SIGNING_KEY` in GitHub Secrets and overwrite `resources/keys/release-ed25519-public.pem` and `TRUSTED_RELEASE_PUBLIC_KEY_PEM` with the new public key, and ship an urgent release signed with the new key.
+3. Note: existing installed clients trust the *old* public key, so they will reject packages signed only by a new key. Users must manually download and Open Anyway a transition release if key rotation is ever forced. Keep the offline private-key backup encrypted and backed up safely so routine signing does not lose the key.
 
-- Production build relies on electron-builder-generated `Contents/Resources/app-update.yml` from `publish` in `electron-builder.yml` (GitHub provider). **Do not use `setFeedURL` for arbitrary URLs from renderer** — renderer IPC has no parameter for feed URLs.
-- The only `setFeedURL` override in code is gated by **both** `KIMI_BOT_TEST_UPDATER === '1'` and `KIMI_TEST_FEED_URL` passing `isAllowedLoopbackFeedUrl` (only credential-free `http://127.0.0.1` or `http://localhost` URLs; HTTPS or remote hosts or embedded credentials are rejected). That path also enables `forceDevUpdateConfig` only inside that explicit test mode and disables background timer (`KIMI_BOT_DISABLE_AUTO_UPDATE_TIMER=1` supported for deterministic tests).
-- **No GitHub PAT/token is ever shipped in client bundles, JS, or `app-update.yml`.** Credentials for publishing exist only in GitHub Actions secrets during CI. Consequently:
-  - When the repository becomes **public**, standard `https://github.com/Mohammad-Alipour/kimia/releases` downloads (via `electron-updater`'s public GitHub provider) work without any client token.
-  - While the repository stays **private**, public GitHub release asset URLs return 404 to anonymous clients. electron-updater's private-repo mode requires a user-supplied `GH_TOKEN` — which we deliberately do **not** distribute to general users. Until the repo is public, in-app GitHub checks cleanly surface the "release feed not available" state and point to manual download.
+## 4. Network, download, failure and concurrency rules
 
-## Release pipeline (`.github/workflows/release.yml`)
+- **URL allowlist & HTTPS:** only `https:` to `api.github.com` (release JSON), `github.com` (asset links), and redirects to `github.com`, `objects.githubusercontent.com` or `release-assets.githubusercontent.com` are permitted. Redirect hops re-validate protocol and host and cap redirect count. Metadata responses are size-capped (8 MiB manifest, 64 KiB signature, 20 s request timeout). Release page buttons open only `https://github.com/Mohammad-Alipour/kimia/releases...`.
+- **Test-only loopback feed:** `KIMI_BOT_TEST_UPDATER=1` + `KIMI_TEST_RELEASE_FEED_URL` (HTTP loopback `127.0.0.1`/`localhost` only) is honored only in explicit test runs; production env cannot point clients at arbitrary HTTP feeds.
+- **Disk space:** before downloading, `statfsSync` checks available bytes on the data volume. Required free space is `2 × asset sizeBytes + 64 MiB` (archive + extracted `.app` headroom). Insufficient space fails early with `INSUFFICIENT_DISK_SPACE` and a friendly message before downloading.
+- **Progress, cancel, postpone, retry:**
+  - Real percentage and transferred/total bytes and bytes/sec are emitted from the stream (throttled to ~120 ms for UI updates).
+  - **Cancel** aborts `AbortController`, destroys the active socket, deletes `.part` and returns cleanly to `available`.
+  - Transient socket interruptions (`ETIMEDOUT`, `ECONNRESET`, `EPIPE`, `socket hang up`, `ECONNREFUSED`) trigger up to **2 automatic retries** (3 attempts total) with 2 s and 5 s backoff, showing `retryAttempt` in state; checksum/signature errors never auto-retry.
+  - 30 s socket inactivity timeout aborts stalled transfers. Offline errors (`ENOTFOUND`, `EAI_AGAIN`, fetch failures) surface friendly connection guidance.
+  - **Later** snoozes `snoozedVersion` (dismisses the sidebar update pill for that version without disabling manual checks or future newer versions).
+- **No concurrent operations:**
+  - One `checkPromise`, one `downloadPromise` and one `installPromise` per process; repeated clicks share the in-flight operation rather than starting parallel downloads/installs.
+  - Downloading never pauses or blocks normal user work (chat, tasks, browser continue normally).
+  - Channel change resets download state; starting download while installing or while already downloading is a no-op/refusal.
 
-Separate from PR CI (`.github/workflows/ci.yml` — a PR can **never** create a release).
+## 5. Safe ZIP extraction and staged bundle validation
 
-### Triggers and guards
+Before any file touches the staged directory, `extractZipSafely` (`apps/desktop/src/main/update-zip.ts`) inspects **every** ZIP entry:
+- Rejects entries containing `..` segments, leading `/` or `\`, Windows drive letters (`C:`), backslashes or NUL bytes (mapped to `ZIP_PATH_TRAVERSAL`), invalid ZIP structure (`ZIP_INVALID`), excessive entry count or total uncompressed size.
+- Rejects symlinks whose target escapes the extracted package root and rejects special files (devices, pipes, sockets). Files are extracted first and symlinks only after all targets are verified, via Node `original-fs` (avoids Electron's `fs` asar archive interception when writing files named `*.asar`).
+- Rejects symlink/hardlink tricks and refuses to overwrite outside the staging root (`path.resolve` containment check).
 
-- **Tag push** matching `v*` (`vX.Y.Z` or prerelease `vX.Y.Z-beta.1`), or manual **`workflow_dispatch`** with an existing merged tag name and optional `allow_unsigned_draft` (default `false`).
-- Guards before any build/publish:
-  1. `scripts/verify-release-tag.mjs` checks strict SemVer format and exact equality with `package.json` `version`.
-  2. Verifies tag commit is an ancestor of `origin/main` (`git merge-base --is-ancestor`) — release only from merged commits.
-  3. Refuses to proceed if a non-draft GitHub Release for that tag already exists (prevents duplicate release).
-  4. Runs secret scan, lint, strict typecheck, all unit/integration tests and production build.
-- `concurrency` group per tag with `cancel-in-progress: false` (never interrupt a release half-way to start a duplicate).
-- Job uses `permissions: { contents: write }` only on the release job (top-level workflow `contents: read`) and `environment: release` so GitHub Environment protection rules can require maintainer approval once enabled by plan.
+After extraction, `validateMacAppBundle` verifies on the real staged `Kimia.app`:
+- `Contents/Info.plist` `CFBundleIdentifier === "ai.kimibot.desktop"` and `CFBundleShortVersionString` matches the expected release version.
+- `lipo -info` on `Contents/MacOS/Kimia` and bundled native helpers confirms they support the target architecture (`arm64` or `x86_64` for x64 packages).
+- `/usr/bin/codesign --verify --deep --strict <staged Kimia.app>` succeeds (valid Ad-hoc seal across nested frameworks/helpers).
 
-### Signing, notarization and fail-closed behavior
+Only after all checks pass does state become `downloaded` with an enabled **Install Update** button (when guided install is supported for this installation).
 
-- **With Apple credentials configured:** builds via `electron-builder.signed.yml` (same `appId` `ai.kimibot.desktop`, `productName: Kimia`, `hardenedRuntime: true`, `notarize: true`, `target: dmg + zip` for arm64). Verifies with `codesign --verify --deep --strict`, `xcrun stapler validate` and `spctl -a -t exec -vv` before creating the GitHub Release (`gh release create ... --verify-tag`, `--latest` for stable / `--prerelease` for tags containing `-`). Uploads DMG, ZIP, `latest-mac.yml`, `.blockmap` files, `SHA256SUMS.txt` and bilingual `release/release-notes.md` (generated by `scripts/build-release-notes.mjs` from `CHANGELOG.md`).
-- **Without Apple credentials (default):** step **Block public release when unsigned** exits 1 and publishes **nothing** (not even a public draft). The job fails visibly so an unsigned build can never masquerade as a signed public release.
-- **Explicit unsigned dev test:** running `workflow_dispatch` with `allow_unsigned_draft: true` builds unsigned dev DMG/ZIP and creates a **`--draft` release titled `UNSIGNED DEV DRAFT`** (draft releases are never shown at `releases/latest` and are only visible to collaborators). Never use draft unsigned builds for auto-update testing of installation.
+## 6. Safe guided installation, race-free work gate, backup and rollback
 
-### How the owner securely sets Apple secrets (never send passwords in chat)
+Guided install is available only when `app.isPackaged` on macOS, installation is **not** Homebrew-managed, and a verified bundle is in `downloaded` state.
 
-Go to GitHub repository **Settings → Secrets and variables → Actions → New repository secret** (only the owner with repo admin access):
+### Install sequence
+1. **Mutual exclusion & preflight guard:** a second click during install is ignored via `installPromise`. `evaluateInstallGuard` checks:
+   - status is `downloaded`, `guidedInstallAllowed` is true;
+   - zero active turns / opening jobs, zero queued jobs, zero pending approvals, zero active Computer Use leases.
+   If any work is active it returns `UPDATE_WORK_ACTIVE` without quitting or cancelling user tasks.
+2. **Maintenance mode (no new tasks during install):** main process enables an install-maintenance flag (`orch.setUpdateMaintenance(true)` — orchestrator gate) that blocks `enqueueJob`, `conversationSend` and `taskCreate` with code `UPDATE_INSTALL_IN_PROGRESS` **before side effects**. `taskCancel` and approval rejection remain available so running work can be stopped cleanly if the user cancels maintenance.
+3. **Data safety backup:** creates an online SQLite backup through the orchestrator's backup service into `<dataDir>/backups/` (mode `0600`) in addition to automatic `pre-migrate-*.sqlite` snapshots on future schema migrations. User chats, projects, workspaces, settings, sessions, Skills, plugins, MCP configs, agent customizations and encrypted `secret-ref` blobs live in `~/Library/Application Support/KimiBot` outside the `.app` bundle, so replacing `Kimia.app` never overwrites them.
+4. **Re-check after async work (anti-race):** *after* the async backup completes, it re-verifies the staged bundle (`validateMacAppBundle` again) and re-runs `evaluateInstallGuard` and work checks. If a task or approval started in between, install aborts cleanly, maintenance mode is released (on abort) and the app does **not** quit.
+5. **Graceful quit & helper handoff:** Kimia spawns a detached `/bin/sh` helper with fixed validated arguments (old PID, target `.app` path, staged `.app` path, result JSON path, expected version, expected arch, data dir) and returns the IPC response to the renderer **before** triggering graceful `cleanupAndQuit` (closing ACP runtime pool/orchestrator and `app.exit(0)`).
+6. **Helper script guarantees:**
+   - Waits up to **120 seconds** for the old PID to exit (`kill -0` loop). It **never kills** the app with `kill`/`SIGKILL` — if the app is still running after 120 s it aborts with no file changes and writes a failure result.
+   - Re-validates target/staged paths and staged `codesign` and version pre-swap.
+   - Moves existing `Kimia.app` to a hidden sibling backup `.Kimia-backup-<pid>.app` in the same directory, then moves (or `ditto`s across volumes) the staged bundle into place.
+   - Runs post-swap checks (`CFBundleShortVersionString`, arch and `codesign --verify --deep --strict`). On **any** failure it removes the incomplete target, restores the backup bundle and relaunches the restored previous version.
+   - On success it relaunches the new bundle via `/usr/bin/open` (LaunchServices — no `open` flags bypassing Gatekeeper) and writes a result JSON.
+7. **Post-restart reporting:** on next launch `readAndConsumeInstallResult` reads and deletes the result JSON once, sets `postInstallNotice` (shown in Settings → About → Updates with a working **Dismiss** button), records a `update_install_result` audit event, and cleans old `.app` backups only after verifying the running app is the expected installed version. Database schema migrations on first launch of the new version are transactional and preceded by `VACUUM INTO` snapshots.
 
-1. Export your `Developer ID Application` certificate + private key from Keychain Access as a `.p12` with a strong export password. Base64-encode it locally (macOS command):
+### Failure and recovery behavior
+- **Download/verify failure:** app stays running normally, `.part` is deleted, `error` state shows friendly reason and **Retry** works. Nothing in `/Applications` or `~/Applications` is touched during download/extraction.
+- **Install rejected while busy:** user keeps working; install can be retried once turns/jobs/approvals/CU leases finish (or cancelled in maintenance window if blocked).
+- **Install failure or migration/runtime failure after swap:** helper-level signature/swap failure restores the previous `.app` automatically and relaunches it. For data migrations, pre-migration snapshots remain in `<dataDir>/backups/` and Settings → Data & Backup provides dry-run-checked restore. Manual fallback is always re-installing the previous DMG (SemVer downgrade is intentionally **not** offered by the updater, but manual DMG restore with backups is possible).
+- **Permissions:** no `sudo` is ever used. If `Kimia.app` lives in a folder the user cannot write to, install fails cleanly before/during move and restores backup; user can install to `~/Applications` or drag the new DMG manually.
+
+## 7. Preserving user data, identity and Keychain across updates
+
+Unchanged identifiers (do **not** change in routine releases):
+- `appId` / bundle id: `ai.kimibot.desktop`
+- `productName` / bundle name: `Kimia` / `Kimia.app`
+- Data directory: `~/Library/Application Support/KimiBot` (override via `KIMI_BOT_DATA_DIR` or `--kimia-data-dir=`)
+- SQLite filename: `kimi-bot.sqlite`
+- Keychain `safeStorage` service: `Kimi Bot Safe Storage` (pinned via `prepareSecretStorageKey` warm-up under `Kimi Bot` name before `app.setName('Kimia')`).
+
+Preserved content (verified in packaged upgrade tests from `0.2.0` and from in-app `0.3.0 → 0.3.1`): conversations and message history, projects and workspaces, app settings and theme/icon/language preferences, provider/engine settings and CLI OAuth login state (which lives in `~/.kimi-code`, untouched), Skills, plugins/MCP server definitions and encrypted `secret-ref` values, agents and custom instructions, tasks, routines and memory.
+
+**Keychain / macOS ACL caveat (honest macOS behavior):** Ad-hoc signatures do not carry a stable Apple Team ID. macOS Keychain ACLs for `safeStorage` items trust the creating app's code requirement / CDHASH. An Ad-hoc signed replacement has a different binary CDHASH, so after an update macOS **may** display a one-time Keychain prompt such as *"Kimia wants to use your confidential information stored in 'Kimi Bot Safe Storage' in your keychain"*:
+- Clicking **Always Allow** grants the new binary access without re-entering MCP keys.
+- Clicking **Deny** makes decryption fail until allowed or keys are re-entered. Kimia never deletes Keychain items on its own and never falls back to storing plaintext secrets.
+- With the optional Developer ID path (`electron-builder.developer-id.yml`), Team ID consistency avoids most of these prompts.
+
+## 8. Gatekeeper and standard first-launch on macOS (no Developer ID required)
+
+Release bundles are signed **Ad-hoc** (`codesign --force --deep --sign - --identifier ai.kimibot.desktop` in `scripts/after-pack.cjs` and verified with `codesign --verify --deep --strict`). Because they are not signed with a paid Apple Developer ID certificate and are not notarized:
+
+1. Download `Kimia-<version>-<arch>.dmg` from GitHub Releases and verify integrity before first launch:
    ```bash
-   base64 -i DeveloperIDApplication.p12 | pbcopy
+   shasum -a 256 -c SHA256SUMS.txt --ignore-missing
    ```
-   Create secret **`CSC_LINK`** with the base64 string (or a `data:application/pkcs12;base64,...` URI), and secret **`CSC_KEY_PASSWORD`** with the `.p12` export password.
-2. Recommended notarization via App Store Connect API key (per `electron-builder` schema recommendation — <https://www.electron.build/notarize>):
-   - In App Store Connect → Users and Access → Integrations → App Store Connect API → Keys, generate a key with **Developer** role and download `AuthKey_XXXXXX.p8` (downloadable once).
-   - Base64 encode locally without printing key contents:
-     ```bash
-     base64 -i AuthKey_XXXXXX.p8 | pbcopy
-     ```
-   - Set secrets **`APPLE_API_KEY_P8_BASE64`** (base64 of `.p8`), **`APPLE_API_KEY_ID`** (Key ID), **`APPLE_API_ISSUER`** (Issuer UUID from App Store Connect).
-   - `release.yml` writes the `.p8` into `$RUNNER_TEMP/AuthKey_<id>.p8` with `chmod 600` inside the runner step and sets `APPLE_API_KEY` to that path for electron-builder's `@electron/notarize` integration. `.gitignore` blocks committing `*.p8` and `AuthKey_*.p8`.
-   - Alternative (less recommended than API key): secrets **`APPLE_ID`**, **`APPLE_APP_SPECIFIC_PASSWORD`** (app-specific password from appleid.apple.com, not your main Apple password), and **`APPLE_TEAM_ID`**.
+   (Optional stronger check: verify `kimia-release.json.sig` against Kimia's release public key — see below.)
+2. Mount DMG and drag `Kimia.app` to `/Applications` (or `~/Applications`).
+3. Launch `Kimia` from Finder/Spotlight normally.
+4. If macOS blocks first launch with *"Apple could not verify 'Kimia.app' is free of malware"* or *"developer cannot be verified"*:
+   - Open **System Settings → Privacy & Security**.
+   - Scroll to the **Security** section; a message about `Kimia.app` blocked from use appears after the attempted launch.
+   - Click **Open Anyway**, authenticate with your Mac password/Touch ID if prompted, and click **Open** in the confirmation dialog.
+   - This is Apple's standard per-app Gatekeeper override; **Gatekeeper stays enabled globally** and quarantine is left intact.
+5. **Never** run `sudo spctl --master-disable`, never run `xattr -dr com.apple.quarantine` / `xattr -cr`, and never disable SIP. Kimia and its installer/updater scripts never run these commands (asserted in tests). If you do not trust the source of a DMG, do **not** click Open Anyway — build from source instead.
 
-After adding secrets, publish flow is: owner merges approved PR into `main` → owner pushes tag `git tag v0.2.0 <merged-sha> && git push origin v0.2.0` (with `package.json` version `0.2.0`) → `release` workflow runs (optionally requiring `release` environment approval once configured).
+Offline verification of the release manifest with OpenSSL (public key file is in `resources/keys/release-ed25519-public.pem` in source):
+```bash
+# Decode base64 signature into raw bytes and verify signature over exact manifest bytes:
+openssl base64 -d -in kimia-release.json.sig -out /tmp/kimia.sig
+openssl pkeyutl -verify -pubin -inkey resources/keys/release-ed25519-public.pem -rawin -in kimia-release.json -sigfile /tmp/kimia.sig
+```
 
-## Compatibility, schema backups and recovery
+## 9. Optional future Apple Developer ID signing (no rewrite needed)
 
-- Bundle ID (`ai.kimibot.desktop`), executable name on upgrade (`Kimia.app`), data directory (`~/Library/Application Support/KimiBot`), SQLite filename (`kimi-bot.sqlite`) and Keychain service (`Kimi Bot Safe Storage`) stay constant across updates. Squirrel requires bundle ID and signing Team ID consistency across versions — never change them in a minor update.
-- **Schema migrations:** SQLite migrations are transactional and versioned. Before running pending migrations on an existing database, `AppDatabase` runs `VACUUM INTO` into `<dataDir>/backups/pre-migrate-v<from>-to-v<to>-<timestamp>.sqlite` (mode `0600`, last 5 retained). If backup fails, migration does not run.
-- **Pre-update backup:** before signed `quitAndInstall`, `appCreateBackup` writes an online SQLite backup into the backups directory.
-- **Recovery path after a bad release or migration issue:**
-  - Automatic in-app downgrade via updater is **disabled by policy** (`allowDowngrade: false`).
-  - To recover data from a bad migration: quit Kimia, back up the current `KimiBot` folder aside, and use Settings → Data & Backup → **Dry-run & restore…** on a pre-migration or pre-update backup, or manually replace `kimi-bot.sqlite` with a verified `.sqlite` backup while Kimia is closed and relaunch.
-  - To roll back the app binary: download and install the previous signed `Kimia-<oldVersion>-arm64.dmg` from GitHub Releases manually (overwrite `Kimia.app` while closed). Because schema versions only move forward, rolling back binary across a schema migration requires also restoring the pre-migration SQLite snapshot — never mix an old binary with a newer incompatible DB without checking schema version.
-  - Verified in tests: backup file creation, pre-migration snapshot integrity/schema version/row preservation, and dry-run restore checks (`storage.test.ts` and integration tests). Full in-place file-swap restore + relaunch and signed Squirrel rollback have **not** been executed end-to-end in CI and are not claimed as tested.
+The default release path (`electron-builder.yml`, `identity: null`, `afterPack` Ad-hoc signing, `notarize: false`) works with **zero Apple account cost**.
 
-## Two-version updater verification (what is tested vs blocked)
+To enable Developer ID later without rewriting the updater or architecture:
+1. `electron-builder.developer-id.yml` already exists (same `appId`, `productName`, `artifactName`, helpers and file layout, hardened runtime + notarization enabled, uses `afterPack` skipped when `KIMIA_ENABLE_DEVELOPER_ID=1` — see script guard).
+2. Add Apple credentials to GitHub Secrets (`CSC_LINK`, `CSC_KEY_PASSWORD` and App Store Connect `APPLE_API_KEY_P8_BASE64`/`APPLE_API_KEY_ID`/`APPLE_API_ISSUER` or Apple ID credentials, `APPLE_TEAM_ID`).
+3. Trigger **Release** `workflow_dispatch` with `use_developer_id: true` (default remains `false` = Ad-hoc). The same Ed25519 manifest signature, SHA-256 checks, ZIP safety, maintenance gate and guided install/rollback logic still run; packages just gain Developer ID notarization.
 
-- **Tested locally / E2E:**
-  - `scripts/run-e2e.mjs` step 29 runs real `electron-updater` `checkForUpdates()` over a local HTTP server serving `latest-mac.yml`: higher SemVer (`0.9.0`) detected, equal (`0.2.0`) and older (`0.1.0`) versions not offered, corrupt YAML produces `error` state, dropped connection produces friendly offline message, release notes script stripped, `updatesRestartAndInstall` refused when nothing downloaded.
-  - Unit/integration tests cover guard evaluation against real SQLite pending approval state and `evaluateInstallGuard` reason codes.
-  - Packaged two-version script (`scripts/verify-updater-packaged.mjs`) builds real `0.2.0` and `0.2.1` packages, serves real electron-builder `latest-mac.yml` and real `0.2.1` ZIP over local HTTP to the packaged `0.2.0` app, verifies higher-version detection, real download progress and `sha512` verification of the real ZIP, equal/older/downgrade non-offering, offline/corrupt metadata errors, tampered sha512 checksum rejection, real mid-download cancel with byte-transfer halt and full retry. On unsigned packages `electron-updater` completes and sha512-verifies the ZIP download (`status: downloaded`), while Kimia's own policy refuses `quitAndInstall` (`UPDATE_UNSIGNED_BUILD`) so the app never half-quits; Squirrel's internal signature rejection within the test window was not separately observed. Signed Squirrel install is recorded as blocked on Apple Developer ID credentials. See `docs/validation/updater-packaged-evidence.json` and the final report for exact observed results.
-- **BLOCKED without Apple Developer ID certificate:**
-  - A complete signed macOS Squirrel auto-install that quits, replaces `Kimia.app` and relaunches into the new signed version. Recorded honestly as **blocked on Apple signing credentials**, never claimed as passing on unsigned packages.
+## 10. Homebrew (prepared structure; remote tap NOT yet public)
+
+- Source Cask is generated at `packaging/homebrew-tap/Casks/kimia.rb` by `scripts/update-homebrew-cask.mjs` from actual SHA-256 of `Kimia-<version>-arm64.dmg` (`sha256 arm:`) and `Kimia-<version>-x64.dmg` (`sha256 intel:`), `arch arm: "arm64", intel: "x64"`, GitHub release URL with `#{version}` and `#{arch}` interpolation, `livecheck` `:github_latest`, `zap` entries and Open Anyway caveats.
+- Target install command once published by the owner: `brew install --cask mohammad-alipour/tap/kimia` (maps to GitHub repo `Mohammad-Alipour/homebrew-tap`, file `Casks/kimia.rb`). **This remote command is NOT operational today** — `Mohammad-Alipour/homebrew-tap` is not published publicly and no public GitHub Release exists yet. Publishing it requires explicit owner action. See [packaging/homebrew-tap/README.md](../../packaging/homebrew-tap/README.md).
+- **Non-interference with Homebrew:** the updater detects Homebrew-managed installations both by canonical `Caskroom` path segment and by matching `realpath` of `/opt/homebrew/Caskroom/kimia/<version>/Kimia.app` or `/usr/local/Caskroom/kimia/...` symlinks (covers custom `--appdir` installs). For Homebrew-managed bundles:
+  - `installMode: "homebrew-managed"`, `isHomebrewInstall: true`, `canGuidedInstall: false`.
+  - Internal `download()` refuses and **Install Update** is not offered; bundle files, Caskroom and `Info.plist` are never modified.
+  - Users can still view release information and use a working **Copy brew upgrade command** button (`brew upgrade --cask mohammad-alipour/tap/kimia`) that writes the exact command to the macOS clipboard, then upgrade via Homebrew.
+
+## 11. CI/CD pipeline and self-hosted runner safety
+
+### `.github/workflows/release.yml`
+- Triggers on tag `v*` push or `workflow_dispatch` (`tag`, `publish_public` default `false`, `use_developer_id` default `false`).
+- Default runner: **GitHub-hosted `macos-15`**; `vars.KIMIA_RELEASE_RUNNER` is honored only while `github.event.repository.private` is true.
+- Steps: checkout (`fetch-depth: 0`), Node 24.x, locked `npm ci`, esbuild/Electron binary setup, universal Swift helper build (`lipo` `arm64` + `x86_64`), tag/version/ancestry check (`scripts/verify-release-tag.mjs`: exact SemVer equal to `package.json.version`, `origin/main` ancestry required unless manual draft-only dispatch with `ALLOW_UNMERGED_DRAFT=1`, no non-draft duplicate release), secret scan + git-history scan + `lint` + `typecheck` + unit/integration tests + real Electron UI E2E (`KIMI_BOT_NO_LIVE_PROVIDER=1`), Ad-hoc (or optional Developer ID) DMG + ZIP for arm64 and x64, per-arch `verify-package-arch.mjs` (DMG mount, `CFBundleIdentifier`, exact `lipo` arch, `codesign --verify --deep --strict`, icons and universal helpers), release notes, Ed25519 manifest signing + `SHA256SUMS.txt`, Homebrew Cask generation and `preflight:release` verification — all **before any upload**.
+- **Draft by default:** tag pushes and `workflow_dispatch` with `publish_public=false` create/update a **Draft Release** (`--draft`, `--target` commit SHA for dispatch, `--prerelease` for pre-releases, never marking beta as latest). Drafts do not publish public releases and do not appear at `releases/latest`. Publishing requires explicit manual dispatch with `publish_public=true` (converts an existing Draft to published via `gh release edit --draft=false` after uploading with `--clobber`).
+
+### `.github/workflows/ci.yml` and runner safety
+- CI job `runs-on` expression:
+  `${{ ((github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.KIMIA_CI_RUNNER) && fromJSON(vars.KIMIA_CI_RUNNER)) || 'macos-15' }}`
+- Consequence: self-hosted local runner `mac-alip-kimia` runs jobs **only while the repository is private and only for same-repo branches (never fork PRs)**. The moment the owner makes the repo public — or for any fork PR — jobs automatically run on **GitHub-hosted `macos-15`** without editing files, so untrusted public PR code cannot touch the owner's Mac, Keychain or files.
+
+## 12. Verification summary (what is tested vs simulated vs untested)
+
+- **Unit / integration (Vitest):** manifest schema/signature (tampered JSON, wrong key, missing sig), SemVer & downgrade, install guard states, disk-space rule, URL allowlist/redirect policy, Homebrew path logic, real binary ZIP traversal/absolute/symlink escape rejection, real helper script swap and rollback on broken code signature, and maintenance gate blocking new tasks/turns while allowing cancel.
+- **Packaged app acceptance (`scripts/verify-custom-updater-packaged.mjs`):** runs on real `0.2.0 → 0.3.0` DMG upgrade and real `0.3.0 → 0.3.1` packaged guided install with relaunch, keychain decryption check, Ed25519 wrong-key/unsigned rejection, architecture mismatch, downgrade/equal version zero-download checks, corrupt ZIP and SHA-256 mismatch rejection, HTTP 503 + Retry, real mid-download Cancel, active-turn install refusal, and real rollback after post-swap bundle tampering. Only the GitHub Releases API JSON responses are simulated on loopback; real release signing key, real DMG/ZIP archives, real filesystem swaps and real Keychain are used.
+- **Homebrew local (`scripts/verify-homebrew-local.mjs`):** real `brew tap` from a temporary local git tap, real `brew install --cask` into isolated `--appdir`, real launch of the installed `.app` confirming Homebrew mode + non-modification of files + working clipboard button, real `brew upgrade --cask` `0.3.0 → 0.3.1`, and complete uninstall/untap restoring pre-test Homebrew state. Remote public tap install is **untested because Tap and public release are intentionally not published yet**.
+- **Architectures:** both `arm64` and `x64` DMG/ZIP are built and structurally verified separately (arch slices via `lipo`, bundle id, `codesign`, universal helpers, DMG layout). `arm64` is additionally installed and launched natively on the Apple Silicon Mac. **Native execution of the `x64` app on Intel hardware (or Rosetta) has not been run on this machine** (Rosetta is not installed and no `sudo`/system modification was used to install it).
+- **GitHub public feed & Gatekeeper "Open Anyway" click-through:** public feed requires public repository + public release (owner approval). Open Anyway flow is documented per Apple standard and never automated with security bypass flags; automated tests install locally built Ad-hoc bundles directly (no quarantine attribute from browser download).

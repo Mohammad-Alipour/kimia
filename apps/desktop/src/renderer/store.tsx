@@ -89,6 +89,7 @@ export function useApp(): AppContextValue {
 
 const defaultSettings: AppSettings = {
   theme: 'dark',
+  language: 'en',
   appIcon: 'dark',
   autoCheckUpdates: true,
   autoDownloadUpdates: false,
@@ -548,6 +549,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const applyTheme = () => {
       const theme = settings.theme === 'system' ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : settings.theme;
       root.setAttribute('data-theme', theme);
+      root.setAttribute('dir', settings.language === 'fa' ? 'rtl' : 'ltr');
+      root.setAttribute('lang', settings.language === 'fa' ? 'fa' : 'en');
     };
     applyTheme();
     root.style.setProperty('--reduced-motion', settings.reducedMotion ? '1' : '0');
@@ -555,7 +558,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const mq = window.matchMedia('(prefers-color-scheme: light)');
     mq.addEventListener('change', applyTheme);
     return () => mq.removeEventListener('change', applyTheme);
-  }, [settings.theme, settings.reducedMotion]);
+  }, [settings.theme, settings.reducedMotion, settings.language]);
 
   // Global keyboard shortcuts
   useEffect(() => {

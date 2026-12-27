@@ -12,7 +12,12 @@ import { AppUpdateManager } from './updater.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..', '..');
 
-const dataDir = process.env.KIMI_BOT_DATA_DIR ? path.resolve(process.env.KIMI_BOT_DATA_DIR) : path.join(app.getPath('appData'), 'KimiBot');
+const dataDirArg = process.argv.find((a) => a.startsWith('--kimia-data-dir='))?.slice('--kimia-data-dir='.length);
+const dataDir = dataDirArg && dataDirArg.trim() && !dataDirArg.includes('\0')
+  ? path.resolve(dataDirArg)
+  : process.env.KIMI_BOT_DATA_DIR
+    ? path.resolve(process.env.KIMI_BOT_DATA_DIR)
+    : path.join(app.getPath('appData'), 'KimiBot');
 // Keep legacy name at module init so Electron's OSCrypt binds to the existing 'Kimi Bot Safe Storage' Keychain item.
 // Switched to 'Kimia' inside whenReady after safeStorage warm-up in prepareSecretStorageKey().
 app.setName('Kimi Bot');
@@ -356,10 +361,10 @@ if (!gotLock) {
       orch: orch!,
       currentVersion: app.getVersion(),
       emit: (state) => sendToRenderer('kb:updates', state),
-      prepareQuitForInstall: () => {
+      prepareQuitForInstall: async () => {
         isQuittingExplicitly = true;
         keepAliveInBackground = false;
-        try { browser?.disposeAll(); } catch { /* best effort */ }
+        await cleanupAndQuit();
       },
     });
     updater.start();

@@ -370,6 +370,9 @@ export class TurnEngine {
   // ---------------------------------------------------------------- Job scheduling
 
   enqueueJob(job: Omit<QueuedTurnJob, 'enqueuedAt'>): { queued: boolean } {
+    if (this.maintenanceMode) {
+      throw new AppError('UPDATE_INSTALL_IN_PROGRESS', 'Update installation in progress; new tasks cannot start until maintenance ends');
+    }
     if (this.callbacks.isEmergencyStopped()) {
       throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency stop is active. Resume safety state before starting new runs.');
     }
@@ -377,6 +380,16 @@ export class TurnEngine {
     this.jobQueue.sort((a, b) => b.priority - a.priority || a.enqueuedAt - b.enqueuedAt);
     this.pumpQueue();
     return { queued: true };
+  }
+
+  private maintenanceMode = false;
+
+  setUpdateMaintenanceMode(active: boolean): void {
+    this.maintenanceMode = active;
+  }
+
+  isUpdateMaintenanceMode(): boolean {
+    return this.maintenanceMode;
   }
 
   private concurrencyLimit(): number {

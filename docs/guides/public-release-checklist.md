@@ -2,7 +2,7 @@
 
 Language: **English** · Back to [README](../../README.md) · Related: [Release & Update](release-update.md), [SECURITY.md](../../SECURITY.md)
 
-Date of audit: **2026-12-26**. Audited branch: `feat/kimia-release-readiness` (branched from PR #2 head `7b3bbe4093f0b93030e9743a0938886c100302f6` so PR #2 was left untouched).
+Date of audit: **2026-12-26** (updated for `0.3.0` Ad-hoc / custom updater on **2026-12-27**). Audited branch: `feat/kimia-release-readiness` (branched from PR #2 head `7b3bbe4093f0b93030e9743a0938886c100302f6` so PR #2 was left untouched).
 
 Nothing below that is marked **owner decision / blocked** has been executed. Visibility, merge, public release, license selection, repository rename and history rewrite were **not** performed.
 
@@ -28,10 +28,11 @@ Target repository: `Mohammad-Alipour/kimia` — **currently `private: true`** (`
   - Runner name: **`mac-alip-kimia`** (id `21`), repo: `Mohammad-Alipour/kimia`, status **`online`** (verified via API), labels: `self-hosted`, `macOS`, `ARM64`, `kimia`, `local-mac`.
   - Install directory: `~/actions-runner-kimia` (copied clean `bin/` and `externals/` + public scripts only — **no** `.credentials` or `.runner` copied from `Teamche`; fresh registration via GitHub API registration token used in memory only and unset afterwards).
   - LaunchAgent service: `~/Library/LaunchAgents/actions.runner.Mohammad-Alipour-kimia.mac-alip-kimia.plist` — independent of `actions.runner.Mohammad-Alipour-Teamche.mac-alip.plist` (both verified running concurrently).
-  - `ci.yml` and `release.yml` now target `runs-on: [self-hosted, kimia]` so jobs run immediately on the local Mac with no GitHub-hosted macOS minute billing or hosted queue. Two local-environment adjustments were required and verified: `SessionCreate=false` on the runner plist (so Electron `safeStorage`/Keychain works — tested roundtrip), and `cache: npm` removed plus optional `upload-artifact` gated behind `KIMIA_UPLOAD_CI_ARTIFACTS=true` because Azure Blob endpoints (`*.blob.core.windows.net`) time out on this Mac's network. All lint, typecheck, secret scans, unit/integration tests, Electron E2E and DMG/ZIP package + structure verification steps remain strict and required.
+  - **Update for `0.3.0` — runner selection is now conditional and public-safe:** `ci.yml` uses:
+    `${{ ((github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.KIMIA_CI_RUNNER) && fromJSON(vars.KIMIA_CI_RUNNER)) || 'macos-15' }}`
+    So the self-hosted local runner runs CI jobs **only while the repository is private and only for non-fork (same-repo) branches/PRs**. The moment the repo becomes public **or** a PR comes from a fork, jobs automatically run on GitHub-hosted **`macos-15`** without editing YAML. `release.yml` uses GitHub-hosted `macos-15` by default too (optional `vars.KIMIA_RELEASE_RUNNER` only while `private`). `package-smoke` builds and separately verifies both `arm64` and `x64` DMG/ZIP via `verify-package-arch.mjs`. On the local runner `SessionCreate=false` is set so Electron `safeStorage`/Keychain works, `cache: npm` is off, and `upload-artifact` is opt-in (`KIMIA_UPLOAD_CI_ARTIFACTS=true`) because Azure Blob endpoints time out on this Mac's network.
 - **Security implications (important):**
-  - A self-hosted runner executes workflow code with local user permissions on the owner's Mac. It is safe here while the repository is **private** and only trusted collaborators push/PR.
-  - **Before making the repository public**, do NOT leave `[self-hosted, kimia]` open to untrusted fork PRs: either require approval for all outside-collaborator workflow runs in **Settings → Actions → General → Fork pull request workflows** (and never auto-approve unknown forks), or switch `runs-on` back to GitHub-hosted macOS runners so untrusted PR code cannot run on the owner's Mac.
+  - A self-hosted runner executes workflow code with local user permissions on the owner's Mac. It is used here **only** while private and for non-fork branches; fork PRs and public-repo runs never touch it due to the `runs-on` expression above.
   - Note: GitHub branch protection on `main` remains `HTTP 403` on a private repo on a free plan — self-hosted runner labels do not bypass GitHub's branch protection plan gating.
 
 ## 2. Pre-publication checklist
@@ -43,7 +44,7 @@ Target repository: `Mohammad-Alipour/kimia` — **currently `private: true`** (`
 - [x] Operational guides in `docs/guides/` and main user guides mirrored in `docs/guides/fa/`.
 - [x] `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `ROADMAP.md`, `THIRD_PARTY_NOTICES.md` present; bug report and feature request issue forms, `config.yml` and PR template updated; `QUICKSTART.fa.md` cross-links new docs.
 - [x] Real demo screenshots in `docs/media/` captured from the real UI in an isolated demo workspace with synthetic demo data (verified free of private home paths, API keys and personal accounts).
-- [ ] **License — OWNER DECISION REQUIRED.** Currently `UNLICENSED` with no `LICENSE` file. Owner must choose before calling the project "open source" (common options: **MIT** — permissive, simple; **Apache-2.0** — permissive with explicit patent grant and notice requirements, matches ACP SDK; **AGPL-3.0** — strong copyleft requiring source offer to network users, affects SaaS wrapping; or keep proprietary `UNLICENSED` while distributing source). Changing license after third-party contributions requires contributor consent. Only then add `LICENSE` and update `package.json.license`.
+- [ ] **License — OWNER DECISION REQUIRED.** Currently `UNLICENSED` with no `LICENSE` file. Dependency license audit and recommendation are documented in [license-recommendation.md](license-recommendation.md): **recommended Apache-2.0** (matches ACP SDK Apache-2.0, explicit patent grant, trademark carve-out, zero GPL/AGPL/SSPL deps) with **MIT** as permissive alternative. Only after owner picks one, add `LICENSE` and update `package.json.license` and README license sections.
 - [ ] Owner merges PRs (PR #2 and dependent Kimia PR) after review; no merge was performed by the agent.
 
 ### Name / trademark preliminary check (advisory, not legal advice)
@@ -65,7 +66,7 @@ Owner confirmed display name **`Kimia`**, which is implemented and not re-asked.
 
 ### Repository name note (changed externally by owner during session)
 - At branch creation the repository was `Mohammad-Alipour/kimi-bot`. During this session GitHub API observed `full_name: "Mohammad-Alipour/kimia"` (`https://github.com/Mohammad-Alipour/kimia`) — **the repository was renamed by the owner externally on GitHub** (this agent never called any rename API or changed repository names). Old GitHub URLs (`.../kimi-bot`) continue to redirect to `.../kimia`.
-- To match the canonical repository name, `publish.repo` in `electron-builder.yml` and `electron-builder.signed.yml`, `KIMIA_RELEASES_URL` / `isTrustedReleasePageUrl` in `update-policy.ts`, README badges/links and guide links were updated to `Mohammad-Alipour/kimia`.
+- To match the canonical repository name, release URLs in `update-policy.ts` (and optional `electron-builder.developer-id.yml`), `KIMIA_RELEASES_URL` / `isTrustedReleasePageUrl` in `update-policy.ts`, README badges/links and guide links were updated to `Mohammad-Alipour/kimia`.
 - Internal compatibility identifiers remain **unchanged**: npm `package.json` `name` is still `kimi-bot`, `appId` remains `ai.kimibot.desktop`, data directory remains `~/Library/Application Support/KimiBot`, SQLite filename remains `kimi-bot.sqlite`, and Keychain service remains `Kimi Bot Safe Storage`. (Local git `origin` URL was also pointed at `.../kimia.git` for direct fetches.)
 
 ## 3. Security audit for going public (source, git history, assets, artifacts)
@@ -93,4 +94,7 @@ Owner confirmed display name **`Kimia`**, which is implemented and not re-asked.
 - Trusted-local execution (no OS sandbox). Always Ask mitigates risky tool calls at app policy level only.
 - SQLite chats/settings unencrypted at rest (use FileVault); MCP secrets encrypted via macOS Keychain `safeStorage`; older backups / pre-migration snapshots may hold pre-encryption data.
 - Computer Use requires macOS TCC grants; live native click/type has **not** been validated with TCC on this machine and is reported as **blocked on TCC**, never as passed.
-- Unsigned DMGs are **not** production auto-updatable and are **not** distributed as signed releases.
+- Release DMG/ZIP packages for `0.3.0` are **Ad-hoc** signed (free, no Apple Developer ID needed). Downloaded bundles must use Apple's standard **Open Anyway** flow on first launch — Gatekeeper is never disabled and quarantine is never stripped.
+- In-app updates use the custom updater verifying an **Ed25519-signed release manifest** with public key `TRUSTED_RELEASE_PUBLIC_KEY_PEM` pinned in the app plus streaming **SHA-256** and architecture checks. Signing private key lives in GitHub Secret **`KIMIA_RELEASE_SIGNING_KEY`** (already set on the repo for CI signing; never committed or bundled) with an offline backup at `~/.kimia-release-keys/release-ed25519-private.pem` (`0600`, outside the repo) — owner must also store a secure backup in their password manager before publishing widely.
+- `release.yml` builds **arm64 + x64** DMG/ZIP, verifies each architecture separately, runs full quality/E2E/preflight checks and creates **Draft Releases only by default** (`publish_public=true` manual input is required to publish non-draft). No public Release was created by the agent.
+- **Homebrew:** `packaging/homebrew-tap/` contains the Cask template (`Casks/kimia.rb` generated from real DMG SHA-256 per arch) and local install/upgrade tests pass (`7/7`), but **`brew install --cask mohammad-alipour/tap/kimia` is not operational yet** until owner publishes public repo `Mohammad-Alipour/homebrew-tap` and a public GitHub Release.

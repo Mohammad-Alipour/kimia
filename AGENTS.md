@@ -1,7 +1,7 @@
 # AGENTS.md — engineering contract
 
 ## Mission
-Build Kimi Bot (private repository `kimi-bot`), a real, independent, installable macOS application for persistent agent teams using the user's existing Kimi Code CLI login through officially documented ACP. The app should support the workflows of always-on agent workspaces, with an original UI and no implication of endorsement by Moonshot AI, xAI, Cursor or OpenBot.
+Build Kimia / Kimi Bot (private repository `Mohammad-Alipour/kimia`, originally `kimi-bot`), a real, independent, installable macOS application for persistent agent teams using the user's existing Kimi Code CLI login through officially documented ACP. The app should support the workflows of always-on agent workspaces, with an original UI and no implication of endorsement by Moonshot AI, xAI, Cursor or OpenBot.
 
 ## Read first
 Read MASTER_PROMPT.md, README.md, all docs/01–08, IMPLEMENTATION_STATUS.md. Before using an upstream interface, verify the current installed CLI version, versioned official docs and negotiated capabilities. Specs win over convenience; if upstream evidence contradicts a spec, record and resolve the discrepancy, rather than silently inventing an API.
@@ -14,7 +14,7 @@ Read MASTER_PROMPT.md, README.md, all docs/01–08, IMPLEMENTATION_STATUS.md. Be
 - Do not fork or copy OpenBot Desktop (noncommercial license). Study public documentation and independently implement functionality; check exact revision/license and preserve notices for any approved permissively licensed reuse. No proprietary Grok/Cursor UI pixels, names, assets, text, extracted binaries or exact visual clone.
 - No hardcoded Kimi model IDs, reasoning levels, protocol versions, config paths or quota numbers unless explicitly verified for the pinned version. Negotiate capabilities. Unknown/unavailable != zero or supported. Never use reverse-engineered endpoints, scrape cookies/tokens, bypass plan limits, silently substitute API billing or change global Kimi config.
 - No fake data or inert controls in production. Fixtures are test-only and visibly labeled in development. If a feature is unavailable, hide/disable it with a truthful reason. Never fabricate progress percentages, token use, findings, test passes, approvals or persistence.
-- Use UTF-8 files, accessible keyboard shortcuts and English UI strings via an i18n-ready dictionary. Persian/RTL is a planned localization, not a blocker for phase 1. Preserve IME and bidirectional content now.
+- Use UTF-8 files, accessible keyboard shortcuts and English UI strings via an i18n-ready dictionary. English is the default UI language and Persian/RTL localization is supported via the i18n dictionary (`language` setting); preserve IME and bidirectional content.
 
 ## Safety and privacy
 - Always Ask/least privilege by default. No arbitrary shell exposed by renderer; no automatic YOLO, secret access, external posting, pushes, merges, deletes, destructive commands, or credential changes. Obtain separate scoped user approvals for high-impact actions. The CLI may execute tools itself; verify enforcement, distinguish honest trusted-local mode from actual isolation. A worktree or IPC validator is not an OS sandbox.

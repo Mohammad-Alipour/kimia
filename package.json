@@ -1,9 +1,9 @@
 {
   "name": "kimi-bot",
   "productName": "Kimia",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Kimia \u2014 Your personal AI workspace. Independent local-first macOS desktop agent workspace powered by Kimi Code CLI over ACP. Not affiliated with Moonshot AI.",
+  "description": "Kimia — Your personal AI workspace. Independent local-first macOS desktop agent workspace powered by Kimi Code CLI over ACP. Not affiliated with Moonshot AI.",
   "license": "UNLICENSED",
   "type": "module",
   "main": "dist/main/index.mjs",
@@ -27,7 +27,12 @@
     "smoke:live-gui": "npm run build && node scripts/verify-live-gui.mjs",
     "perf:baseline": "npm run build && node scripts/perf-baseline.mjs",
     "secret:scan": "node scripts/secret-scan.mjs",
-    "audit:history": "node scripts/security-audit-history.mjs"
+    "audit:history": "node scripts/security-audit-history.mjs",
+    "dist:x64": "npm run build && bash scripts/build-cu-helper.sh && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --x64 --publish never --config electron-builder.yml",
+    "dist:both": "npm run build && bash scripts/build-cu-helper.sh && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --arm64 --x64 --publish never --config electron-builder.yml",
+    "verify:dist:x64": "node scripts/verify-package-arch.mjs --arch x64",
+    "verify:dist:arm64": "node scripts/verify-package-arch.mjs --arch arm64",
+    "preflight:release": "node scripts/verify-release-artifacts.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.9.0",
@@ -35,18 +40,21 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "croner": "^9.0.0",
-    "electron-updater": "6.8.11",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^9.0.0",
     "remark-gfm": "^4.0.0",
+    "semver": "7.8.6",
+    "yauzl": "3.4.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/semver": "7.8.0",
+    "@types/yauzl": "3.4.0",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "45.8.2",
     "electron-builder": "26.18.0",

@@ -44,7 +44,6 @@ export function MessengerSidebar(): React.ReactElement {
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const updateState = useUpdateState();
-  const [dismissedVersion, setDismissedVersion] = useState<string | null>(() => loadJson<string | null>('kb.dismissedUpdateVersion', null));
   const openUpdatesPage = () => {
     setAccountOpen(false);
     sessionStorage.setItem('kb.settingsTab', 'about');
@@ -281,13 +280,13 @@ export function MessengerSidebar(): React.ReactElement {
       </div>
 
       <div className="kb-side-foot" ref={accountRef}>
-        {updateState && (updateState.status === 'downloading' || updateState.status === 'downloaded' || (updateState.status === 'available' && updateState.latestVersion !== dismissedVersion)) && (
+        {updateState && (updateState.status === 'downloading' || updateState.status === 'downloaded' || (updateState.status === 'available' && updateState.latestVersion !== updateState.snoozedVersion)) && (
           <div className="kb-update-pill" data-testid="sidebar-update-pill">
             <button className="kb-update-pill-main" onClick={openUpdatesPage} data-testid="sidebar-update-open">
               <Download size={14} /> <span className="ellipsis">{updateState.status === 'downloaded' ? `Update v${updateState.latestVersion} ready` : updateState.status === 'downloading' ? `Downloading ${updateState.percent ?? 0}%` : `Update v${updateState.latestVersion} available`}</span>
             </button>
             {updateState.status === 'available' && (
-              <button className="kb-update-pill-later" data-testid="sidebar-update-later" onClick={() => { const v = updateState.latestVersion || ''; setDismissedVersion(v); saveJson('kb.dismissedUpdateVersion', v); }}>Later</button>
+              <button className="kb-update-pill-later" data-testid="sidebar-update-later" onClick={() => void api('updatesSnooze')}>Later</button>
             )}
           </div>
         )}
