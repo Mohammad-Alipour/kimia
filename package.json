@@ -4,7 +4,7 @@
   "version": "0.3.0",
   "private": true,
   "description": "Kimia — Your personal AI workspace. Independent local-first macOS desktop agent workspace powered by Kimi Code CLI over ACP. Not affiliated with Moonshot AI.",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "dist/main/index.mjs",
   "packageManager": "npm@11.21.3",

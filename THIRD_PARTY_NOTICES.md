@@ -3,7 +3,7 @@
 Kimia (formerly Kimi Bot) is an independent, unofficial application. It does **not** bundle or redistribute the Kimi Code CLI; users provide their own separately installed official Kimi Code CLI 2.x and complete official OAuth login directly with Kimi Code.
 
 ## Project name, license and artwork
-- **License (status pending owner confirmation):** currently `UNLICENSED` in `package.json`. Project copyright holder is **Mohammad Alipour**. Proposed license is **Apache License 2.0** (full compatibility/ownership review and exact pending changes in `docs/guides/license-final-review.md`), **not yet applied** until owner confirms.
+- **License:** **Apache License 2.0** (`LICENSE` and `NOTICE` in repository root, with `NOTICE` also bundled at `Contents/Resources/NOTICE` inside `.app`). Copyright (c) 2026 Mohammad Alipour. Brand name "Kimia" and logo #03 trademark rights are retained by the owner (Apache License 2.0 §6). Full compatibility and ownership audit: `docs/guides/license-final-review.md`.
 - **Name `Kimia`:** display name chosen and approved by the project owner. Preliminary brand overlap notes (not a legal opinion) are in `docs/guides/public-release-checklist.md`.
 - **Logo (design #03):** original geometric terminal-robot icon supplied and approved by the project owner in `assets/brand/kimia-icon-dark.png` and `assets/brand/kimia-icon-light.png`. Project artwork — does not reproduce the Kimi Code, Grok Bot or OpenBot logo.
 - **Third-party brand names:** "Kimi" and "Kimi Code" belong to Moonshot AI. "Grok" / "Grok Bot" and "Cursor" belong to their respective owners. Mentioned only for interoperability and non-endorsement notices.

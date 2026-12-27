@@ -41,7 +41,7 @@ Kimia یک فضای کاری دسکتاپ محلی (local-first) برای مک �
 - نسخهٔ `0.3.0` با نام `Kimia.app` داخل `Kimia-<version>-arm64.dmg` و `Kimia-<version>-x64.dmg` (به‌همراه فایل‌های `.zip` مخصوص به‌روزرسانی درون‌برنامه) ساخته می‌شود و با امضای رایگان **Ad-hoc** امضا می‌شود — **نیازی به خرید حساب Apple Developer ID و Notarization نیست**.
 - صحت آپدیت با **امضای دیجیتال Ed25519 روی مانیفست انتشار (`kimia-release.json` و فایل `.sig`)** با کلید عمومی جاسازی‌شده درون برنامه و هش **SHA-256** فایل‌ها تضمین می‌شود. جزئیات در [راهنمای انتشار و به‌روزرسانی](docs/guides/fa/release-update.md).
 - **هنوز هیچ Release عمومی منتشر نشده و مخزن هنوز Private است.** خروجی گردش‌کار انتشار به‌صورت پیش‌فرض **Draft Release** است و انتشار نهایی فقط با تأیید صریح مالک انجام می‌شود. تصویر badgeها و بررسی آپدیت ناشناس GitHub پس از Public شدن مخزن برای عموم فعال می‌شوند.
-- **وضعیت مجوز نرم‌افزار:** فعلاً `UNLICENSED` است (تصمیم مالک). پیشنهاد مجوز **Apache-2.0** (و گزینهٔ جایگزین **MIT**) همراه با ممیزی مجوز وابستگی‌ها در [سند پیشنهاد مجوز](docs/guides/license-recommendation.md) آمده است.
+- **مجوز نرم‌افزار:** تحت مجوز متن‌باز **Apache License 2.0** (`LICENSE` و `NOTICE`) منتشر می‌شود، با حفظ حقوق علامت تجاری نام و لوگوی Kimia برای مالک (طبق بند ۶ مجوز).
 
 ### دانلود و راستی‌آزمایی فایل DMG
 
@@ -186,7 +186,7 @@ npm run verify:dist     # بررسی arm64، bundle id، امضا، نصب و ا
 - [انتشار و به‌روزرسانی خودکار](docs/guides/fa/release-update.md) — [English](docs/guides/release-update.md)
 - [رفع مشکلات و محدودیت‌ها](docs/guides/fa/troubleshooting.md) — [English](docs/guides/troubleshooting.md)
 - [معماری](docs/guides/architecture.md) و [توسعه](docs/guides/development.md)
-- [چک‌لیست آمادگی Public شدن](docs/guides/public-release-checklist.md)، [CONTRIBUTING.md](CONTRIBUTING.md)، [SECURITY.md](SECURITY.md)، [CHANGELOG.md](CHANGELOG.md)، [ROADMAP.md](ROADMAP.md)، [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- [چک‌لیست آمادگی Public شدن](docs/guides/public-release-checklist.md)، [راهنمای گام‌به‌گام انتشار عمومی و حفاظت از شاخه/محیط انتشار](docs/guides/public-release-runbook.md)، [مجوز Apache-2.0](LICENSE)، [`NOTICE`](NOTICE)، [CONTRIBUTING.md](CONTRIBUTING.md)، [SECURITY.md](SECURITY.md)، [CHANGELOG.md](CHANGELOG.md)، [ROADMAP.md](ROADMAP.md)، [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
 ## گزارش باگ و مشارکت
 
@@ -194,6 +194,6 @@ npm run verify:dist     # بررسی arm64، bundle id، امضا، نصب و ا
 
 ## مجوز (License)
 
-**هیچ مجوز نرم‌افزاری هنوز انتخاب نشده است (`UNLICENSED` در `package.json`).** تا زمانی که مالک پروژه صراحتاً یکی از گزینه‌ها (مانند MIT، Apache-2.0 یا AGPL-3.0) را انتخاب نکند، تمام حقوق متعلق به مالک است و هیچ مجوزی به‌صورت پیش‌فرض اعمال نشده است. بر اساس ممیزی وابستگی‌ها (بدون مجوزهای GPL/AGPL/SSPL و با SDK رسمی ACP تحت Apache-2.0)، پیشنهاد **Apache-2.0** (و گزینهٔ ساده‌تر **MIT**) در سند [پیشنهاد مجوز برای تأیید مالک](docs/guides/license-recommendation.md) و [بررسی نهایی Apache-2.0](docs/guides/license-final-review.md) توضیح داده شده است؛ هیچ‌کدام تا تأیید صریح مالک اعمال نمی‌شود. مجوز وابستگی‌های شخص ثالث در [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) آمده است. لوگوی Kimia (طرح ۰۳) اثر اختصاصی تأییدشده توسط مالک پروژه است و نام Kimi / Kimi Code متعلق به Moonshot AI است.
+کد این پروژه تحت مجوز **[Apache License 2.0](LICENSE)** است — حق کپی‌رایت (c) ۲۰۲۶ Mohammad Alipour (همچنین به فایل [`NOTICE`](NOTICE) مراجعه کنید). بر اساس این مجوز می‌توانید کد را استفاده، تغییر و بازتوزیع کنید و از پوشش صریح ثبت اختراع و الزام‌های حفظ متن مجوز/اعلان‌های آن بهره‌مند شوید. **توجه دربارهٔ علامت تجاری (مادهٔ ۶ Apache-2.0):** این مجوز حق استفاده از نام **Kimia** یا طراحی لوگو (طرح #03) را به‌جز معرفی منشأ اثر اعطا نمی‌کند و علامت/نام برند نزد مالک باقی می‌ماند. Kimia یک پروژهٔ مستقل و غیررسمی است؛ نام‌های «Kimi» و «Kimi Code» متعلق به Moonshot AI هستند و هیچ تأیید رسمی از طرف آن‌ها ادعا نمی‌شود. مجوز و اعلان‌های اجزای شخص ثالث (از جمله ACP SDK تحت Apache-2.0 و Electron تحت MIT) در [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) فهرست شده‌اند. ممیزی کامل و سازگاری وابستگی‌ها در [سند بررسی مجوز](docs/guides/license-final-review.md) ثبت شده است.
 
 </div>

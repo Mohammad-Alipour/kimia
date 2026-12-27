@@ -6,7 +6,7 @@ Please read `AGENTS.md` (the repository engineering and safety contract) and the
 
 ## Ground rules
 
-1. **Owner approval for irreversible or external actions.** Never merge a pull request, change repository visibility, rename the repository, select/change the project license, delete branches, rewrite history, or publish a public GitHub Release without the explicit approval of the repository owner.
+1. **Owner approval for irreversible or external actions.** Never merge a pull request, change repository visibility, rename the repository, change the project license (currently Apache-2.0), delete branches, rewrite history, or publish a public GitHub Release without the explicit approval of the repository owner.
 2. **No fake production behavior.** Do not ship mock data, fabricated metrics/progress, dead controls without a truthful explanation, or simulated features labeled as complete in production code paths. Test fixtures are allowed only in `test/` or explicitly labeled demo-capture scripts, never as default production behavior.
 3. **Security invariants stay intact:**
    - Always Ask / least privilege by default; only `default` and `plan` permission modes may be enabled; never add auto-YOLO bypasses.
@@ -15,7 +15,7 @@ Please read `AGENTS.md` (the repository engineering and safety contract) and the
    - Never disable Gatekeeper checks in scripts/docs as a "fix" for unsigned builds; be honest about signing/notarization status.
    - Do not modify the signed app bundle (`Contents/Resources`, `Info.plist`) at runtime to change icons.
 4. **Compatibility identifiers.** Keep `appId` (`ai.kimibot.desktop`), the `userData` path (`~/Library/Application Support/KimiBot`), `kimi-bot.sqlite`, the `Kimi Bot Safe Storage` keychain service pin, and IPC channels stable unless the owner explicitly approves a breaking change.
-5. **License discipline.** The project itself is currently `UNLICENSED` until the owner chooses a license. Do not add a `LICENSE` file on your own initiative. Do not copy non-permissively licensed UI code or assets (e.g. PolyForm Noncommercial OpenBot Desktop code); cite upstream licenses in `THIRD_PARTY_NOTICES.md` when reusing permissive third-party code.
+5. **License discipline (Apache-2.0).** Kimia is licensed under the [Apache License 2.0](LICENSE); by contributing you agree that your contributions are licensed under Apache-2.0 (see `NOTICE` and `THIRD_PARTY_NOTICES.md`). Do not change or replace the project license without explicit owner approval. Do not copy non-permissively licensed UI code or assets (e.g. PolyForm Noncommercial OpenBot Desktop code); preserve third-party licenses and cite upstream licenses in `THIRD_PARTY_NOTICES.md` when reusing permissive code.
 
 ## Local setup (macOS Apple Silicon)
 

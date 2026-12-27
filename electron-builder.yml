@@ -21,6 +21,8 @@ extraResources:
     to: gateway.mjs
   - from: THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
+  - from: NOTICE
+    to: NOTICE
   - from: resources/icon.png
     to: resources/icon.png
   - from: resources/icons

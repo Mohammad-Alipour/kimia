@@ -39,7 +39,7 @@ Screenshots below were captured from the real application UI in an isolated demo
 - Version `0.3.0` is packaged as `Kimia.app` inside `Kimia-<version>-arm64.dmg` / `Kimia-<version>-x64.dmg` (plus matching updater `.zip` archives), signed locally with **Ad-hoc** signatures — **no paid Apple Developer ID or notarization required**.
 - Release integrity for updates is provided by an **Ed25519-signed manifest (`kimia-release.json` + `.sig`)** verified against a public key pinned in the app, plus **SHA-256** checksums (`SHA256SUMS.txt`). See [Release & Update guide](docs/guides/release-update.md).
 - **No public release has been published yet and the repository is still private.** Releases are created as **Draft Releases by default** by `release.yml` and published only with explicit owner approval. Badge images and in-app GitHub update checks become anonymously usable once the repo and releases are public.
-- **License status:** `UNLICENSED` for now (owner decision). Recommended open-source option (**Apache-2.0**, with **MIT** as alternative, after dependency license audit) is documented in [License Recommendation](docs/guides/license-recommendation.md).
+- **License:** **Apache License 2.0** ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)) with explicit trademark non-grant for the Kimia name and logo. Code is open source; the brand mark remains with the owner.
 
 ### Download & verify a Release DMG
 
@@ -176,7 +176,8 @@ Full details: [Architecture](docs/guides/architecture.md) and [docs/03-architect
 | Release & Auto Update | [docs/guides/release-update.md](docs/guides/release-update.md) | [فارسی](docs/guides/fa/release-update.md) |
 | Troubleshooting & limits | [docs/guides/troubleshooting.md](docs/guides/troubleshooting.md) | [فارسی](docs/guides/fa/troubleshooting.md) |
 | Public-release readiness checklist | [docs/guides/public-release-checklist.md](docs/guides/public-release-checklist.md) | — |
-| License recommendation & Apache-2.0 review (owner decision) | [docs/guides/license-recommendation.md](docs/guides/license-recommendation.md) · [review](docs/guides/license-final-review.md) | — |
+| License (Apache-2.0) & notices | [`LICENSE`](LICENSE) · [`NOTICE`](NOTICE) · [attributions](THIRD_PARTY_NOTICES.md) | — |
+| Public release runbook & GitHub protection | [docs/guides/public-release-runbook.md](docs/guides/public-release-runbook.md) | — |
 | Homebrew tap structure | [packaging/homebrew-tap/README.md](packaging/homebrew-tap/README.md) | — |
 
 ## Contributing, issues and roadmap
@@ -188,4 +189,4 @@ Full details: [Architecture](docs/guides/architecture.md) and [docs/03-architect
 
 ## License
 
-**No software license has been selected yet (`UNLICENSED` in `package.json`).** All rights are reserved to the project owner until a license is explicitly chosen. Based on a measured dependency license audit (no GPL/AGPL/SSPL dependencies; ACP SDK is Apache-2.0), **Apache-2.0 is recommended** (with **MIT** as a simple permissive alternative) in [License Recommendation](docs/guides/license-recommendation.md) and [Final Apache-2.0 Review](docs/guides/license-final-review.md) — neither is applied until the owner explicitly approves. Third-party dependency licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Kimia name/logo (design #03) is project artwork supplied and approved by the owner; "Kimi" and "Kimi Code" names belong to Moonshot AI.
+**Licensed under the [Apache License 2.0](LICENSE)** — Copyright (c) 2026 Mohammad Alipour (see also [`NOTICE`](NOTICE)). You may use, modify and redistribute the code under Apache-2.0 terms, including its patent grant and license/notice preservation requirements. **Trademark notice (Apache-2.0 §6):** this license does not grant rights to use the **Kimia** name or logo #03 artwork except to describe the origin of the work. Kimia is an independent, unofficial project: "Kimi" and "Kimi Code" belong to Moonshot AI and no endorsement is implied. Third-party component licenses and attributions are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) (ACP SDK Apache-2.0, Electron MIT/Chromium notices, React MIT, etc.). The license audit behind this choice is recorded in [Final Apache-2.0 Review](docs/guides/license-final-review.md).

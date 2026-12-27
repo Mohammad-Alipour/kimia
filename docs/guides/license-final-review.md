@@ -1,8 +1,8 @@
-# Final Apache-2.0 License Review (Pending Owner Approval — NOT Yet Applied)
+# Final Apache-2.0 License Review (Applied by Owner Approval)
 
 Language: **English** · Related: [License Recommendation](license-recommendation.md), [Third-Party Notices](../../THIRD_PARTY_NOTICES.md), [Public Release Checklist](public-release-checklist.md)
 
-**Current state (deliberately unchanged until owner says "apply"):** `package.json` still has `"license": "UNLICENSED"`, and **no `LICENSE` or `NOTICE` file has been added** to the repository root. This document records the completed audit and the exact changes ready to apply on owner confirmation.
+**Status (2026-12-27): APPROVED AND APPLIED by project owner.** `LICENSE` (verbatim Apache-2.0 LF text, sha256 `50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a`), `NOTICE`, `package.json` `"license": "Apache-2.0"`, READMEs, `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md` and `extraResources` bundling of `NOTICE` are updated per the approved plan below.
 
 ## 1. Dependency license compatibility (measured now from lockfile + installed packages)
 
@@ -86,7 +86,9 @@ When the owner confirms **"apply Apache-2.0"**, apply this exact coherent set in
 7. **`CHANGELOG.md`:** add `Changed: Project license set to Apache-2.0 by owner approval with LICENSE, NOTICE and updated attribution` under `[0.3.0]`.
 8. **Rebuild & re-verify final packages after applying license:** because `package.json` is packed inside `app.asar` (and optionally `NOTICE` in `Resources`), rebuild arm64/x64 DMG/ZIP from the new commit and re-run preflight/signing so shipped `app.asar` contains `"license": "Apache-2.0"`.
 
-## 4. Owner decision requested
+## 4. Approval record
+
+Owner explicitly approved Apache-2.0 on 2026-12-27 and instructed merging PR #2 then PR #3 with Merge Commit. Original approval options kept below for audit context:
 
 Reply with one of:
 - **"تأیید می‌کنم مجوز Apache-2.0 اعمال شود"** (or "apply Apache-2.0") — then items in section 3 are applied in one small commit on `feat/kimia-release-readiness` and final packages rebuilt from that exact commit.

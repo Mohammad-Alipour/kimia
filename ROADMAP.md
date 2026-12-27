@@ -15,8 +15,8 @@ This roadmap reflects real remaining gaps from `IMPLEMENTATION_STATUS.md` and th
 
 ## Near term — owner decisions and release prerequisites (not blockers inside code, require external authorization)
 
-1. **License choice** — owner selects an open-source license (e.g., MIT, Apache-2.0, or AGPL-3.0) or keeps proprietary status, and a matching `LICENSE` file is added only then.
-2. **Repository visibility and branch protection** — making the repository public (or upgrading GitHub plan) enables branch protection rules, required CI checks, GitHub secret scanning / push protection, and publicly renderable badges. Enabling required reviewers on the `release` environment also depends on plan/visibility.
+1. ~~License choice~~ *(completed 2026-12-27: Apache License 2.0 applied by owner decision with `LICENSE` and `NOTICE`; Kimia brand/trademark rights retained).*
+2. **Repository visibility, branch protection and release environment protection** — after owner approval to make the repository public, apply the prepared branch protection rules, required CI checks, `release` environment required reviewers and branch restrictions and enable GitHub secret scanning / push protection per `docs/guides/public-release-runbook.md`.
 3. **Public release and Homebrew tap publication (owner authorization)** — explicitly approve merging PRs (`#2` and `#3`), making `Mohammad-Alipour/kimia` public (CI/release automatically switch to GitHub-hosted `macos-15` runners), publishing tag `v0.3.0` and its reviewed Release. Only after a public Release and a separately published public `Mohammad-Alipour/homebrew-tap` repository exist does `brew install --cask mohammad-alipour/tap/kimia` become operational.
 4. **Optional Apple Developer ID certificate (not required for release)** — only if smoother Gatekeeper first-launch and stable Team ID Keychain ACLs are desired later: add `CSC_LINK`, `CSC_KEY_PASSWORD` and App Store Connect credentials to GitHub Secrets and run Release with `use_developer_id: true` (`electron-builder.developer-id.yml` is already wired).
 

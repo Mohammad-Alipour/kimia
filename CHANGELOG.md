@@ -11,6 +11,7 @@ Nothing yet.
 ## [0.3.0] - 2026-12-27
 
 ### Changed
+- **Apache License 2.0 applied (owner approved):** added verbatim `LICENSE`, `NOTICE` (bundled in app `Resources` alongside `THIRD_PARTY_NOTICES.md`), `package.json` `"license": "Apache-2.0"`, and updated README EN/FA, `CONTRIBUTING.md` and `THIRD_PARTY_NOTICES.md` with brand trademark non-grant notice.
 - **Free Ad-hoc signing — no Apple Developer ID dependency:** macOS bundles are signed Ad-hoc (`scripts/after-pack.cjs` with `codesign --force --deep --sign -` and verified with `codesign --verify --deep --strict` before DMG/ZIP creation). Standard first-launch flow for downloaded bundles is Apple’s **System Settings → Privacy & Security → Open Anyway** — Gatekeeper is never disabled, quarantine attributes are never stripped and `sudo` is never used. Optional future Developer ID signing is pre-wired in `electron-builder.developer-id.yml` (`use_developer_id` / `KIMIA_ENABLE_DEVELOPER_ID=1`).
 - **Separate Apple Silicon (`arm64`) and Intel (`x64`) packages:** `Kimia-<version>-arm64.{dmg,zip}` and `Kimia-<version>-x64.{dmg,zip}` with universal (`arm64` + `x86_64`) native Swift helpers (`kb-pty`, `kb-cu-helper`). Build commands: `npm run dist`, `npm run dist:x64`, `npm run dist:both`.
 - **Custom GitHub Releases updater replaces `electron-updater` / Squirrel.Mac:** `electron-updater` dependency removed and stale `app-update.yml` / `latest-mac.yml` files removed from bundle `Resources` before signing. `semver` and `yauzl` added.

@@ -1,6 +1,6 @@
 # Open-Source License Recommendation (For Owner Decision)
 
-**Status: recommendation only — no license has been applied.** `package.json` stays `"license": "UNLICENSED"` and no `LICENSE` file has been added. Choosing and applying a license requires the project owner's explicit confirmation.
+**Status: APPLIED (2026-12-27).** Owner chose and approved **Apache License 2.0**; `LICENSE` and `NOTICE` are present at repository root and `package.json` is `"Apache-2.0"`. This document remains as the recorded audit and rationale behind that decision.
 
 ## 1. Dependency license audit (measured on installed lockfile tree)
 
