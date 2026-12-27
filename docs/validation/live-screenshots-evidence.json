@@ -1,0 +1,31 @@
+{
+  "passed": 5,
+  "failed": 0,
+  "results": [
+    {
+      "name": "Packaged app discovers real Kimi CLI via Finder-like env",
+      "state": "PASS",
+      "detail": "/Users/example-dev/.kimi-code/bin/kimi 2.11.0"
+    },
+    {
+      "name": "Real Kimi streamed markdown reply in new pure-black UI captured (live-real-dark.png)",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Real Kimi group response captured (live-group-dark.png)",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Computer panel with real browser board snapshot and real routines captured (live-computer-dark.png)",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Light theme switched via real account menu and captured (live-light.png)",
+      "state": "PASS",
+      "detail": "theme=light"
+    }
+  ]
+}

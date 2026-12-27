@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023"],
+    "strict": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": false,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "forceConsistentCasingInFileNames": true,
+    "useDefineForClassFields": true,
+    "baseUrl": ".",
+    "paths": {
+      "@kimi-bot/protocol": ["packages/protocol/src/index.ts"],
+      "@kimi-bot/kimi-adapter": ["packages/kimi-adapter/src/index.ts"],
+      "@kimi-bot/storage": ["packages/storage/src/index.ts"],
+      "@kimi-bot/core": ["packages/core/src/index.ts"],
+      "@kimi-bot/tools": ["packages/tools/src/index.ts"]
+    }
+  }
+}

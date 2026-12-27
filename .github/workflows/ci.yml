@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-and-tests:
+    name: Lint, typecheck, unit/integration tests and build
+    runs-on: macos-26 # Apple Silicon arm64 hosted runner
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+          cache: npm
+
+      - name: Install dependencies (locked)
+        run: npm ci --no-audit --no-fund
+
+      - name: Ensure esbuild and Electron binaries (npm 11 postinstall policy)
+        run: |
+          node node_modules/esbuild/install.js || true
+          (cd node_modules/electron && node install.js)
+
+      - name: Build native Swift helpers (arm64)
+        run: bash scripts/build-cu-helper.sh
+
+      - name: Secret scan
+        run: node scripts/secret-scan.mjs
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Strict typecheck
+        run: npm run typecheck
+
+      - name: Unit and integration tests (no Kimi credentials needed)
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Electron UI E2E with test ACP fixture
+        env:
+          KIMI_BOT_NO_LIVE_PROVIDER: '1'
+        run: npm run test:e2e
+
+  package-smoke:
+    name: Build unsigned arm64 DMG smoke artifact
+    runs-on: macos-26
+    timeout-minutes: 25
+    needs: quality-and-tests
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Ensure esbuild and Electron binaries (npm 11 postinstall policy)
+        run: |
+          node node_modules/esbuild/install.js || true
+          (cd node_modules/electron && node install.js)
+
+      - name: Package arm64 DMG (unsigned development artifact)
+        run: npm run dist
+
+      - name: Verify arm64 bundle and DMG structure
+        run: |
+          shasum -a 256 release/KimiBot-arm64.dmg
+          lipo -archs "release/mac-arm64/Kimi Bot.app/Contents/MacOS/Kimi Bot"
+
+      - name: Upload unsigned development DMG
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: KimiBot-arm64-unsigned-dev
+          path: release/KimiBot-arm64.dmg
+          if-no-files-found: error

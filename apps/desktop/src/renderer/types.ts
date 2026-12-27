@@ -1,0 +1,25 @@
+export type {
+  Activity,
+  Agent,
+  AppSettings,
+  Approval,
+  ApprovalOption,
+  Artifact,
+  AuditEvent,
+  BrowserTabInfo,
+  Conversation,
+  EngineStatus,
+  McpServerDef,
+  MemoryEntry,
+  Message,
+  Project,
+  Routine,
+  RoutineRun,
+  Run,
+  SkillInfo,
+  Task,
+  UiStreamEvent,
+  Worktree,
+} from '@kimi-bot/protocol';
+
+export type SecurityStateLike = unknown;

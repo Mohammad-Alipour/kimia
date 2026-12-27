@@ -1,0 +1,60 @@
+{
+  "name": "kimi-bot",
+  "productName": "Kimi Bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Independent local-first AI teammate workspace for macOS powered by the official Kimi Code CLI over ACP. Not affiliated with Moonshot AI.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "dist/main/index.mjs",
+  "packageManager": "npm@11.21.3",
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/dev.mjs",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "lint": "eslint packages apps scripts",
+    "test": "vitest run",
+    "test:e2e": "npm run build && node scripts/run-e2e.mjs",
+    "icon": "node scripts/make-icon.mjs",
+    "cu:build": "bash scripts/build-cu-helper.sh",
+    "dist": "npm run build && bash scripts/build-cu-helper.sh && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --arm64 --config electron-builder.yml",
+    "verify:dist": "bash scripts/verify-dmg.sh",
+    "smoke:acp": "tsx scripts/smoke-acp.ts",
+    "smoke:live-gui": "npm run build && node scripts/verify-live-gui.mjs",
+    "perf:baseline": "npm run build && node scripts/perf-baseline.mjs",
+    "secret:scan": "node scripts/secret-scan.mjs"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "1.9.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "croner": "^9.0.0",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-markdown": "^9.0.0",
+    "remark-gfm": "^4.0.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "eslint": "^9.17.0",
+    "playwright-core": "^1.49.1",
+    "tsx": "^4.19.2",
+    "typescript": "~5.9.2",
+    "typescript-eslint": "^8.19.0",
+    "vite": "^6.0.7",
+    "vitest": "^3.2.4"
+  },
+  "author": "Mohammad Alipour"
+}

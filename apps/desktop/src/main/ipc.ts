@@ -1,0 +1,423 @@
+import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { AppError, IPC_CONTRACT, type IpcChannelName } from '@kimi-bot/protocol';
+import type { Orchestrator } from '@kimi-bot/core';
+import { canonicalExisting } from '@kimi-bot/tools';
+import type { BrowserWorkspace } from './browser.js';
+
+export interface MainContext {
+  win: BrowserWindow;
+  orch: Orchestrator;
+  browser: BrowserWorkspace;
+  onRequestQuitMode: (mode: 'background' | 'quit_stop' | 'cancel') => void;
+}
+
+export function registerIpcHandlers(ctx: MainContext): void {
+  const { win, orch, browser } = ctx;
+
+  ipcMain.handle('kb:invoke', async (event, rawChannel: unknown, rawPayload: unknown) => {
+    // Sender identity verification: only main window main frame may invoke application IPC.
+    try {
+      const senderOk = event.sender.id === win.webContents.id && event.senderFrame === win.webContents.mainFrame;
+      const url = event.senderFrame?.url ?? '';
+      const originOk = url.startsWith('file://') || url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:');
+      if (!senderOk || !originOk) {
+        return { ok: false, error: { code: 'FORBIDDEN_IPC_SENDER', message: 'IPC call rejected: unauthorized sender frame' } };
+      }
+
+      if (typeof rawChannel !== 'string' || !(rawChannel in IPC_CONTRACT)) {
+        return { ok: false, error: { code: 'UNKNOWN_CHANNEL', message: `Unknown IPC channel '${String(rawChannel)}'` } };
+      }
+      const channel = rawChannel as IpcChannelName;
+      const spec = IPC_CONTRACT[channel];
+      const parsed = spec.req.safeParse(rawPayload ?? {});
+      if (!parsed.success) {
+        return { ok: false, error: { code: 'INVALID_PAYLOAD', message: `Invalid IPC payload for ${channel}: ${parsed.error.issues[0]?.message ?? 'schema error'}` } };
+      }
+      const p = (parsed.data ?? {}) as Record<string, unknown>;
+      const data = await dispatch(channel, p, ctx, orch, browser);
+      return { ok: true, data: data === undefined ? null : data };
+    } catch (err) {
+      const e = err as { code?: string; message?: string; details?: Record<string, unknown> };
+      const code = e instanceof AppError ? e.code : e.code && typeof e.code === 'string' ? e.code : 'INTERNAL_ERROR';
+      return {
+        ok: false,
+        error: {
+          code,
+          message: (e?.message ?? String(err)).slice(0, 1500),
+          ...(e?.details ? { details: e.details } : {}),
+        },
+      };
+    }
+  });
+}
+
+async function dispatch(
+  channel: IpcChannelName,
+  p: Record<string, unknown>,
+  ctx: MainContext,
+  orch: Orchestrator,
+  browser: BrowserWorkspace,
+): Promise<unknown> {
+  const { win } = ctx;
+  switch (channel) {
+    // Engine & settings
+    case 'engineGetStatus':
+      return orch.engineGetStatus();
+    case 'engineProbe':
+      return orch.engineProbe(p as { overridePath?: string | null; force?: boolean });
+    case 'engineSelectBinary': {
+      const r = await dialog.showOpenDialog(win, { title: 'Select official Kimi CLI executable', properties: ['openFile'] });
+      if (r.canceled || !r.filePaths[0]) return null;
+      return orch.engineProbe({ overridePath: r.filePaths[0], force: true });
+    }
+    case 'engineStartLogin':
+      return orch.engineStartLogin();
+    case 'engineCancelLogin':
+      return orch.engineCancelLogin();
+    case 'engineOpenInstallGuide':
+      await shell.openExternal('https://moonshotai.github.io/kimi-code/en/guides/getting-started');
+      return { ok: true };
+    case 'settingsGet':
+      return orch.settingsGet();
+    case 'settingsUpdate': {
+      const updated = orch.settingsUpdate((p.patch ?? {}) as Record<string, never>);
+      if (p.patch && 'launchAtLogin' in (p.patch as Record<string, unknown>)) {
+        app.setLoginItemSettings({ openAtLogin: Boolean(updated.launchAtLogin) });
+      }
+      return updated;
+    }
+
+    // Projects & repos
+    case 'projectsList':
+      return orch.projectsList(p as { includeArchived?: boolean });
+    case 'projectCreate': {
+      let pathInput = p.path as string | undefined;
+      if (!pathInput) {
+        const r = await dialog.showOpenDialog(win, { title: 'Choose workspace folder', properties: ['openDirectory', 'createDirectory'] });
+        if (r.canceled || !r.filePaths[0]) return null;
+        pathInput = r.filePaths[0];
+      }
+      return orch.projectCreate({ ...(p as Record<string, unknown>), path: pathInput } as never);
+    }
+    case 'projectUpdate':
+      return orch.projectUpdate(p as never);
+    case 'projectDelete':
+      return orch.projectDelete(p as never);
+    case 'repoAdd': {
+      let pathInput = p.path as string | undefined;
+      if (!pathInput) {
+        const r = await dialog.showOpenDialog(win, { title: 'Choose repository folder', properties: ['openDirectory'] });
+        if (r.canceled || !r.filePaths[0]) return null;
+        pathInput = r.filePaths[0];
+      }
+      return orch.repoAdd({ projectId: String(p.projectId), path: pathInput });
+    }
+    case 'repoRemove':
+      return orch.repoRemove(p as never);
+    case 'repoInspect':
+      return orch.repoInspect(p as never);
+    case 'repoDiff':
+      return orch.repoDiff(p as never);
+    case 'repoCommit':
+      return orch.repoCommit(p as never);
+    case 'repoCreateDraftPr':
+      return orch.repoCreateDraftPr(p as never);
+    case 'worktreeList':
+      return orch.worktreeList(p as never);
+    case 'worktreeCreate':
+      return orch.worktreeCreate(p as never);
+    case 'worktreeRemove':
+      return orch.worktreeRemove(p as never);
+
+    // Agents & conversations
+    case 'agentsList':
+      return orch.agentsList(p as never);
+    case 'agentCreate':
+      return orch.agentCreate(p as never);
+    case 'agentGenerateDraft':
+      return orch.agentGenerateDraft(p as never);
+    case 'agentUpdate':
+      return orch.agentUpdate(p as never);
+    case 'agentDelete':
+      return orch.agentDelete(p as never);
+    case 'conversationsList':
+      return orch.conversationsList(p as never);
+    case 'conversationCreate':
+      return orch.conversationCreate(p as never);
+    case 'conversationUpdate':
+      return orch.conversationUpdate(p as never);
+    case 'conversationDelete':
+      return orch.conversationDelete(p as never);
+    case 'conversationExportMarkdown': {
+      const conv = orch.store.getConversation(String(p.conversationId));
+      if (!conv) throw new AppError('NOT_FOUND', 'Conversation not found');
+      const msgs = orch.messagesGet({ conversationId: conv.id, limit: 500 });
+      const lines = [`# ${conv.title}`, '', `Exported: ${new Date().toISOString()}`, ''];
+      for (const m of msgs) {
+        if (m.kind === 'notice') continue;
+        const who = m.senderType === 'user' ? 'You' : m.agentName ?? 'Teammate';
+        lines.push(`### ${who} · ${m.createdAt}`, '', m.content, '');
+      }
+      const r = await dialog.showSaveDialog(win, { title: 'Export conversation as Markdown', defaultPath: `${conv.title.replace(/[^A-Za-z0-9._-]+/g, '-')}.md`, filters: [{ name: 'Markdown', extensions: ['md'] }] });
+      if (r.canceled || !r.filePath) return null;
+      fs.writeFileSync(r.filePath, lines.join('\n'), { encoding: 'utf8', mode: 0o600 });
+      return { exportedTo: r.filePath };
+    }
+    case 'messagesGet':
+      return orch.messagesGet(p as never);
+    case 'activitiesGet':
+      return orch.activitiesGet(p as never);
+    case 'conversationSend':
+      return orch.conversationSend(p as never);
+    case 'conversationCancel':
+      return orch.conversationCancel(p as never);
+    case 'conversationSteer':
+      return orch.conversationSteer(p as never);
+    case 'conversationSetOption':
+      return orch.conversationSetOption(p as never);
+    case 'conversationSetMode':
+      return orch.conversationSetMode(p as never);
+    case 'conversationRecoverSession':
+      return orch.conversationRecoverSession(p as never);
+    case 'sessionConfigSnapshot':
+      return orch.sessionConfigSnapshot(String(p.conversationId));
+    case 'groupDelegationRun':
+      return orch.groupDelegationRun(p as never);
+
+    // Approvals & security
+    case 'approvalsList':
+      return orch.approvalsList(p as never);
+    case 'approvalDecide':
+      return orch.approvalDecide(p as never);
+    case 'securityEmergencyStop':
+      return orch.securityEmergencyStop(p as never);
+    case 'securityResumeAfterStop':
+      return orch.securityResumeAfterStop();
+    case 'auditList':
+      return orch.auditList(p as never);
+    case 'securityGetState':
+      return orch.securityGetState();
+
+    // Tasks
+    case 'tasksList':
+      return orch.tasksList(p as never);
+    case 'taskDetail':
+      return orch.taskDetail(p as never);
+    case 'taskCreate':
+      return orch.taskCreate(p as never);
+    case 'taskCancel':
+      return orch.taskCancel(p as never);
+    case 'taskRetry':
+      return orch.taskRetry(p as never);
+    case 'taskAcceptReview':
+      return orch.taskAcceptReview(p as never);
+    case 'taskSetDependencies':
+      return orch.taskSetDependencies(p as never);
+
+    // Memory
+    case 'memoryList':
+      return orch.memoryList(p as never);
+    case 'memoryCreate':
+      return orch.memoryCreate(p as never);
+    case 'memoryUpdate':
+      return orch.memoryUpdate(p as never);
+    case 'memorySetState':
+      return orch.memorySetState(p as never);
+    case 'memoryDelete':
+      return orch.memoryDelete(p as never);
+
+    // Routines
+    case 'routinesList':
+      return orch.routinesList(p as never);
+    case 'routinePreview':
+      return orch.routinePreview(p as never);
+    case 'routineCreate':
+      return orch.routineCreate(p as never);
+    case 'routineUpdate':
+      return orch.routineUpdate(p as never);
+    case 'routineDelete':
+      return orch.routineDelete(p as never);
+    case 'routineRunNow':
+      return orch.routineRunNow(p as never);
+    case 'routineRunsList':
+      return orch.routineRunsList(p as never);
+
+    // Skills & MCP
+    case 'skillsList':
+      return orch.skillsList(p as never);
+    case 'skillImport': {
+      const r = await dialog.showOpenDialog(win, {
+        title: 'Import skill (SKILL.md, .md file or skill folder)',
+        properties: ['openFile', 'openDirectory'],
+        filters: [{ name: 'Skill markdown', extensions: ['md'] }, { name: 'All files', extensions: ['*'] }],
+      });
+      if (r.canceled || !r.filePaths[0]) return null;
+      return orch.skillImportFromPath(r.filePaths[0]);
+    }
+    case 'skillReadFile':
+      return orch.skillReadFile(p as never);
+    case 'skillApprove':
+      return orch.skillApprove(p as never);
+    case 'skillSetEnabled':
+      return orch.skillSetEnabled(p as never);
+    case 'skillDeleteStaged':
+      return orch.skillDeleteStaged(p as never);
+    case 'skillWriteCustom':
+      return orch.skillWriteCustom(p as never);
+    case 'skillReplayWorkflow':
+      return orch.skillReplayWorkflow(p as never);
+    case 'mcpList':
+      return orch.mcpList(p as never);
+    case 'mcpUpsert':
+      return orch.mcpUpsert(p as never);
+    case 'mcpDelete':
+      return orch.mcpDelete(p as never);
+    case 'mcpTest':
+      return orch.mcpTest(p as never);
+    case 'mcpSetEnabled':
+      return orch.mcpSetEnabled(p as never);
+
+    // Browser
+    case 'browserTabsList':
+      return browser.browserTabsList(p as never);
+    case 'browserTabOpen':
+      return browser.browserTabOpen(p as never);
+    case 'browserTabClose':
+      return browser.browserTabClose(p as never);
+    case 'browserTabActivate':
+      return browser.browserTabActivate(p as never);
+    case 'browserNavigate':
+      return browser.browserNavigate(p as never);
+    case 'browserHistoryNav':
+      return browser.browserHistoryNav(p as never);
+    case 'browserSetBounds':
+      return browser.browserSetBounds(p as never);
+    case 'browserTakeOver':
+      return browser.browserTakeOver(p as never);
+    case 'browserReleaseLease':
+      return browser.browserReleaseLease(p as never);
+    case 'browserSnapshot':
+      return browser.browserSnapshot(p as never);
+    case 'browserScreenshot':
+      return browser.browserScreenshot(p as never);
+    case 'browserProfilesList':
+      return browser.browserProfilesList();
+    case 'browserProfileClear':
+      return browser.browserProfileClear(p as never);
+    case 'browserHistoryList':
+      return browser.browserHistoryList(p as never);
+    case 'browserWorkflowStart':
+      return browser.browserWorkflowStart(p as never);
+    case 'browserWorkflowStop':
+      return browser.browserWorkflowStop(p as never);
+    case 'browserDownloadPath':
+      return { path: path.join(orch.appDataDir, 'downloads') };
+
+    // Terminal
+    case 'terminalList':
+      return orch.terminalList(p as never);
+    case 'terminalCreate':
+      return orch.terminalCreate(p as never);
+    case 'terminalWrite':
+      return orch.terminalWrite(p as never);
+    case 'terminalResize':
+      return orch.terminalResize(p as never);
+    case 'terminalKill':
+      return orch.terminalKill(p as never);
+
+    // Files & artifacts
+    case 'attachmentsPick': {
+      const r = await dialog.showOpenDialog(win, { title: 'Attach files', properties: ['openFile', 'multiSelections'] });
+      if (r.canceled || r.filePaths.length === 0) return [];
+      return orch.importAttachments({ projectId: String(p.projectId), conversationId: p.conversationId as string | undefined, paths: r.filePaths });
+    }
+    case 'artifactList':
+      return orch.artifactList(p as never);
+    case 'artifactPreview':
+      return orch.artifactPreview(p as never);
+    case 'artifactExport': {
+      const list = orch.artifactList();
+      const art = list.find((a) => a.id === p.artifactId);
+      const r = await dialog.showSaveDialog(win, { title: 'Export artifact', defaultPath: art?.name ?? 'export' });
+      if (r.canceled || !r.filePath) return null;
+      return orch.artifactExport({ artifactId: String(p.artifactId), destPath: r.filePath });
+    }
+    case 'artifactDelete':
+      return orch.artifactDelete(p as never);
+    case 'workspaceFilesList':
+      return orch.workspaceFilesList(p as never);
+    case 'workspaceFileRead':
+      return orch.workspaceFileRead(p as never);
+
+    // Computer Use
+    case 'cuStatus':
+      return orch.cuStatus();
+    case 'cuRequestAccess':
+      return orch.cuRequestAccess(p as never);
+    case 'cuOpenPrivacySettings': {
+      const pane = p.kind === 'screen' ? 'Privacy_ScreenCapture' : 'Privacy_Accessibility';
+      await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
+      return orch.cuStatus();
+    }
+    case 'cuStartLease':
+      return orch.cuStartLease(p as never);
+    case 'cuStopLease':
+      return orch.cuStopLease();
+    case 'cuStep':
+      return orch.cuStep(p as never);
+
+    // Lifecycle, backup, diagnostics
+    case 'appGetState':
+      return orch.appGetState();
+    case 'appRequestQuit': {
+      const mode = p.mode as 'background' | 'quit_stop' | 'cancel';
+      ctx.onRequestQuitMode(mode);
+      return { mode };
+    }
+    case 'appExportDiagnostics': {
+      const res = await orch.appExportDiagnostics(p as never);
+      void shell.openPath(res.path);
+      return res;
+    }
+    case 'appCreateBackup': {
+      const dirRes = await dialog.showOpenDialog(win, { title: 'Choose backup folder (optional cancel uses default)', properties: ['openDirectory', 'createDirectory'] });
+      const customDir = !dirRes.canceled && dirRes.filePaths[0] ? dirRes.filePaths[0] : undefined;
+      return orch.appCreateBackup({ customDir });
+    }
+    case 'appListBackups':
+      return orch.appListBackups();
+    case 'appDryRunRestore':
+      return orch.appDryRunRestore(p as never);
+    case 'appRestoreBackup': {
+      const res = await orch.appRestoreBackup(p as never);
+      setTimeout(() => {
+        app.relaunch();
+        app.exit(0);
+      }, 800);
+      return res;
+    }
+    case 'attachmentsImportPaths': {
+      return orch.importAttachments({ projectId: String(p.projectId), conversationId: p.conversationId as string | undefined, paths: p.paths as string[] });
+    }
+    case 'openExternalUrl': {
+      const u = new URL(String(p.url));
+      if (!['https:', 'http:'].includes(u.protocol)) throw new AppError('BLOCKED_SCHEME', 'Only http/https external URLs allowed');
+      await shell.openExternal(u.toString());
+      return { ok: true };
+    }
+    case 'appRevealPath': {
+      const canonical = canonicalExisting(String(p.path));
+      const allowedRoots = [orch.appDataDir, ...orch.projectsList({ includeArchived: true }).flatMap((pr) => pr.repos.map((r) => r.canonicalPath))];
+      let ok = false;
+      for (const root of allowedRoots) {
+        const rel = path.relative(canonicalExisting(root), canonical);
+        if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) ok = true;
+      }
+      if (!ok || !fs.existsSync(canonical)) throw new AppError('SCOPE_VIOLATION', 'Path is outside authorized locations');
+      shell.showItemInFolder(canonical);
+      return { ok: true };
+    }
+  }
+}

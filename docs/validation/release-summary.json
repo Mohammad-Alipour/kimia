@@ -1,0 +1,93 @@
+{
+  "artifact": {
+    "fileName": "KimiBot-arm64.dmg",
+    "path": "/Users/example-dev/Downloads/kimi-bot/release/KimiBot-arm64.dmg",
+    "sha256": "32c351af4a1f50eb2da35a3da662ed47b19fe0f3f78585d389833b7ec3a8afd2",
+    "sizeBytes": 131294221
+  },
+  "installedApp": {
+    "path": "/Users/example-dev/Applications/Kimi Bot.app",
+    "bundleId": "ai.kimibot.desktop",
+    "version": "0.1.0",
+    "lipoArchs": "arm64",
+    "launchServicesOpenVerified": true,
+    "finderLikeMinimalEnvVerified": true,
+    "minimalEnvPath": "/usr/bin:/bin"
+  },
+  "signing": {
+    "status": "UNSIGNED_ADHOC_DEVELOPMENT_BUILD_NOT_NOTARIZED",
+    "appleDeveloperIdPresent": false,
+    "note": "Built with CSC_IDENTITY_AUTO_DISCOVERY=false, identity: null, notarize: false. No Gatekeeper bypass is claimed or provided. Production signed/notarized distribution is BLOCKED on authorized Apple credentials."
+  },
+  "engine": {
+    "path": "/Users/example-dev/.kimi-code/bin/kimi",
+    "symlink": "/Users/example-dev/.local/bin/kimi",
+    "version": "2.11.0",
+    "arch": "arm64",
+    "acpSdkVersion": "1.9.0",
+    "acpProtocolVersion": 1
+  },
+  "gatesObserved": {
+    "vitest": {
+      "state": "PASS",
+      "files": 11,
+      "tests": 63
+    },
+    "liveAcpSmoke": {
+      "state": "PASS",
+      "passed": 15,
+      "failed": 0,
+      "blocked": 0,
+      "evidence": "docs/validation/smoke-evidence.json"
+    },
+    "e2eFixtureUi": {
+      "state": "PASS",
+      "passed": 24,
+      "failed": 0,
+      "pageErrors": 0,
+      "evidence": "docs/validation/e2e-fixture-results.json"
+    },
+    "packagedLiveGui": {
+      "state": "PASS",
+      "passed": 9,
+      "failed": 0,
+      "pageErrors": 0,
+      "evidence": "docs/validation/live-gui-evidence.json"
+    },
+    "liveDraftAndDelegation": {
+      "state": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "evidence": "docs/validation/delegation-draft-evidence.json"
+    },
+    "liveScreenshotsWithRealKimi": {
+      "state": "PASS",
+      "passed": 5,
+      "failed": 0,
+      "evidence": "docs/validation/live-screenshots-evidence.json"
+    },
+    "verifyDist": {
+      "state": "PASS",
+      "note": "DMG verified, installed into ~/Applications and opened via LaunchServices"
+    },
+    "signedNotarizedRelease": {
+      "state": "BLOCKED",
+      "reason": "No Apple Developer ID credentials provided"
+    },
+    "githubCi": {
+      "state": "RUNNING_FOR_PREMERGE_HEAD",
+      "note": "Previous run 51703581757 PASS recorded for earlier head; latest pre-merge CI run link is recorded in PR #2 body after completion."
+    },
+    "legacyMigrationRealKeychain": {
+      "state": "PASS",
+      "evidence": "docs/validation/legacy-migration-safe-storage.json",
+      "note": "Packaged app Electron safeStorage encrypted legacy plaintext MCP row into secret_blobs; API masked and SQLite contained only secret-ref"
+    }
+  },
+  "computerUseTcc": {
+    "accessibilityGranted": false,
+    "screenRecordingGranted": false,
+    "note": "Checked without triggering OS prompts; live CU click/type against real macOS apps requires owner TCC consent."
+  },
+  "generatedAt": "2026-12-25"
+}

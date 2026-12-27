@@ -1,0 +1,43 @@
+{
+  "measuredAt": "2026-12-24T23:27:52.588Z",
+  "machine": "arm64 Apple M4 Pro",
+  "mode": "Fixture ACP engine (local deterministic subprocess, zero model API calls); real Electron processes and SQLite persistence. Live single-session real Kimi GUI latency is recorded separately in live-gui-evidence.json.",
+  "coldStartMs": 591,
+  "memory": {
+    "idle": {
+      "totalRssMb": 517.9,
+      "electronProcesses": 4
+    },
+    "threeSessionsApprox": {
+      "totalRssMb": 543.7,
+      "electronProcesses": 4
+    },
+    "fourSessions": {
+      "totalRssMb": 540.1,
+      "electronProcesses": 4
+    },
+    "fiveSessionsOrActive": {
+      "totalRssMb": 540.7,
+      "electronProcesses": 4
+    }
+  },
+  "fixturePromptToPersistedMs": {
+    "p50": 52,
+    "p95": 121,
+    "samples": [
+      50,
+      50,
+      50,
+      50,
+      52,
+      52,
+      52,
+      53,
+      53,
+      53,
+      55,
+      121
+    ]
+  },
+  "note": "Fixture turns are short text replies (no tools). Numbers are local fixture baselines, not LLM latency guarantees."
+}

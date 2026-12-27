@@ -1,0 +1,69 @@
+{
+  "mode": "packaged Kimi Bot.app via Finder-like minimal env",
+  "executable": "/Users/example-dev/Applications/Kimi Bot.app/Contents/MacOS/Kimi Bot",
+  "engine": {
+    "path": "/Users/example-dev/.kimi-code/bin/kimi",
+    "version": "2.11.0",
+    "protocolVersion": 1,
+    "models": [
+      "kimi-code/kimi-for-coding",
+      "kimi-code/kimi-for-coding-highspeed",
+      "kimi-code/k3",
+      "kimi-code/k3-256k",
+      "kimi-code/k3.1-pro",
+      "kimi-code/k3.1-pro-highspeed",
+      "kimi-code/k3.2-flash"
+    ]
+  },
+  "mcpVerified": true,
+  "pageErrors": [],
+  "passed": 9,
+  "failed": 0,
+  "results": [
+    {
+      "name": "LIVE-1 Finder-like PATH auto-discovery of Kimi CLI 2.x and auth status",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "LIVE-2 Create workspace and real agent through UI",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "LIVE-3 Real Kimi prompt streamed into UI and correct codeword recalled",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "LIVE-4 Real permission ALLOW once writes exact file",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "LIVE-5 Real permission REJECT leaves file absent",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "LIVE-6 Real Stop cancels running turn and session stays usable",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "LIVE-7 Real MCP stdio fixture_add + teammate gateway list_agents via Kimi ACP (with user approval of MCP tool cards)",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "LIVE-8a Pre-restart in-session phrase turn for pure session/resume context test",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "LIVE-8 Full app quit and relaunch preserves history without replay duplicates and resumes model context",
+      "state": "PASS",
+      "detail": ""
+    }
+  ]
+}
