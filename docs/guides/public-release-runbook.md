@@ -15,54 +15,64 @@ Language: **English** · Related: [Release & Update](release-update.md), [Public
 
 Why: `release.yml` sets `environment: release` on its single job and reads `${{ secrets.KIMIA_RELEASE_SIGNING_KEY }}`. Scoping the key to the **Environment** (instead of repository-wide Actions secret) restricts access to that environment’s jobs and lets required reviewers / branch policies gate its use once public. The workflow never prints the key value and signing scripts never write it to disk in build directories.
 
-### Migrate secret scope safely without printing private key material
+### Current verified state (2026-12-27, already applied while Private)
 
-Run from any directory (stdin redirection keeps PEM out of command-line argv and terminal output):
+- Signing key `KIMIA_RELEASE_SIGNING_KEY` **is already stored as an Environment secret on `release`** and the repository-level Actions secret was removed after verifying the environment copy (`repo secrets: []`, `release environment secrets: ['KIMIA_RELEASE_SIGNING_KEY']`). Workflow `release.yml` job has `environment: release`, so it reads this environment secret.
+- `release` Environment deployment branch policy **is already active** (`protected_branches: false`, `custom_branch_policies: true`, protection rule type `branch_policy`) with allowed branch patterns **`main`** and **`v*`**. Consequence: a `workflow_dispatch` run of `release.yml` triggered on a feature branch cannot read the signing key; runs must target `main` or a `v*` tag (desired release behavior).
+- Required reviewers on `release` returned **HTTP 422** on the current private plan (*"Please ensure the billing plan supports the required reviewers protection rule"*); apply on Public below once plan supports it (public repos include required reviewers on GitHub Free). Keep offline backup only at `~/.kimia-release-keys/release-ed25519-private.pem` (`0600`, outside repo) plus password-manager backup before Public.
+
+### Reference / idempotent re-application commands (for key rotation or re-check; never print secret value)
 
 ```bash
-# 1. Set the Environment-scoped secret (uses GitHub public-key encryption via gh; never echoes secret)
+# Idempotently set environment-scoped secret from local offline 0600 key file (stdin keeps key out of argv/logs)
 gh secret set KIMIA_RELEASE_SIGNING_KEY --repo Mohammad-Alipour/kimia --env release < "$HOME/.kimia-release-keys/release-ed25519-private.pem"
 
-# 2. Verify the Environment secret exists (names and timestamps only — values are never returned by API)
-gh api repos/Mohammad-Alipour/kimia/environments/release/secrets --jq '.secrets[] | {name, updated_at}'
+# Verify environment secret name present (names/dates only)
+gh api repos/Mohammad-Alipour/kimia/environments/release/secrets --jq '[.secrets[].name]'
 
-# 3. Only AFTER verifying step 2 lists KIMIA_RELEASE_SIGNING_KEY, remove the repository-level copy so it exists only in release env
-gh secret delete KIMIA_RELEASE_SIGNING_KEY --repo Mohammad-Alipour/kimia
+# Remove repo-level secret only if still present (safe to re-run)
+if gh secret list --repo Mohammad-Alipour/kimia | awk '{print $1}' | grep -qx KIMIA_RELEASE_SIGNING_KEY; then
+  gh secret delete KIMIA_RELEASE_SIGNING_KEY --repo Mohammad-Alipour/kimia
+fi
 
-# 4. Verify final scope: repository secret list should be empty; environment secret list holds KIMIA_RELEASE_SIGNING_KEY
+# Confirm final scope
 gh secret list --repo Mohammad-Alipour/kimia
 gh api repos/Mohammad-Alipour/kimia/environments/release/secrets --jq '[.secrets[].name]'
 ```
 
-Offline owner backup stays only at `~/.kimia-release-keys/release-ed25519-private.pem` (`0600`, outside repo). Also store a copy in an offline password manager before Public. If signing key ever rotates: regenerate offline Ed25519 keypair, update `resources/keys/release-ed25519-public.pem` + `TRUSTED_RELEASE_PUBLIC_KEY_PEM`, and ship a transition release (old clients trust the previous public key — see `release-update.md` §3).
+### Protect `release` Environment required reviewers after Public (plan-dependent; reviewed API schema body)
 
-### Protect `release` Environment after Public (requires GitHub plan/visibility that supports protection rules)
-
-Run **after** owner separately approves making the repository Public (required reviewers and deployment branch policies are plan-gated on private free repos):
+Official OpenAPI schema for `PUT /repos/{owner}/{repo}/environments/{environment_name}` allows keys `wait_timer`, `prevent_self_review`, `reviewers`, `deployment_branch_policy` (key is **`reviewers`**, not `protection_rules`):
 
 ```bash
 REPO="Mohammad-Alipour/kimia"
 OWNER_ID="$(gh api users/Mohammad-Alipour --jq '.id')"
-# Required reviewers (owner) on release environment; only PRs and deployments approved by reviewer can use secrets
 python3 - "$OWNER_ID" <<'PY' | gh api -X PUT repos/Mohammad-Alipour/kimia/environments/release --input - --jq '{name, protection_rules: [.protection_rules[].type], deployment_branch_policy}'
 import json, sys
 uid = int(sys.argv[1])
 print(json.dumps({
-  "protection_rules": [{"type": "required_reviewers", "reviewers": [{"type": "User", "id": uid}]}],
-  "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
-  "prevent_self_review": False
+  "reviewers": [{"type": "User", "id": uid}],
+  "prevent_self_review": False,
+  "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}
 }))
 PY
 
-# Restrict custom branch policies to main and release tags v*
-gh api -X POST repos/Mohammad-Alipour/kimia/environments/release/deployment-branch-policies -f name=main --jq '.name'
-gh api -X POST repos/Mohammad-Alipour/kimia/environments/release/deployment-branch-policies -f 'name=v*' --jq '.name'
+# Idempotently ensure branch policies main and v* exist
+python3 - <<'PY'
+import json, subprocess
+api = 'repos/Mohammad-Alipour/kimia/environments/release/deployment-branch-policies'
+existing = json.loads(subprocess.check_output(['gh', 'api', api], text=True)).get('branch_policies', [])
+names = {b['name'] for b in existing}
+for name in ['main', 'v*']:
+    if name not in names:
+        subprocess.run(['gh', 'api', '-X', 'POST', api, '-f', f'name={name}'], check=True, stdout=subprocess.DEVNULL)
+print('branch policies:', sorted(names | {'main', 'v*'}))
+PY
 
-# Verify environment state (names/types only)
 gh api repos/Mohammad-Alipour/kimia/environments/release --jq '{name, protection_rules: [.protection_rules[] | .type], deployment_branch_policy}'
 ```
 
-Note: when `publish_public=true` is run via `workflow_dispatch`, `gh` must run the deployment under a `release` environment approval — set `prevent_self_review` according to your workflow preference (with `prevent_self_review: true` a second reviewer would be needed to deploy a run the owner dispatched; keep `false` for a single-maintainer repo so owner can approve their own release deploy after review).
+Note on `prevent_self_review`: keep `false` for a single-maintainer repo so owner can approve their own `release` deployment after review; set `true` only if another trusted reviewer exists.
 
 ## Phase 2 — Protect `main` branch (after Public approval)
 
