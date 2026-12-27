@@ -13,7 +13,7 @@ Commands and observed counts/environment:
 
 ## Security, data and compatibility invariants
 - [ ] Preserves Always Ask (`default`/`plan` only), IPC sender & Zod validation, MCP secret encryption and `ai.kimibot.desktop` / data directory / Keychain service continuity
-- [ ] No new license file chosen, no Gatekeeper bypass instructions, no unsigned package presented as auto-updatable
+- [ ] No license change or `LICENSE` file without explicit owner approval; no Gatekeeper bypass instructions; no claim of silent unattended auto-install
 - [ ] No Merge or public Release performed (both require explicit owner approval)
 
 ## Known limitations / untested items

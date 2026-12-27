@@ -12,7 +12,8 @@ body:
     attributes:
       label: Kimia version
       options:
-        - "0.2.x"
+        - "0.3.x"
+        - "0.2.x (older preview)"
         - "Legacy 0.1.x (Kimi Bot) — known unsupported"
     validations:
       required: true

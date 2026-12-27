@@ -8,6 +8,12 @@ const fs = require('node:fs');
 
 module.exports = async function afterPack(context) {
   if (context.electronPlatformName !== 'darwin') return;
+  // Remove unused electron-updater/Squirrel feed files so bundles contain only the custom updater.
+  const appNameForCleanup = `${context.packager.appInfo.productFilename}.app`;
+  const resDir = path.join(context.appOutDir, appNameForCleanup, 'Contents', 'Resources');
+  for (const stale of ['app-update.yml', 'latest-mac.yml']) {
+    fs.rmSync(path.join(resDir, stale), { force: true });
+  }
   if (process.env.KIMIA_ENABLE_DEVELOPER_ID === '1' || process.env.KIMIA_ADHOC_SIGN === '0') return;
 
   const appName = `${context.packager.appInfo.productFilename}.app`;

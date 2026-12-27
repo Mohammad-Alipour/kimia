@@ -25,7 +25,7 @@ In this main repository the source template is kept at:
 
 ## How release pipeline keeps Cask in sync
 
-In `.github/workflows/release.yml`, the release job regenerates `Casks/kimia.rb` directly from the exact DMG files built and verified for that release (so SHA-256 in Cask always matches uploaded release assets) and attaches it to the release (`homebrew-kimia.rb`). Publishing/syncing the `Mohammad-Alipour/homebrew-tap` repository itself is a separate owner-approved step (never done automatically from PRs).
+In `.github/workflows/release.yml`, the release job regenerates the Cask directly from the exact DMG files built and verified for that release (so SHA-256 in Cask always matches uploaded release assets) and attaches it to the release as **`homebrew-kimia.rb`**. This deliberate design avoids a circular hash-commit dependency on the tag commit (DMG archives contain build-time filesystem metadata, so re-running packaging changes DMG byte hashes); the authoritative Cask for a release is the `homebrew-kimia.rb` asset attached to that release (or generated from that exact DMG set for local review). Publishing/syncing the `Mohammad-Alipour/homebrew-tap` repository itself is a separate owner-approved step (never done automatically from PRs).
 
 ## Local installation / upgrade testing (no public tap needed)
 

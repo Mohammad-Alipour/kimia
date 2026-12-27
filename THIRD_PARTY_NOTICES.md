@@ -3,7 +3,7 @@
 Kimia (formerly Kimi Bot) is an independent, unofficial application. It does **not** bundle or redistribute the Kimi Code CLI; users provide their own separately installed official Kimi Code CLI 2.x and complete official OAuth login directly with Kimi Code.
 
 ## Project name, license and artwork
-- **License:** project license has **not been selected yet** (`UNLICENSED` in `package.json`). See `docs/guides/license-recommendation.md` for options pending owner decision.
+- **License (status pending owner confirmation):** currently `UNLICENSED` in `package.json`. Project copyright holder is **Mohammad Alipour**. Proposed license is **Apache License 2.0** (full compatibility/ownership review and exact pending changes in `docs/guides/license-final-review.md`), **not yet applied** until owner confirms.
 - **Name `Kimia`:** display name chosen and approved by the project owner. Preliminary brand overlap notes (not a legal opinion) are in `docs/guides/public-release-checklist.md`.
 - **Logo (design #03):** original geometric terminal-robot icon supplied and approved by the project owner in `assets/brand/kimia-icon-dark.png` and `assets/brand/kimia-icon-light.png`. Project artwork — does not reproduce the Kimi Code, Grok Bot or OpenBot logo.
 - **Third-party brand names:** "Kimi" and "Kimi Code" belong to Moonshot AI. "Grok" / "Grok Bot" and "Cursor" belong to their respective owners. Mentioned only for interoperability and non-endorsement notices.
@@ -14,8 +14,8 @@ Kimia (formerly Kimi Bot) is an independent, unofficial application. It does **n
 - **Grok Bot / Cursor** — public product behavior references only. No logos, marks, text or proprietary artwork used.
 
 ## Runtime dependencies (packaged or loaded by the app)
-- `electron` 45.8.2 — MIT License (Electron contributors / OpenJS Foundation) plus Chromium/Blink third-party license files bundled inside `Kimia.app/Contents/Frameworks`. Preserve those files when redistributing.
-- `@agentclientprotocol/sdk` 1.9.0 — **Apache-2.0** (Zed Industries / ACP contributors). License text: http://www.apache.org/licenses/LICENSE-2.0 and in `node_modules/@agentclientprotocol/sdk/LICENSE-APACHE`. Apache-2.0 requires preservation of license and NOTICE where applicable.
+- `electron` 45.8.2 — MIT License (Electron contributors / OpenJS Foundation) plus Chromium/Blink third-party license files bundled by Electron at `Kimia.app/Contents/Resources/LICENSE.electron.txt` and `Kimia.app/Contents/Resources/LICENSES.chromium.html` (verified present in built bundles; Electron's bundled Squirrel/Mantle/ReactiveObjC frameworks are Electron runtime components). Preserve those files when redistributing.
+- `@agentclientprotocol/sdk` 1.9.0 — **Apache-2.0** (Zed Industries / ACP contributors). License text: http://www.apache.org/licenses/LICENSE-2.0 and in `node_modules/@agentclientprotocol/sdk/LICENSE` (Apache-2.0 header verified; package declares `"license": "Apache-2.0"` version `1.9.0`). Apache-2.0 requires preservation of license and any NOTICE where applicable.
 - `@modelcontextprotocol/sdk` — MIT License.
 - `react` / `react-dom` — MIT License.
 - `react-markdown` / `remark-gfm` — MIT License.

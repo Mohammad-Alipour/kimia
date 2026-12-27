@@ -19,10 +19,21 @@ const dataDir = dataDirArg && dataDirArg.trim() && !dataDirArg.includes('\0')
     ? path.resolve(process.env.KIMI_BOT_DATA_DIR)
     : path.join(app.getPath('appData'), 'KimiBot');
 const updateHealthFileName = process.argv.find((a) => a.startsWith('--kimia-update-health='))?.slice('--kimia-update-health='.length) ?? '';
+const updateBootMarkerName = process.argv.find((a) => a.startsWith('--kimia-boot-marker='))?.slice('--kimia-boot-marker='.length) ?? '';
 // Keep legacy name at module init so Electron's OSCrypt binds to the existing 'Kimi Bot Safe Storage' Keychain item.
 // Switched to 'Kimia' inside whenReady after safeStorage warm-up in prepareSecretStorageKey().
 app.setName('Kimi Bot');
 app.setPath('userData', dataDir);
+if (/^boot-marker-\d+\.json$/.test(updateBootMarkerName)) {
+  try {
+    const updatesDir = path.join(dataDir, 'updates');
+    fs.mkdirSync(updatesDir, { recursive: true, mode: 0o700 });
+    const markerPath = path.join(updatesDir, updateBootMarkerName);
+    const tmpMarker = `${markerPath}.tmp-${process.pid}`;
+    fs.writeFileSync(tmpMarker, JSON.stringify({ version: app.getVersion(), pid: process.pid }), { mode: 0o600 });
+    fs.renameSync(tmpMarker, markerPath);
+  } catch { /* best-effort execution marker before DB init */ }
+}
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -405,6 +416,7 @@ if (!gotLock) {
         fs.renameSync(tmpHealth, healthPath);
       } catch { /* best-effort health handshake signal */ }
     }
+    try { updater?.finalizePendingHealthyInstall(); } catch { /* never block UI on cleanup */ }
     void orch.turnEngine.engineProbe().catch(() => undefined);
   });
 

@@ -128,7 +128,7 @@ npm run verify:dist     # بررسی arm64، bundle id، امضا، نصب و ا
 
 `npm run dist` در `electron-builder.yml` از `identity: null` استفاده کرده و در `scripts/after-pack.cjs` امضای رایگان **Ad-hoc** (`codesign --force --deep --sign -`) را اعمال و با `codesign --verify --deep --strict` تأیید می‌کند؛ بنابراین هیچ فایلی آپلود نمی‌شود و گواهی Apple لازم نیست.
 
-## ارتقا از نسخهٔ قبلی (Kimi Bot) به Kimia
+## ارتقا از نسخهٔ قبلی (Kimi Bot یا Kimia 0.2.x) به Kimia 0.3.0
 
 نام نمایشی از `Kimi Bot` به **`Kimia`** تغییر کرده، اما شناسه‌های داخلی برای جلوگیری از ایجاد دیتابیس خالی یا ناپدید شدن اطلاعات ثابت نگه داشته شده‌اند:
 
@@ -194,6 +194,6 @@ npm run verify:dist     # بررسی arm64، bundle id، امضا، نصب و ا
 
 ## مجوز (License)
 
-**هیچ مجوز نرم‌افزاری هنوز انتخاب نشده است (`UNLICENSED` در `package.json`).** تا زمانی که مالک پروژه صراحتاً یکی از گزینه‌ها (مانند MIT، Apache-2.0 یا AGPL-3.0) را انتخاب نکند، تمام حقوق متعلق به مالک است و هیچ مجوزی به‌صورت پیش‌فرض اعمال نشده است. بر اساس ممیزی وابستگی‌ها (بدون مجوزهای GPL/AGPL/SSPL و با SDK رسمی ACP تحت Apache-2.0)، پیشنهاد **Apache-2.0** (و گزینهٔ ساده‌تر **MIT**) در سند [پیشنهاد مجوز برای تأیید مالک](docs/guides/license-recommendation.md) توضیح داده شده است؛ هیچ‌کدام تا تأیید صریح مالک اعمال نمی‌شود. مجوز وابستگی‌های شخص ثالث در [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) آمده است. لوگوی Kimia (طرح ۰۳) اثر اختصاصی تأییدشده توسط مالک پروژه است و نام Kimi / Kimi Code متعلق به Moonshot AI است.
+**هیچ مجوز نرم‌افزاری هنوز انتخاب نشده است (`UNLICENSED` در `package.json`).** تا زمانی که مالک پروژه صراحتاً یکی از گزینه‌ها (مانند MIT، Apache-2.0 یا AGPL-3.0) را انتخاب نکند، تمام حقوق متعلق به مالک است و هیچ مجوزی به‌صورت پیش‌فرض اعمال نشده است. بر اساس ممیزی وابستگی‌ها (بدون مجوزهای GPL/AGPL/SSPL و با SDK رسمی ACP تحت Apache-2.0)، پیشنهاد **Apache-2.0** (و گزینهٔ ساده‌تر **MIT**) در سند [پیشنهاد مجوز برای تأیید مالک](docs/guides/license-recommendation.md) و [بررسی نهایی Apache-2.0](docs/guides/license-final-review.md) توضیح داده شده است؛ هیچ‌کدام تا تأیید صریح مالک اعمال نمی‌شود. مجوز وابستگی‌های شخص ثالث در [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) آمده است. لوگوی Kimia (طرح ۰۳) اثر اختصاصی تأییدشده توسط مالک پروژه است و نام Kimi / Kimi Code متعلق به Moonshot AI است.
 
 </div>

@@ -510,7 +510,7 @@ try {
   const helperScriptPath = path.join(rbData, 'install.sh');
   const genHelper = spawnSync('npx', ['tsx', '-e', `import { writeInstallHelperScript } from './apps/desktop/src/main/update-installer.ts'; writeInstallHelperScript(${JSON.stringify(helperScriptPath)});`], { cwd: root, encoding: 'utf8' });
   if (genHelper.status !== 0) throw new Error(`Failed to export helper script: ${genHelper.stderr}`);
-  const rbRun = spawnSync('/bin/sh', [helperScriptPath, '999999', rbTarget, rbStaged, path.join(rbData, 'last-install-result.json'), '0.3.0', 'arm64', rbData, '10'], { encoding: 'utf8', timeout: 45000 });
+  const rbRun = spawnSync('/bin/sh', [helperScriptPath, '999999', rbTarget, rbStaged, path.join(rbData, 'last-install-result.json'), '0.3.0', 'arm64', rbData, '10', '4'], { encoding: 'utf8', timeout: 45000 });
   const rbVersionAfter = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', path.join(rbTarget, 'Contents/Info.plist')], { encoding: 'utf8' }).trim();
   const rbCsAfter = spawnSync('codesign', ['--verify', '--deep', '--strict', rbTarget]).status;
   // Helper relaunches rolled-back bundle via LaunchServices; verify a real process started, then close it cleanly so userData lock is free for Playwright

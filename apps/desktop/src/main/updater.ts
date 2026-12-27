@@ -30,7 +30,7 @@ import {
 } from '@kimi-bot/protocol';
 import { sha256HexOfFile, verifyAndParseReleaseManifest, type Orchestrator } from '@kimi-bot/core';
 import { extractZipSafely, validateMacAppBundle } from './update-zip.js';
-import { readAndConsumeInstallResult, writeInstallHelperScript } from './update-installer.js';
+import { finalizeHealthyInstallIfPending, readAndConsumeInstallResult, writeInstallHelperScript } from './update-installer.js';
 
 export interface InstallResponse {
   ok: boolean;
@@ -332,12 +332,14 @@ export class AppUpdateManager {
       const prev = readAndConsumeInstallResult(this.userDataDir);
       if (prev) {
         this.state.postInstallNotice = prev.status === 'success'
-          ? prev.code === 'INSTALLED_GATEKEEPER_PENDING'
-            ? `Kimia ${prev.version} is installed. macOS Gatekeeper requires Open Anyway before its first launch (System Settings → Privacy & Security).`
-            : `Updated to Kimia ${prev.version} successfully.`
-          : prev.status === 'rolled_back'
-            ? `Update did not complete; previous version was restored (${prev.code}).`
-            : `Update did not complete; current installation was left unchanged (${prev.code}).`;
+          ? `Updated to Kimia ${prev.version} successfully.`
+          : prev.status === 'gatekeeper_pending'
+            ? `Waiting for macOS Gatekeeper approval (Open Anyway) to launch Kimia ${prev.version}. Previous version backup is kept until launch is verified.`
+            : prev.status === 'rolled_back'
+              ? `Update did not complete; previous version was restored after data compatibility check (${prev.code}).`
+              : prev.status === 'rollback_blocked'
+                ? `Automatic rollback was held for data safety (${prev.code}); previous version backup remains available on disk.`
+                : `Update did not complete; current installation was left unchanged (${prev.code}).`;
         this.state.statusMessage = this.state.postInstallNotice;
         this.deps.orch.store.addAudit({ actionClass: 'update_install_result', target: 'app-update', outcome: prev.status, metadata: { code: prev.code, version: prev.version } });
       }
@@ -754,6 +756,25 @@ export class AppUpdateManager {
     return this.getState();
   }
 
+  /** Called after main window load: clears retained backup only if this running app is the pending updated target. */
+  finalizePendingHealthyInstall(): boolean {
+    if (!this.bundlePath) return false;
+    const res = finalizeHealthyInstallIfPending({
+      dataDir: this.userDataDir,
+      bundlePath: this.bundlePath,
+      currentVersion: this.deps.currentVersion,
+    });
+    if (!res.completed) return false;
+    const msg = `Updated to Kimia ${this.deps.currentVersion} successfully.`;
+    this.state.postInstallNotice = msg;
+    this.state.statusMessage = msg;
+    try {
+      this.deps.orch.store.addAudit({ actionClass: 'update_install_result', target: 'app-update', outcome: 'success', metadata: { code: 'INSTALLED_HEALTH_VERIFIED', version: this.deps.currentVersion } });
+    } catch { /* ignore audit failure */ }
+    this.push();
+    return true;
+  }
+
   private activeBlockersSnapshot(statusOverride?: string) {
     const s = this.deps.orch.appGetState();
     return evaluateInstallGuard({
@@ -858,6 +879,7 @@ export class AppUpdateManager {
         process.arch,
         this.userDataDir,
         '30',
+        String(this.deps.orch.appGetState().schemaVersion),
       ];
       const helperEnv: Record<string, string> = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
       if (this.testMode && process.env.KIMI_TEST_OPEN_BIN) helperEnv.KIMIA_TEST_OPEN_BIN = process.env.KIMI_TEST_OPEN_BIN;

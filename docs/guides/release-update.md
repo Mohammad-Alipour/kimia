@@ -83,36 +83,45 @@ After extraction, `validateMacAppBundle` verifies on the real staged `Kimia.app`
 
 Only after all checks pass does state become `downloaded` with an enabled **Install Update** button (when guided install is supported for this installation).
 
-## 6. Safe guided installation, race-free work gate, backup and rollback
+## 6. Safe guided installation, race-free work gate, backup retention and rollback
 
 Guided install is available only when `app.isPackaged` on macOS, installation is **not** Homebrew-managed, and a verified bundle is in `downloaded` state.
 
 ### Install sequence
-1. **Mutual exclusion & preflight guard:** a second click during install is ignored via `installPromise`. `evaluateInstallGuard` checks:
-   - status is `downloaded`, `guidedInstallAllowed` is true;
-   - zero active turns / opening jobs, zero queued jobs, zero pending approvals, zero active Computer Use leases.
-   If any work is active it returns `UPDATE_WORK_ACTIVE` without quitting or cancelling user tasks.
-2. **Maintenance mode (no new tasks during install):** main process enables an install-maintenance flag (`orch.setUpdateMaintenance(true)` — orchestrator gate) that blocks `enqueueJob`, `conversationSend` and `taskCreate` with code `UPDATE_INSTALL_IN_PROGRESS` **before side effects**. `taskCancel` and approval rejection remain available so running work can be stopped cleanly if the user cancels maintenance.
-3. **Data safety backup:** creates an online SQLite backup through the orchestrator's backup service into `<dataDir>/backups/` (mode `0600`) in addition to automatic `pre-migrate-*.sqlite` snapshots on future schema migrations. User chats, projects, workspaces, settings, sessions, Skills, plugins, MCP configs, agent customizations and encrypted `secret-ref` blobs live in `~/Library/Application Support/KimiBot` outside the `.app` bundle, so replacing `Kimia.app` never overwrites them.
-4. **Re-check after async work (anti-race):** *after* the async backup completes, it re-verifies the staged bundle (`validateMacAppBundle` again) and re-runs `evaluateInstallGuard` and work checks. If a task or approval started in between, install aborts cleanly, maintenance mode is released (on abort) and the app does **not** quit.
-5. **Graceful quit & helper handoff:** Kimia spawns a detached `/bin/sh` helper with fixed validated arguments (old PID, target `.app` path, staged `.app` path, result JSON path, expected version, expected arch, data dir) and returns the IPC response to the renderer **before** triggering graceful `cleanupAndQuit` (closing ACP runtime pool/orchestrator and `app.exit(0)`).
-6. **Helper script guarantees (8 validated arguments, including `lipo` arch mapping `x64` → `x86_64` and health timeout):**
-   - Waits up to **120 seconds** for the old PID to exit (`kill -0` loop). It **never kills** the app with `kill`/`SIGKILL` — if the app is still running after 120 s it aborts with no file changes and writes a failure result.
-   - Re-validates target/staged paths and staged `codesign` and version pre-swap.
-   - Moves existing `Kimia.app` to a hidden sibling backup `.Kimia-backup-<pid>.app` in the same directory, then moves (or `ditto`s across volumes) the staged bundle into place.
-   - Runs post-swap checks (`CFBundleShortVersionString`, `lipo` arch mapped from `arm64`/`x64` to `arm64`/`x86_64`, and `codesign --verify --deep --strict`). On **any** pre-launch failure it restores the backup bundle and relaunches the restored previous version.
-   - Launches the new bundle via `/usr/bin/open` with `--kimia-update-health=launch-health-<pid>.json` (a filename resolved strictly inside `<dataDir>/updates/`). It only reports `"status":"success","code":"INSTALLED"` **after** the new app writes that file with its matching version after window load, and then cleans the backup `.app`.
-   - If LaunchServices fails to open the new bundle (`NEW_VERSION_OPEN_FAILED`) or the health file does not appear within the timeout (`NEW_VERSION_LAUNCH_TIMEOUT`) **and** the bundle is not quarantined, it restores the backup `.app`, writes `status: "rolled_back"` and relaunches the previous version.
-   - If the bundle carries `com.apple.quarantine` (standard Gatekeeper download quarantine — check is read-only via `xattr -p`, never stripped), a missing health signal or `open` hold is treated as **standard Gatekeeper Open Anyway pending**, **not** a broken install: files stay in place and result code is `INSTALLED_GATEKEEPER_PENDING` with UI guidance for System Settings → Privacy & Security → Open Anyway (Gatekeeper is never bypassed).
-7. **Post-restart reporting:** on next launch `readAndConsumeInstallResult` reads and deletes the result JSON once, sets `postInstallNotice` (shown in Settings → About → Updates with a working **Dismiss** button), records a `update_install_result` audit event, and cleans old `.app` backups only after verifying the running app is the expected installed version. Database schema migrations on first launch of the new version are transactional and preceded by `VACUUM INTO` snapshots.
+1. **Mutual exclusion & preflight guard:** a second click during install is ignored via `installPromise`. `evaluateInstallGuard` checks status is `downloaded` and `guidedInstallAllowed`, and zero active turns / opening jobs, queued jobs, pending approvals or CU leases.
+2. **Maintenance mode (no new tasks during install):** enables `setUpdateMaintenanceMode(true)` on the orchestrator so `enqueueJob`, `conversationSend` and `taskCreate` fail before side effects with `UPDATE_INSTALL_IN_PROGRESS`; `taskCancel` and approval rejection remain available.
+3. **Data safety backup:** creates an online SQLite backup via `appCreateBackup` into `<dataDir>/backups/` (mode `0600`), in addition to pre-migration `VACUUM INTO` snapshots. All user data (chats, projects, settings, sessions, Skills, plugins, MCP configs, encrypted `secret-ref` blobs, agents, tasks, memory) lives in `~/Library/Application Support/KimiBot` outside the `.app` bundle.
+4. **Re-check after async work (anti-race):** after backup completes, re-validates staged bundle (`validateMacAppBundle` with `lipo` `x64`→`x86_64` mapping) and re-runs `evaluateInstallGuard`.
+5. **Graceful handoff:** spawns detached `/bin/sh` helper with **9 validated positional arguments** (`OLD_PID`, `TARGET_APP`, `STAGED_APP`, `RESULT_JSON`, `EXPECTED_VERSION`, `EXPECTED_ARCH`, `DATA_DIR`, `HEALTH_TIMEOUT_SEC`, `BACKUP_SCHEMA_VERSION`) under a clean minimal `env` (`PATH` only, plus test-only open override when `KIMI_BOT_TEST_UPDATER=1`). Returns IPC response before `cleanupAndQuit` exits the app.
 
-### Failure and recovery behavior
-- **Download/verify failure:** app stays running normally, `.part` is deleted, `error` state shows friendly reason and **Retry** works. Nothing in `/Applications` or `~/Applications` is touched during download/extraction.
-- **Install rejected while busy:** user keeps working; install can be retried once turns/jobs/approvals/CU leases finish (or cancelled in maintenance window if blocked).
-- **Install failure or migration/runtime failure after swap:** helper-level signature/swap failure restores the previous `.app` automatically and relaunches it. For data migrations, pre-migration snapshots remain in `<dataDir>/backups/` and Settings → Data & Backup provides dry-run-checked restore. Manual fallback is always re-installing the previous DMG (SemVer downgrade is intentionally **not** offered by the updater, but manual DMG restore with backups is possible).
-- **Permissions:** no `sudo` is ever used. If `Kimia.app` lives in a folder the user cannot write to, install fails cleanly before/during move and restores backup; user can install to `~/Applications` or drag the new DMG manually.
+### Helper script guarantees and outcome states
+- **Bundle & signature checks:** verifies `CFBundleIdentifier` (`ai.kimibot.desktop`), exact version, `lipo` arch (`arm64`→`arm64`, `x64`→`x86_64`) and `codesign --verify --deep --strict` pre-swap and post-swap. `app-update.yml` / `latest-mac.yml` are removed from bundle `Resources` at packaging time.
+- **Execution evidence, not quarantine guessing:** helper launches target via `/usr/bin/open` with two markers passed by filename (resolved strictly inside `<dataDir>/updates/`):
+  - **Boot marker** (`--kimia-boot-marker=boot-marker-<pid>.json`) is written by `main/index.ts` at module init, *before* `Orchestrator.init` and DB migrations — proving app code actually started executing past Gatekeeper.
+  - **Health marker** (`--kimia-update-health=launch-health-<pid>.json`) is written only *after* main window `loadFile` completes with matching version — proving healthy UI initialization.
+  - Quarantine xattr is **never** used to infer Gatekeeper blocking (and is never modified or stripped; script contains no `xattr`, `spctl` or `sudo` at all).
 
-## 7. Preserving user data, identity and Keychain across updates
+Outcome status matrix (`last-install-result.json`, validated by `readAndConsumeInstallResult`):
+
+| Outcome (`status`) | Code | When | Backup `.app` action |
+|---|---|---|---|
+| `success` | `INSTALLED` | Health marker appears with matching version within timeout | Deleted immediately (healthy launch verified) |
+| `gatekeeper_pending` | `AWAITING_GATEKEEPER_APPROVAL` | Timeout (or `open` non-zero) where **no boot marker** appeared — app code never started executing within window (external pre-execution hold such as Gatekeeper approval prompt or system policy) | **Retained on disk** (`.Kimia-backup-<pid>.app`) and recorded in `pending-install.json`; new bundle left in place; UI shows distinct pending notice (not "success", not "rolled back") |
+| `rolled_back` | `NEW_VERSION_LAUNCH_FAILED` / `POST_SWAP_CODESIGN_FAILED` / etc. | App **did execute** (boot marker exists) but failed to reach healthy UI, or post-swap verification failed — **even if quarantine is present** | Restored back to `TARGET_APP` after process-exclusivity and schema checks; previous app reopened; user DB untouched |
+| `rollback_blocked` | `NEW_VERSION_STILL_RUNNING` / `SCHEMA_NEWER_THAN_BACKUP` / `SCHEMA_CHECK_UNAVAILABLE` | Rollback refused for safety (running new process refuses to exit after graceful SIGTERM, or DB schema newer than backup's supported schema) | **Preserved on disk**; new files and DB untouched; recovery path preserved |
+| `aborted` / `rollback_failed` | Various fixed codes | Pre-swap abort (old app untouched) or backup restore/copy failure | Original/pre-backup state handled without deleting user data |
+
+### Before rollback: process exclusivity and data/schema compatibility
+- **No concurrent execution:** `collect_target_pids` scans full-width `ps -axww -o pid=,command=` (wide mode — default `ps` truncates paths before `--kimia-data-dir`!) for the exact `$TARGET_APP/Contents/MacOS/Kimia` binary running with `--kimia-data-dir=$DATA_DIR` (excluding helper subprocesses). Matching processes receive graceful **`SIGTERM` only** (never `SIGKILL`) and helper waits up to 15 s for them to exit. If any still runs after 15 s, rollback is **refused** (`rollback_blocked` / `NEW_VERSION_STILL_RUNNING`) and no other instance is launched.
+- **Schema compatibility:** `AppUpdateManager` passes the previous app's supported schema version (`orch.appGetState().schemaVersion`) as `$9`. Before restoring old binary, helper queries current DB read-only (`/usr/bin/sqlite3 -readonly .../kimi-bot.sqlite "SELECT COALESCE(MAX(version),0) FROM schema_migrations;"`). Only when `currentSchema <= backupMaxSchema` (and process is not running) does binary rollback proceed; otherwise files and DB stay untouched (`rollback_blocked` / `SCHEMA_NEWER_THAN_BACKUP`) — older code never opens a newer incompatible schema and user data is never deleted or overwritten by the helper.
+
+### After user approves Open Anyway: delayed backup cleanup
+- When a `gatekeeper_pending` install is later approved by the user via **Open Anyway** and the new bundle actually launches to `loadFile` completion, `main/index.ts` calls `updater.finalizePendingHealthyInstall()`, which calls `finalizeHealthyInstallIfPending`:
+  - Verifies `currentVersion === meta.expectedVersion`, real bundle path equals `meta.targetAppPath` and `backupAppPath` basename matches `^.Kimia-backup-\d+\.app$` in the exact parent directory of the running bundle (anti-traversal guard).
+  - Only then removes the backup `.app`, `pending-install.json` and leftover launch/boot marker files, writes audit outcome `INSTALLED_HEALTH_VERIFIED` and immediately shows **"Updated to Kimia X successfully."** in Updates settings.
+- If a real failure happens later after a `gatekeeper_pending` state (or rollback was blocked), the safe manual recovery path is always available because the verified previous `.app` backup is still on disk (or re-install the previous DMG after quitting): quit running app → remove/keep new `Kimia.app` aside → move `.Kimia-backup-<pid>.app` back to `Kimia.app` → open it; user data is untouched.
+
+## 7. Preserving user data## 7. Preserving user data, identity and Keychain across updates
 
 Unchanged identifiers (do **not** change in routine releases):
 - `appId` / bundle id: `ai.kimibot.desktop`

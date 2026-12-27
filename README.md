@@ -111,7 +111,7 @@ npm run verify:dist   # verifies arm64, bundle id, codesign, icons, installs and
 
 `npm run dist` uses `identity: null` in `electron-builder.yml`, applies free **Ad-hoc** signing with `codesign --force --deep --sign -` in `scripts/after-pack.cjs`, verifies `codesign --verify --deep --strict`, and runs with `--publish never` — no upload and no Apple Developer certificate needed.
 
-## Upgrading from Kimi Bot (`0.1.x`) to Kimia (`0.2.0`)
+## Upgrading from Kimi Bot (`0.1.x`) or Kimia (`0.2.x`) to Kimia (`0.3.0`)
 
 `Kimi Bot` was renamed to **`Kimia`** for display, while internal compatibility identifiers were deliberately kept stable so an upgrade does **not** create a fresh database:
 
@@ -148,7 +148,7 @@ npm run verify:dist   # verifies arm64, bundle id, codesign, icons, installs and
 
 - **Trusted local execution — not an OS sandbox.** Kimia runs Kimi Code CLI processes under your macOS user account. Always Ask reduces accidental or unauthorized tool calls inside the app workflow, but it is not a kernel or VM boundary. Do not point an agent at secrets or untrusted repositories expecting OS isolation.
 - Kimia sets `0700` permissions on its data directory and `0600` on sensitive files/backups. SQLite databases and ordinary settings are **not** encrypted at rest (rely on macOS FileVault); MCP secret values are encrypted with Electron `safeStorage` (macOS Keychain) and only `secret-ref:` references are stored in SQLite rows.
-- Browser pages run in a sandboxed Chromium `WebContentsView` with Node integration disabled and no Kimi Bot IPC bridge. Agent browser actions require explicit agent browser scope and tab lease plus per-action approval for click/type.
+- Browser pages run in a sandboxed Chromium `WebContentsView` with Node integration disabled and no Kimia IPC bridge. Agent browser actions require explicit agent browser scope and tab lease plus per-action approval for click/type.
 - Older plaintext MCP backups created **before** encrypted migration are not auto-deleted; create a fresh backup and remove old backups after verifying migration. Pre-migration snapshots (`backups/pre-migrate-*.sqlite`) likewise contain the pre-migration database contents.
 - See [Security & privacy guide](docs/guides/security-privacy.md) and [SECURITY.md](SECURITY.md).
 
@@ -176,7 +176,7 @@ Full details: [Architecture](docs/guides/architecture.md) and [docs/03-architect
 | Release & Auto Update | [docs/guides/release-update.md](docs/guides/release-update.md) | [فارسی](docs/guides/fa/release-update.md) |
 | Troubleshooting & limits | [docs/guides/troubleshooting.md](docs/guides/troubleshooting.md) | [فارسی](docs/guides/fa/troubleshooting.md) |
 | Public-release readiness checklist | [docs/guides/public-release-checklist.md](docs/guides/public-release-checklist.md) | — |
-| License recommendation (owner decision) | [docs/guides/license-recommendation.md](docs/guides/license-recommendation.md) | — |
+| License recommendation & Apache-2.0 review (owner decision) | [docs/guides/license-recommendation.md](docs/guides/license-recommendation.md) · [review](docs/guides/license-final-review.md) | — |
 | Homebrew tap structure | [packaging/homebrew-tap/README.md](packaging/homebrew-tap/README.md) | — |
 
 ## Contributing, issues and roadmap
@@ -188,4 +188,4 @@ Full details: [Architecture](docs/guides/architecture.md) and [docs/03-architect
 
 ## License
 
-**No software license has been selected yet (`UNLICENSED` in `package.json`).** All rights are reserved to the project owner until a license is explicitly chosen. Based on a measured dependency license audit (no GPL/AGPL/SSPL dependencies; ACP SDK is Apache-2.0), **Apache-2.0 is recommended** (with **MIT** as a simple permissive alternative) in [License Recommendation](docs/guides/license-recommendation.md) — neither is applied until the owner explicitly approves. Third-party dependency licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Kimia name/logo (design #03) is project artwork supplied and approved by the owner; "Kimi" and "Kimi Code" names belong to Moonshot AI.
+**No software license has been selected yet (`UNLICENSED` in `package.json`).** All rights are reserved to the project owner until a license is explicitly chosen. Based on a measured dependency license audit (no GPL/AGPL/SSPL dependencies; ACP SDK is Apache-2.0), **Apache-2.0 is recommended** (with **MIT** as a simple permissive alternative) in [License Recommendation](docs/guides/license-recommendation.md) and [Final Apache-2.0 Review](docs/guides/license-final-review.md) — neither is applied until the owner explicitly approves. Third-party dependency licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Kimia name/logo (design #03) is project artwork supplied and approved by the owner; "Kimi" and "Kimi Code" names belong to Moonshot AI.
