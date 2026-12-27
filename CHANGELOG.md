@@ -6,7 +6,13 @@ Historical entries refer to the previous product name **Kimi Bot**; starting in 
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+- Custom updater architecture check now maps `x64` to Mach-O `lipo` architecture `x86_64` in both bundle validation and install helper pre/post-swap checks.
+- Guided install reports success only after the new version passes a launch-health handshake after window load; launch failures restore and relaunch the previous version automatically. Standard Gatekeeper quarantine hold is handled as `Open Anyway` pending (`INSTALLED_GATEKEEPER_PENDING`), not treated as a broken install, and Gatekeeper is never bypassed.
+- `release.yml` and `verify-release-tag.mjs` now enforce that the built commit (`HEAD` and `github.sha`) equals the release tag commit (local and origin tag refs, annotated-tag peeled commit supported); Draft-only dispatch without an existing tag is supported and targets the exact built commit while non-draft without matching tag fails closed.
+
+### Changed
+- CI and Release workflows run exclusively on GitHub-hosted `macos-15` runners; the temporary Kimia self-hosted runner `mac-alip-kimia` was detached from the repository and uninstalled (Teamche runner untouched).
 
 ## [0.3.0] - 2026-12-27
 

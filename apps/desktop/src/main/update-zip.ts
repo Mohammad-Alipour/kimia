@@ -237,6 +237,11 @@ export function getMachOArchs(binPath: string): string[] {
   return out.split(/\s+/).filter(Boolean);
 }
 
+/** Maps Node/process architecture names to Mach-O `lipo -archs` names (x64 -> x86_64). */
+export function toLipoArch(expectedArch: string): string {
+  return expectedArch === 'x64' ? 'x86_64' : expectedArch;
+}
+
 function readPlistValue(infoPlist: string, key: string): string {
   return execFileSync('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, infoPlist], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
@@ -253,16 +258,17 @@ export function validateMacAppBundle(appPath: string, expectedArch: 'arm64' | 'x
   const version = readPlistValue(infoPlist, 'CFBundleShortVersionString');
   if (expectedVersion && version !== expectedVersion) throw new AppError('BUNDLE_VERSION_MISMATCH', 'Staged bundle version does not match signed manifest');
 
+  const lipoArch = toLipoArch(expectedArch);
   const exe = path.join(appPath, 'Contents', 'MacOS', 'Kimia');
   if (!fs.existsSync(exe)) throw new AppError('ARCH_MISMATCH', 'Main executable missing in staged bundle');
   const archs = getMachOArchs(exe);
-  if (!archs.includes(expectedArch)) throw new AppError('ARCH_MISMATCH', `App binary architectures (${archs.join(',')}) do not include ${expectedArch}`);
+  if (!archs.includes(lipoArch)) throw new AppError('ARCH_MISMATCH', `App binary architectures (${archs.join(',')}) do not include ${expectedArch} (${lipoArch})`);
 
   for (const helper of ['kb-pty', 'kb-cu-helper']) {
     const hp = path.join(appPath, 'Contents', 'Resources', 'native', helper);
     if (fs.existsSync(hp)) {
       const ha = getMachOArchs(hp);
-      if (!ha.includes(expectedArch)) throw new AppError('ARCH_MISMATCH', `Helper ${helper} lacks ${expectedArch} architecture`);
+      if (!ha.includes(lipoArch)) throw new AppError('ARCH_MISMATCH', `Helper ${helper} lacks ${expectedArch} (${lipoArch}) architecture`);
     }
   }
 

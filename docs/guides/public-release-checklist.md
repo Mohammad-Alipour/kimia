@@ -23,17 +23,13 @@ Target repository: `Mohammad-Alipour/kimia` — **currently `private: true`** (`
 | CodeQL / Advanced Security code scanning | Not enabled (requires GitHub Advanced Security on private repos; enabling a workflow that always fails due to missing license would break CI). Re-evaluate after Public. |
 | CI / Release badges | Badge URLs in both READMEs are standard public GitHub badge URLs and become anonymously renderable once the repo is public. Download-count badge **intentionally omitted** because no public release downloads exist to report real numbers. |
 
-### Self-hosted local CI runner on owner Mac (added at owner request)
-- Owner requested using their local runner for CI instead of stalled GitHub-hosted macOS runners. Because their existing runner `mac-alip` (id 26, labels `self-hosted, ARM64, macOS, mac, alip`) is registered **per-repo** to `Mohammad-Alipour/Teamche` (personal GitHub accounts cannot share a repo-scoped runner across two repos), a **second dedicated runner instance** was set up without touching the `Teamche` runner:
-  - Runner name: **`mac-alip-kimia`** (id `21`), repo: `Mohammad-Alipour/kimia`, status **`online`** (verified via API), labels: `self-hosted`, `macOS`, `ARM64`, `kimia`, `local-mac`.
-  - Install directory: `~/actions-runner-kimia` (copied clean `bin/` and `externals/` + public scripts only — **no** `.credentials` or `.runner` copied from `Teamche`; fresh registration via GitHub API registration token used in memory only and unset afterwards).
-  - LaunchAgent service: `~/Library/LaunchAgents/actions.runner.Mohammad-Alipour-kimia.mac-alip-kimia.plist` — independent of `actions.runner.Mohammad-Alipour-Teamche.mac-alip.plist` (both verified running concurrently).
-  - **Update for `0.3.0` — runner selection is now conditional and public-safe:** `ci.yml` uses:
-    `${{ ((github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.KIMIA_CI_RUNNER) && fromJSON(vars.KIMIA_CI_RUNNER)) || 'macos-15' }}`
-    So the self-hosted local runner runs CI jobs **only while the repository is private and only for non-fork (same-repo) branches/PRs**. The moment the repo becomes public **or** a PR comes from a fork, jobs automatically run on GitHub-hosted **`macos-15`** without editing YAML. `release.yml` uses GitHub-hosted `macos-15` by default too (optional `vars.KIMIA_RELEASE_RUNNER` only while `private`). `package-smoke` builds and separately verifies both `arm64` and `x64` DMG/ZIP via `verify-package-arch.mjs`. On the local runner `SessionCreate=false` is set so Electron `safeStorage`/Keychain works, `package-manager-cache: 'false'` is explicitly passed to `actions/setup-node` v7 (v7 otherwise auto-enables npm caching from `package.json` and stalls uploading ~1.3 GB cache to Azure Blob at 0 B/s on this network), and `upload-artifact` is opt-in (`KIMIA_UPLOAD_CI_ARTIFACTS=true`) because Azure Blob endpoints time out on this Mac's network.
-- **Security implications (important):**
-  - A self-hosted runner executes workflow code with local user permissions on the owner's Mac. It is used here **only** while private and for non-fork branches; fork PRs and public-repo runs never touch it due to the `runs-on` expression above.
-  - Note: GitHub branch protection on `main` remains `HTTP 403` on a private repo on a free plan — self-hosted runner labels do not bypass GitHub's branch protection plan gating.
+### GitHub-hosted CI/CD and runner detachment (2026-12-27 update)
+- At owner's earlier request a temporary dedicated self-hosted runner `mac-alip-kimia` (id `21`) had been registered for private-repo CI. **It has now been completely detached and removed** for public-release readiness:
+  - All `runs-on` entries in `ci.yml` and `release.yml` are fixed to GitHub-hosted **`macos-15`** (no `vars.KIMIA_*_RUNNER` expressions remain).
+  - GitHub repo variables `KIMIA_CI_RUNNER` and `KIMIA_RELEASE_RUNNER` were deleted via API (repo variables list now `total_count: 0`).
+  - Runner `mac-alip-kimia` (id `21`) was removed from `Mohammad-Alipour/kimia` via `DELETE /repos/.../actions/runners/21` (verified `runners.total_count: 0` on `kimia`); LaunchAgent service was stopped/uninstalled and local `~/actions-runner-kimia` directory removed.
+  - **Teamche runner untouched:** `mac-alip` (id `26`) on `Mohammad-Alipour/Teamche` remains `online` and its service `actions.runner.Mohammad-Alipour-Teamche.mac-alip` continues running under `~/actions-runner` (verified via API and `launchctl`/`ps` after removal).
+- `package-manager-cache: 'false'` is kept on `actions/setup-node` steps for deterministic clean builds. `package-smoke` builds and separately verifies both `arm64` and `x64` DMG/ZIP via `verify-package-arch.mjs`.
 
 ## 2. Pre-publication checklist
 

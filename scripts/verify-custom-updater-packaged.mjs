@@ -392,6 +392,7 @@ try {
   record('Cancel in-flight download via real UI Cancel button halts network transfer and returns to retryable state', st.status === 'available' && /cancel/i.test(st.statusMessage || '') && bytesAfterCancelSettle - bytesAtCancelReturned < zip031.length * 0.1, `bytesAtCancelCall=${bytesAtCancel}, bytesShortlyAfter=${bytesAtCancelReturned}, after800ms=${bytesAfterCancelSettle}`);
 
   resetFeed();
+  await h.page.waitForSelector('[data-testid="updates-download-btn"]', { timeout: 10000 });
   await h.page.click('[data-testid="updates-download-btn"]'); // Retry download via real UI button
   for (let i = 0; i < 120; i++) {
     await sleep(250);
@@ -450,16 +451,23 @@ try {
     if (newPids.length > 0) break;
     await sleep(500);
   }
-  // Wait until the first LaunchServices-relaunched instance itself consumes last-install-result.json (up to 30s)
-  for (let i = 0; i < 60; i++) {
-    if (!fs.existsSync(path.join(baseData, 'updates', 'last-install-result.json'))) break;
+  // Helper now writes last-install-result.json ONLY after the new instance writes its launch-health handshake file.
+  const resultPathJ = path.join(baseData, 'updates', 'last-install-result.json');
+  for (let i = 0; i < 90; i++) {
+    try {
+      if (fs.existsSync(resultPathJ)) {
+        const parsed = JSON.parse(fs.readFileSync(resultPathJ, 'utf8'));
+        if (parsed.status === 'success' && parsed.code === 'INSTALLED') break;
+      }
+    } catch { /* mid-write */ }
     await sleep(500);
   }
   const psCheck = execFileSync('ps', ['-p', newPids.join(',') || '0', '-o', 'pid=,command='], { encoding: 'utf8' }).trim();
   const infoPlist = path.join(targetBundle, 'Contents', 'Info.plist');
   const installedVersionNow = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', infoPlist], { encoding: 'utf8' }).trim();
   const csVerify = spawnSync('codesign', ['--verify', '--deep', '--strict', targetBundle]).status;
-  const resultFileConsumed = !fs.existsSync(path.join(baseData, 'updates', 'last-install-result.json'));
+  const helperSuccessAfterHealth = (() => { try { const r = JSON.parse(fs.readFileSync(resultPathJ, 'utf8')); return r.status === 'success' && r.code === 'INSTALLED' && r.version === '0.3.1'; } catch { return false; } })();
+  const leftoverHealthFiles = fs.readdirSync(path.join(baseData, 'updates')).filter((n) => /^launch-health-.*\.json$/.test(n)).length;
 
   // Close the LaunchServices instance cleanly and inspect via Playwright on updated bundle
   for (const pid of newPids) { try { process.kill(pid, 'SIGTERM'); } catch {} }
@@ -469,12 +477,14 @@ try {
 
   const updatedH = await launchPackaged(targetBin, baseData);
   const afterUpgState = await updatedH.invoke('appGetState');
+  const updNoticeState = await updatedH.invoke('updatesGetState');
   const afterMsgCount = (await updatedH.invoke('messagesGet', { conversationId: seed.conversationId, limit: 500 })).length;
   const afterSettings = await updatedH.invoke('settingsGet');
   const afterMcpTest = await updatedH.invoke('mcpTest', { mcpId: seed.mcpId });
+  const resultConsumedAndNoticed = !fs.existsSync(resultPathJ) && /Updated to Kimia 0\.3\.1 successfully/.test(updNoticeState.postInstallNotice || '');
   await updatedH.close();
 
-  const guidedChecks = { closedCleanly, relaunched: newPids.length > 0, psAlive: psCheck.length > 0, versionPlist031: installedVersionNow === '0.3.1', csVerifyOk: csVerify === 0, resultFileConsumedByFirstRelaunch: resultFileConsumed, runningVersion031: afterUpgState.version === '0.3.1', msgsPreserved: afterMsgCount === beforeMsgCount, themePreserved: afterSettings.theme === 'light', mcpSecretDecrypted: afterMcpTest.result?.ok === true };
+  const guidedChecks = { closedCleanly, relaunched: newPids.length > 0, psAlive: psCheck.length > 0, versionPlist031: installedVersionNow === '0.3.1', csVerifyOk: csVerify === 0, helperSuccessAfterHealth, leftoverHealthFilesZero: leftoverHealthFiles === 0, resultConsumedAndNoticed, runningVersion031: afterUpgState.version === '0.3.1', msgsPreserved: afterMsgCount === beforeMsgCount, themePreserved: afterSettings.theme === 'light', mcpSecretDecrypted: afterMcpTest.result?.ok === true };
   record('Guided in-app install swaps app gracefully, relaunches new version 0.3.1 and preserves data, settings and Keychain secrets', Object.values(guidedChecks).every(Boolean), JSON.stringify(guidedChecks), { feedKind: 'real guided install script + LaunchServices relaunch on isolated app bundle + real DB + real Keychain' });
 
   // (k) Real rollback on full Electron .app bundles when post-swap signature check fails, then restored app launches cleanly
@@ -500,7 +510,7 @@ try {
   const helperScriptPath = path.join(rbData, 'install.sh');
   const genHelper = spawnSync('npx', ['tsx', '-e', `import { writeInstallHelperScript } from './apps/desktop/src/main/update-installer.ts'; writeInstallHelperScript(${JSON.stringify(helperScriptPath)});`], { cwd: root, encoding: 'utf8' });
   if (genHelper.status !== 0) throw new Error(`Failed to export helper script: ${genHelper.stderr}`);
-  const rbRun = spawnSync('/bin/sh', [helperScriptPath, '999999', rbTarget, rbStaged, path.join(rbData, 'last-install-result.json'), '0.3.0', 'arm64', rbData], { encoding: 'utf8', timeout: 30000 });
+  const rbRun = spawnSync('/bin/sh', [helperScriptPath, '999999', rbTarget, rbStaged, path.join(rbData, 'last-install-result.json'), '0.3.0', 'arm64', rbData, '10'], { encoding: 'utf8', timeout: 45000 });
   const rbVersionAfter = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', path.join(rbTarget, 'Contents/Info.plist')], { encoding: 'utf8' }).trim();
   const rbCsAfter = spawnSync('codesign', ['--verify', '--deep', '--strict', rbTarget]).status;
   // Helper relaunches rolled-back bundle via LaunchServices; verify a real process started, then close it cleanly so userData lock is free for Playwright

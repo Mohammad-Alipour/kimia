@@ -29,8 +29,8 @@ concurrency:
 jobs:
   release-macos:
     name: Quality gates, build arm64+x64 DMG/ZIP, sign manifest and create Draft Release
-    # GitHub-hosted macos-15 by default. While private, vars.KIMIA_RELEASE_RUNNER may opt into local self-hosted runner.
-    runs-on: ${{ (github.event.repository.private && vars.KIMIA_RELEASE_RUNNER && fromJSON(vars.KIMIA_RELEASE_RUNNER)) || 'macos-15' }}
+    # Always GitHub-hosted runner (never self-hosted).
+    runs-on: macos-15
     timeout-minutes: 45
     permissions:
       contents: write
@@ -38,18 +38,21 @@ jobs:
     env:
       RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
       ALLOW_UNMERGED_DRAFT: ${{ (github.event_name == 'workflow_dispatch' && !inputs.publish_public) && '1' || '0' }}
+      EXPECTED_COMMIT_SHA: ${{ github.sha }}
+      PUBLISH_PUBLIC: ${{ inputs.publish_public && '1' || '0' }}
 
     steps:
-      - name: Checkout
+      - name: Checkout exact build commit or tag ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          ref: ${{ github.event_name == 'push' && github.ref || github.sha }}
 
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.x'
-          # setup-node v7 enables package-manager-cache by default via packageManager field; Azure blob uploads stall on local network.
+          # Disable setup-node v7 automatic package cache upload for clean, predictable builds.
           package-manager-cache: 'false'
 
       - name: Install dependencies (locked)
@@ -63,7 +66,7 @@ jobs:
       - name: Build universal Swift helpers (arm64 + x86_64)
         run: bash scripts/build-cu-helper.sh
 
-      - name: Validate tag, version and merge ancestry (unless draft-only test dispatch)
+      - name: Validate tag, version, exact tag==build commit match and merge ancestry
         run: node scripts/verify-release-tag.mjs
 
       - name: Refuse duplicate non-draft release
@@ -150,8 +153,9 @@ jobs:
           node scripts/update-homebrew-cask.mjs
           cp packaging/homebrew-tap/Casks/kimia.rb release/homebrew-kimia.rb
 
-      - name: Preflight verify signed release artifacts before upload
+      - name: Preflight verify HEAD still equals build commit and signed artifacts pass
         run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "HEAD moved during build — refusing release upload"; exit 1; }
           node scripts/verify-release-artifacts.mjs --arches arm64,x64
 
       - name: Create or update Draft Release for owner review (default safe behavior)
@@ -176,10 +180,10 @@ jobs:
           FLAGS=(--repo "$GITHUB_REPOSITORY" --title "Kimia ${RELEASE_TAG}" --notes-file release/release-notes.md --prerelease="$PRERELEASE" --latest="$LATEST")
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${FILES[@]}" --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$RELEASE_TAG" "${FLAGS[@]}" --draft=true
+            gh release edit "$RELEASE_TAG" "${FLAGS[@]}" --tag "$RELEASE_TAG" --target "$GITHUB_SHA" --draft=true
           else
-            EXTRA=()
-            if [ "$GITHUB_EVENT_NAME" = "push" ]; then EXTRA+=(--verify-tag); else EXTRA+=(--target "$GITHUB_SHA"); fi
+            EXTRA=(--target "$GITHUB_SHA")
+            if [ "$GITHUB_EVENT_NAME" = "push" ]; then EXTRA=(--verify-tag); fi
             gh release create "$RELEASE_TAG" "${FILES[@]}" "${FLAGS[@]}" --draft "${EXTRA[@]}"
           fi
 

@@ -1,5 +1,5 @@
 {
-  "testedAt": "2026-12-27T09:04:08.732Z",
+  "testedAt": "2026-12-27T10:53:21.579Z",
   "mode": "Real packaged Kimia 0.3.0 / 0.3.1 arm64 apps on macOS Keychain + SQLite + LaunchServices",
   "simulatedParts": [
     "Only the GitHub Releases API JSON & asset HTTP URLs were served by a controlled loopback server (simulated GitHub feed transport). Signed manifests use the real production Ed25519 private key in the harness and are verified by the app with the embedded production public key; artifact bytes, SHA-256, ZIP extraction, codesign checks, Keychain, SQLite, install and rollback are real."
@@ -31,7 +31,7 @@
     {
       "name": "Detect new version from signed manifest: shows version, date, size and plain-text release notes (script stripped)",
       "state": "PASS",
-      "detail": "version=0.3.1, size=134114051, meta=\"Published: Dec 27, 11:30 AM · Download size: 127.9 MB\"",
+      "detail": "version=0.3.1, size=134117043, meta=\"Published: Dec 27, 11:30 AM · Download size: 127.9 MB\"",
       "feedKind": "loopback GitHub API simulator + real Ed25519 prod signature + real artifact metadata"
     },
     {
@@ -67,7 +67,7 @@
     {
       "name": "Cancel in-flight download via real UI Cancel button halts network transfer and returns to retryable state",
       "state": "PASS",
-      "detail": "bytesAtCancelCall=1835008, bytesShortlyAfter=2097152, after800ms=2097152"
+      "detail": "bytesAtCancelCall=2097152, bytesShortlyAfter=2097152, after800ms=2097152"
     },
     {
       "name": "Retry after cancel downloads real ZIP with progress, verifies SHA-256, safely extracts and stages valid 0.3.1 Kimia.app",
@@ -88,7 +88,7 @@
     {
       "name": "Guided in-app install swaps app gracefully, relaunches new version 0.3.1 and preserves data, settings and Keychain secrets",
       "state": "PASS",
-      "detail": "{\"closedCleanly\":true,\"relaunched\":true,\"psAlive\":true,\"versionPlist031\":true,\"csVerifyOk\":true,\"resultFileConsumedByFirstRelaunch\":true,\"runningVersion031\":true,\"msgsPreserved\":true,\"themePreserved\":true,\"mcpSecretDecrypted\":true}",
+      "detail": "{\"closedCleanly\":true,\"relaunched\":true,\"psAlive\":true,\"versionPlist031\":true,\"csVerifyOk\":true,\"helperSuccessAfterHealth\":true,\"leftoverHealthFilesZero\":true,\"resultConsumedAndNoticed\":true,\"runningVersion031\":true,\"msgsPreserved\":true,\"themePreserved\":true,\"mcpSecretDecrypted\":true}",
       "feedKind": "real guided install script + LaunchServices relaunch on isolated app bundle + real DB + real Keychain"
     },
     {

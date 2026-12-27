@@ -332,14 +332,16 @@ export class AppUpdateManager {
       const prev = readAndConsumeInstallResult(this.userDataDir);
       if (prev) {
         this.state.postInstallNotice = prev.status === 'success'
-          ? `Updated to Kimia ${prev.version} successfully.`
+          ? prev.code === 'INSTALLED_GATEKEEPER_PENDING'
+            ? `Kimia ${prev.version} is installed. macOS Gatekeeper requires Open Anyway before its first launch (System Settings → Privacy & Security).`
+            : `Updated to Kimia ${prev.version} successfully.`
           : prev.status === 'rolled_back'
             ? `Update did not complete; previous version was restored (${prev.code}).`
             : `Update did not complete; current installation was left unchanged (${prev.code}).`;
         this.state.statusMessage = this.state.postInstallNotice;
         this.deps.orch.store.addAudit({ actionClass: 'update_install_result', target: 'app-update', outcome: prev.status, metadata: { code: prev.code, version: prev.version } });
       }
-      this.cleanupStaleBackups(prev?.status === 'success' ? prev.version : null);
+      this.cleanupStaleBackups(prev?.code === 'INSTALLED' ? prev.version : null);
     } catch { /* never block startup on result cleanup */ }
   }
 
@@ -855,8 +857,11 @@ export class AppUpdateManager {
         version,
         process.arch,
         this.userDataDir,
+        '30',
       ];
-      const child = spawn('/bin/sh', args, { detached: true, stdio: 'ignore', cwd: updatesDir });
+      const helperEnv: Record<string, string> = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
+      if (this.testMode && process.env.KIMI_TEST_OPEN_BIN) helperEnv.KIMIA_TEST_OPEN_BIN = process.env.KIMI_TEST_OPEN_BIN;
+      const child = spawn('/bin/sh', args, { detached: true, stdio: 'ignore', cwd: updatesDir, env: helperEnv });
       if (!child.pid) {
         this.deps.orch.setUpdateMaintenanceMode(false);
         return { ok: false, code: 'HELPER_SPAWN_FAILED', message: 'Could not start the local update helper script.', reasons: [] };

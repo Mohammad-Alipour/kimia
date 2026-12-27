@@ -18,6 +18,7 @@ const dataDir = dataDirArg && dataDirArg.trim() && !dataDirArg.includes('\0')
   : process.env.KIMI_BOT_DATA_DIR
     ? path.resolve(process.env.KIMI_BOT_DATA_DIR)
     : path.join(app.getPath('appData'), 'KimiBot');
+const updateHealthFileName = process.argv.find((a) => a.startsWith('--kimia-update-health='))?.slice('--kimia-update-health='.length) ?? '';
 // Keep legacy name at module init so Electron's OSCrypt binds to the existing 'Kimi Bot Safe Storage' Keychain item.
 // Switched to 'Kimia' inside whenReady after safeStorage warm-up in prepareSecretStorageKey().
 app.setName('Kimi Bot');
@@ -394,6 +395,16 @@ if (!gotLock) {
     mainWindow?.once('ready-to-show', () => mainWindow?.show());
     await mainWindow!.loadFile(path.join(appRoot, 'dist', 'renderer', 'index.html'));
     if (process.env.KIMI_BOT_AUTO_SHOW !== '0') mainWindow?.show();
+    if (/^launch-health-\d+\.json$/.test(updateHealthFileName)) {
+      try {
+        const updatesDir = path.join(dataDir, 'updates');
+        fs.mkdirSync(updatesDir, { recursive: true, mode: 0o700 });
+        const healthPath = path.join(updatesDir, updateHealthFileName);
+        const tmpHealth = `${healthPath}.tmp-${process.pid}`;
+        fs.writeFileSync(tmpHealth, JSON.stringify({ version: app.getVersion(), pid: process.pid }), { mode: 0o600 });
+        fs.renameSync(tmpHealth, healthPath);
+      } catch { /* best-effort health handshake signal */ }
+    }
     void orch.turnEngine.engineProbe().catch(() => undefined);
   });
 
