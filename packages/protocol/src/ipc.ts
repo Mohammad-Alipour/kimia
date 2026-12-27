@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AppIconModeSchema } from './schemas.js';
+import { AppIconModeSchema, partialPatchSchema } from './schemas.js';
 import {
   AgentRoleSchema,
   AgentScopeSchema,
@@ -30,7 +30,7 @@ export const IPC_CONTRACT = {
   engineCancelLogin: { req: z.object({}).optional() },
   engineOpenInstallGuide: { req: z.object({}).optional() },
   settingsGet: { req: z.object({}).optional() },
-  settingsUpdate: { req: z.object({ patch: AppSettingsSchema.partial() }) },
+  settingsUpdate: { req: z.object({ patch: partialPatchSchema(AppSettingsSchema) }) },
   appIconSet: { req: z.object({ mode: AppIconModeSchema }) },
   appIconGetState: { req: z.object({}).optional() },
   updatesGetState: { req: z.object({}).optional() },
@@ -45,8 +45,8 @@ export const IPC_CONTRACT = {
 
   // Projects & repositories & git
   projectsList: { req: z.object({ includeArchived: z.boolean().optional() }).optional() },
-  projectCreate: { req: z.object({ name: z.string().min(1).max(160).optional(), path: z.string().optional(), description: z.string().optional(), rules: z.string().optional(), policy: ProjectPolicySchema.partial().optional() }) },
-  projectUpdate: { req: z.object({ projectId: id, patch: z.object({ name: z.string().min(1).max(160).optional(), description: z.string().optional(), rules: z.string().optional(), archived: z.boolean().optional(), policy: ProjectPolicySchema.partial().optional() }) }) },
+  projectCreate: { req: z.object({ name: z.string().min(1).max(160).optional(), path: z.string().optional(), description: z.string().optional(), rules: z.string().optional(), policy: partialPatchSchema(ProjectPolicySchema).optional() }) },
+  projectUpdate: { req: z.object({ projectId: id, patch: z.object({ name: z.string().min(1).max(160).optional(), description: z.string().optional(), rules: z.string().optional(), archived: z.boolean().optional(), policy: partialPatchSchema(ProjectPolicySchema).optional() }) }) },
   projectDelete: { req: z.object({ projectId: id }) },
   repoAdd: { req: z.object({ projectId: id, path: z.string().optional() }) },
   repoRemove: { req: z.object({ repoId: id }) },
@@ -60,9 +60,9 @@ export const IPC_CONTRACT = {
 
   // Agents & conversations
   agentsList: { req: z.object({ projectId: id, includeArchived: z.boolean().optional() }).optional() },
-  agentCreate: { req: z.object({ projectId: id, name: z.string().min(1).max(80), role: AgentRoleSchema, instructions: z.string().default(''), modelPref: z.string().nullable().optional(), thinkingPref: z.string().nullable().optional(), modePref: z.string().nullable().optional(), scope: AgentScopeSchema.partial().optional(), toolSettings: ToolSettingsSchema.partial().optional(), avatarSeed: z.string().optional() }) },
+  agentCreate: { req: z.object({ projectId: id, name: z.string().min(1).max(80), role: AgentRoleSchema, instructions: z.string().default(''), modelPref: z.string().nullable().optional(), thinkingPref: z.string().nullable().optional(), modePref: z.string().nullable().optional(), scope: partialPatchSchema(AgentScopeSchema).optional(), toolSettings: partialPatchSchema(ToolSettingsSchema).optional(), avatarSeed: z.string().optional() }) },
   agentGenerateDraft: { req: z.object({ projectId: id, description: z.string().min(3).max(4000) }) },
-  agentUpdate: { req: z.object({ agentId: id, patch: z.object({ name: z.string().min(1).max(80).optional(), role: AgentRoleSchema.optional(), instructions: z.string().optional(), avatarSeed: z.string().optional(), modelPref: z.string().nullable().optional(), thinkingPref: z.string().nullable().optional(), modePref: z.string().nullable().optional(), pinned: z.boolean().optional(), archived: z.boolean().optional(), scope: AgentScopeSchema.partial().optional(), toolSettings: ToolSettingsSchema.partial().optional() }) }) },
+  agentUpdate: { req: z.object({ agentId: id, patch: z.object({ name: z.string().min(1).max(80).optional(), role: AgentRoleSchema.optional(), instructions: z.string().optional(), avatarSeed: z.string().optional(), modelPref: z.string().nullable().optional(), thinkingPref: z.string().nullable().optional(), modePref: z.string().nullable().optional(), pinned: z.boolean().optional(), archived: z.boolean().optional(), scope: partialPatchSchema(AgentScopeSchema).optional(), toolSettings: partialPatchSchema(ToolSettingsSchema).optional() }) }) },
   agentDelete: { req: z.object({ agentId: id, deleteProviderSessions: z.boolean().default(false) }) },
 
   conversationsList: { req: z.object({ projectId: id, includeArchived: z.boolean().optional() }) },

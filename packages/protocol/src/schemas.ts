@@ -411,3 +411,16 @@ export const ProviderCapabilitiesSummarySchema = z.object({
   notices: z.boolean().default(false),
   elicitationForm: z.boolean().default(false),
 });
+
+/** Default-free partial object schema for patch payloads (Zod 4 `.partial()` otherwise injects field defaults for omitted keys). */
+export function partialPatchSchema<T extends z.ZodObject<z.ZodRawShape>>(schema: T): z.ZodType<Partial<z.infer<T>>> {
+  const out: Record<string, z.ZodTypeAny> = {};
+  for (const [key, field] of Object.entries(schema.shape)) {
+    let inner: z.ZodTypeAny = field as z.ZodTypeAny;
+    while ((inner as { _zod?: { def?: { type?: string } } })._zod?.def?.type === 'default') {
+      inner = (inner as unknown as { removeDefault(): z.ZodTypeAny }).removeDefault();
+    }
+    out[key] = inner.optional();
+  }
+  return z.object(out) as unknown as z.ZodType<Partial<z.infer<T>>>;
+}
