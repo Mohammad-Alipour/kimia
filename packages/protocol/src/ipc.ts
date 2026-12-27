@@ -83,7 +83,7 @@ export const IPC_CONTRACT = {
 
   // Approvals & security
   approvalsList: { req: z.object({ projectId: optId, status: ApprovalStatusSchema.optional(), limit: z.number().int().optional() }).optional() },
-  approvalDecide: { req: z.object({ approvalId: id, optionId: z.string().optional(), data: z.record(z.unknown()).optional(), digest: z.string().min(16) }) },
+  approvalDecide: { req: z.object({ approvalId: id, optionId: z.string().optional(), data: z.record(z.string(), z.unknown()).optional(), digest: z.string().min(16) }) },
   securityEmergencyStop: { req: z.object({ reason: z.string().default('User emergency stop') }).optional() },
   securityResumeAfterStop: { req: z.object({}).optional() },
   auditList: { req: z.object({ projectId: optId, limit: z.number().int().min(1).max(500).default(200) }).optional() },

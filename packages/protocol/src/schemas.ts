@@ -127,7 +127,7 @@ export const MessageSchema = z.object({
   turnId: z.string().nullable().default(null),
   externalMessageId: z.string().nullable().default(null),
   clientRequestId: z.string().nullable().default(null),
-  metadata: z.record(z.unknown()).nullable().default(null),
+  metadata: z.record(z.string(), z.unknown()).nullable().default(null),
   createdAt: isoDateSchema,
   updatedAt: isoDateSchema,
 });
@@ -139,7 +139,7 @@ export const ActivitySchema = z.object({
   externalId: z.string().nullable(),
   title: z.string(),
   status: z.string(),
-  payload: z.record(z.unknown()),
+  payload: z.record(z.string(), z.unknown()),
   createdAt: isoDateSchema,
   updatedAt: isoDateSchema,
 });
@@ -169,11 +169,11 @@ export const ApprovalSchema = z.object({
   argumentsSummary: z.string(),
   rawInput: z.unknown().optional(),
   options: z.array(ApprovalOptionSchema).default([]),
-  questions: z.array(z.record(z.unknown())).nullable().default(null),
+  questions: z.array(z.record(z.string(), z.unknown())).nullable().default(null),
   scope: z.string(),
   status: ApprovalStatusSchema,
   decisionOptionId: z.string().nullable().default(null),
-  decisionData: z.record(z.unknown()).nullable().default(null),
+  decisionData: z.record(z.string(), z.unknown()).nullable().default(null),
   digest: z.string(),
   createdAt: isoDateSchema,
   expiresAt: isoDateSchema,
@@ -298,14 +298,14 @@ export const SkillInfoSchema = z.object({
   enabledScopes: z.array(z.string()),
   sha256: z.string(),
   files: z.array(z.object({ path: z.string(), size: z.number(), sha256: z.string() })),
-  frontmatter: z.record(z.unknown()),
+  frontmatter: z.record(z.string(), z.unknown()),
   reviewState: z.enum(['installed', 'staged', 'approved']),
   hasWorkflow: z.boolean().default(false),
 });
 
 export const McpTransportSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('stdio'), command: z.string().min(1), args: z.array(z.string()).default([]), env: z.record(z.string()).default({}) }),
-  z.object({ type: z.literal('http'), url: z.string().url(), headers: z.record(z.string()).default({}) }),
+  z.object({ type: z.literal('stdio'), command: z.string().min(1), args: z.array(z.string()).default([]), env: z.record(z.string(), z.string()).default({}) }),
+  z.object({ type: z.literal('http'), url: z.string().url(), headers: z.record(z.string(), z.string()).default({}) }),
 ]);
 
 export const McpServerDefSchema = z.object({
@@ -318,7 +318,7 @@ export const McpServerDefSchema = z.object({
   trusted: z.boolean().default(false),
   lastStatus: z.enum(['never-tested', 'ok', 'failed']).default('never-tested'),
   lastError: z.string().nullable().default(null),
-  tools: z.array(z.object({ name: z.string(), description: z.string().optional(), inputSchema: z.record(z.unknown()).optional() })).default([]),
+  tools: z.array(z.object({ name: z.string(), description: z.string().optional(), inputSchema: z.record(z.string(), z.unknown()).optional() })).default([]),
   updatedAt: isoDateSchema,
 });
 
@@ -344,7 +344,7 @@ export const AuditEventSchema = z.object({
   actionClass: z.string(),
   target: z.string(),
   outcome: z.string(),
-  metadata: z.record(z.unknown()),
+  metadata: z.record(z.string(), z.unknown()),
   createdAt: isoDateSchema,
 });
 
@@ -357,13 +357,13 @@ export const EngineStatusSchema = z.object({
   healthy: z.boolean(),
   authState: z.enum(['unknown', 'authenticated', 'auth_required', 'checking']),
   authDetail: z.string().nullable(),
-  agentInfo: z.record(z.unknown()).nullable(),
-  capabilities: z.record(z.unknown()).nullable(),
+  agentInfo: z.record(z.string(), z.unknown()).nullable(),
+  capabilities: z.record(z.string(), z.unknown()).nullable(),
   protocolVersion: z.number().nullable(),
   availableModels: z.array(z.object({ value: z.string(), name: z.string(), description: z.string().optional() })).default([]),
   availableThinking: z.array(z.object({ value: z.string(), name: z.string() })).default([]),
   availableModes: z.array(z.object({ id: z.string(), name: z.string(), description: z.string().optional() })).default([]),
-  authMethods: z.array(z.record(z.unknown())).default([]),
+  authMethods: z.array(z.record(z.string(), z.unknown())).default([]),
   error: z.string().nullable(),
   officialInstallCommand: z.string(),
   checkedAt: isoDateSchema.nullable(),
