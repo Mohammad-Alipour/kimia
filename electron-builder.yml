@@ -1,10 +1,11 @@
 appId: ai.kimibot.desktop
-productName: Kimi Bot
-artifactName: KimiBot-arm64.dmg
-copyright: Copyright (c) 2026 Kimi Bot contributors. Unofficial independent application.
+productName: Kimia
+artifactName: Kimia-${version}-${arch}.${ext}
+copyright: Copyright (c) 2026 Kimia contributors. Unofficial independent application.
 directories:
   output: release
   buildResources: resources
+afterPack: scripts/after-pack.cjs
 files:
   - dist/main/**/*
   - dist/preload/**/*
@@ -20,8 +21,12 @@ extraResources:
     to: gateway.mjs
   - from: THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
+  - from: NOTICE
+    to: NOTICE
   - from: resources/icon.png
     to: resources/icon.png
+  - from: resources/icons
+    to: resources/icons
   - from: resources/trayTemplate.png
     to: resources/trayTemplate.png
   - from: resources/trayTemplate@2x.png
@@ -35,6 +40,9 @@ mac:
     - target: dmg
       arch:
         - arm64
+    - target: zip
+      arch:
+        - arm64
   category: public.app-category.productivity
   icon: resources/icon.icns
   identity: null
@@ -42,7 +50,7 @@ mac:
   gatekeeperAssess: false
   notarize: false
 dmg:
-  title: Kimi Bot
+  title: Kimia ${version}
   icon: resources/icon.icns
   contents:
     - x: 140

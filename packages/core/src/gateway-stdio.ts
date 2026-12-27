@@ -54,7 +54,7 @@ function connectOnce(): Promise<net.Socket> {
         if (sock === s) sock = null;
         for (const [id, p] of pending) {
           clearTimeout(p.timer);
-          p.resolve({ text: 'Gateway connection to Kimi Bot closed', isError: true });
+          p.resolve({ text: 'Gateway connection to Kimia closed', isError: true });
           pending.delete(id);
         }
       });

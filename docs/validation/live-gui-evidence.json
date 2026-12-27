@@ -1,6 +1,6 @@
 {
-  "mode": "packaged Kimi Bot.app via Finder-like minimal env",
-  "executable": "/Users/example-dev/Applications/Kimi Bot.app/Contents/MacOS/Kimi Bot",
+  "mode": "packaged Kimia.app via Finder-like minimal env",
+  "executable": "/Users/example-dev/Applications/Kimia.app/Contents/MacOS/Kimia",
   "engine": {
     "path": "/Users/example-dev/.kimi-code/bin/kimi",
     "version": "2.11.0",

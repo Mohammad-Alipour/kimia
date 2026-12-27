@@ -1,0 +1,107 @@
+{
+  "testedAt": "2026-12-27T10:53:21.579Z",
+  "mode": "Real packaged Kimia 0.3.0 / 0.3.1 arm64 apps on macOS Keychain + SQLite + LaunchServices",
+  "simulatedParts": [
+    "Only the GitHub Releases API JSON & asset HTTP URLs were served by a controlled loopback server (simulated GitHub feed transport). Signed manifests use the real production Ed25519 private key in the harness and are verified by the app with the embedded production public key; artifact bytes, SHA-256, ZIP extraction, codesign checks, Keychain, SQLite, install and rollback are real."
+  ],
+  "notExecutedRealPublicItems": [
+    "Live public GitHub Releases API / asset download (repo remains PRIVATE by explicit owner restriction; no public release was published)",
+    "Native x86_64 runtime execution on Intel hardware (this Mac is arm64 without Rosetta installed and sudo was not used; x64 DMG/ZIP built and verified separately via lipo/arch/codesign/DMG mount checks)",
+    "Apple Developer ID / notarized Gatekeeper pass (by design this stage is free Ad-hoc; Open Anyway instructions documented and Gatekeeper never disabled)"
+  ],
+  "passed": 17,
+  "failed": 0,
+  "results": [
+    {
+      "name": "Fresh install from Ad-hoc DMG launches packaged 0.3.0 with clean schema and guided-install capable updater",
+      "state": "PASS",
+      "detail": "{\"version\":\"0.3.0\",\"schema\":4,\"mode\":\"guided-replace\"}"
+    },
+    {
+      "name": "Upgrade from real previous Kimia 0.2.0 DMG to 0.3.0 preserves chats, settings and decrypts Keychain secret (auth)",
+      "state": "PASS",
+      "detail": "version=0.3.0 msgs=2 theme=light beforeOk=true keychain=decrypted without refusal",
+      "feedKind": "none (direct package launch)"
+    },
+    {
+      "name": "Seed user data created on packaged base app before in-app update tests",
+      "state": "PASS",
+      "detail": "{\"msgCount\":2}"
+    },
+    {
+      "name": "Detect new version from signed manifest: shows version, date, size and plain-text release notes (script stripped)",
+      "state": "PASS",
+      "detail": "version=0.3.1, size=134117043, meta=\"Published: Dec 27, 11:30 AM · Download size: 127.9 MB\"",
+      "feedKind": "loopback GitHub API simulator + real Ed25519 prod signature + real artifact metadata"
+    },
+    {
+      "name": "Postpone update (\"Later\") persists snoozed version and hides sidebar banner while keeping Settings info",
+      "state": "PASS",
+      "detail": "snoozed=0.3.1, pillVisible=false"
+    },
+    {
+      "name": "Tampered/invalid digital signatures (wrong key and garbage signature) rejected before download",
+      "state": "PASS",
+      "detail": "wrongKey=The release signature could not be verified with Kimia’s trusted public key. Download rejected — do not install. | garbage=The release signature could not be verified with Kimia’s trusted public key. Download rejected — do not install."
+    },
+    {
+      "name": "Wrong CPU architecture asset (x64-only signed manifest offered to arm64 app) rejected with clear architecture message",
+      "state": "PASS",
+      "detail": "lastError=Update package is for a different CPU architecture (Intel vs Apple Silicon) and was not installed."
+    },
+    {
+      "name": "Downgrade (0.2.9 on 0.3.0) and equal version (0.3.0) never offered or downloaded",
+      "state": "PASS",
+      "detail": "downgradeMsg=\"Downgrade blocked: latest listed version 0.2.9 is older than installed 0.3.0.\", zipNetworkRequests=0"
+    },
+    {
+      "name": "Corrupted downloaded file fails SHA-256 verification after real transfer and partial file is deleted",
+      "state": "PASS",
+      "detail": "lastError=Downloaded file failed checksum (SHA-256) verification and was deleted. Please retry the download."
+    },
+    {
+      "name": "Failed download (HTTP 503 server error) produces error state with Retry available in UI",
+      "state": "PASS",
+      "detail": "status=error, lastError=Cannot reach the update server right now. Check your internet connection and press Retry."
+    },
+    {
+      "name": "Cancel in-flight download via real UI Cancel button halts network transfer and returns to retryable state",
+      "state": "PASS",
+      "detail": "bytesAtCancelCall=2097152, bytesShortlyAfter=2097152, after800ms=2097152"
+    },
+    {
+      "name": "Retry after cancel downloads real ZIP with progress, verifies SHA-256, safely extracts and stages valid 0.3.1 Kimia.app",
+      "state": "PASS",
+      "detail": "finalStatus=downloaded, percent=100, samples=15, msg=\"Update 0.3.1 verified (SHA-256 + Ed25519 signature) and ready.\""
+    },
+    {
+      "name": "Repeated Download call after ready does not trigger duplicate downloads (concurrency/idempotency guard)",
+      "state": "PASS",
+      "detail": "zipRequests before=3, after=3"
+    },
+    {
+      "name": "Install Update is refused while an AI task is active (UPDATE_WORK_ACTIVE), app stays open and task keeps running unharmed",
+      "state": "PASS",
+      "detail": "activeBefore=1, activeAfterRefusal=1, feedback=\"1 agent run(s) currently active\"",
+      "feedKind": "packaged app + real ACP fixture slow turn"
+    },
+    {
+      "name": "Guided in-app install swaps app gracefully, relaunches new version 0.3.1 and preserves data, settings and Keychain secrets",
+      "state": "PASS",
+      "detail": "{\"closedCleanly\":true,\"relaunched\":true,\"psAlive\":true,\"versionPlist031\":true,\"csVerifyOk\":true,\"helperSuccessAfterHealth\":true,\"leftoverHealthFilesZero\":true,\"resultConsumedAndNoticed\":true,\"runningVersion031\":true,\"msgsPreserved\":true,\"themePreserved\":true,\"mcpSecretDecrypted\":true}",
+      "feedKind": "real guided install script + LaunchServices relaunch on isolated app bundle + real DB + real Keychain"
+    },
+    {
+      "name": "Failed install post-swap codesign check triggers automatic rollback on real .app bundles and restored app launches with data intact",
+      "state": "PASS",
+      "detail": "scriptExit=1, restoredBundleVersion=0.3.1, restoredAppRunningVersion=0.3.1, helperRelaunchedProcessCount=1, codesignValid=true",
+      "feedKind": "real rollback helper execution on real full-size Electron bundles"
+    },
+    {
+      "name": "Packaged app Persian RTL and Light/Dark themes render correctly with Persian labels and pure-black dark theme support",
+      "state": "PASS",
+      "detail": "{\"faDarkDir\":{\"dir\":\"rtl\",\"theme\":\"dark\",\"bg\":\"rgb(0, 0, 0)\"},\"faLightInfo\":{\"dir\":\"rtl\",\"theme\":\"light\",\"hasPersian\":true},\"enLightDir\":\"ltr\"}",
+      "feedKind": "packaged UI screenshots + DOM assertions"
+    }
+  ]
+}

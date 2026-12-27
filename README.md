@@ -1,86 +1,192 @@
-# Kimi Bot — independent local AI teammate workspace for macOS
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/kimia-icon-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/kimia-icon-light.png" />
+    <img src="assets/brand/kimia-icon-dark.png" alt="Kimia logo" width="128" height="128" />
+  </picture>
 
-**Status:** working local macOS desktop application (Apple Silicon) with verified real Kimi Code CLI 2.11.0 over ACP, SQLite persistence, agent teams & delegation, tasks/DAG/worktrees, memory FTS, routines, sandboxed browser workspace, PTY terminal, skills/MCP managers, and optional consent-based Computer Use. Native deliverable: `KimiBot-arm64.dmg` containing `Kimi Bot.app`. See `IMPLEMENTATION_STATUS.md` and `docs/validation/` for exact observed pass/blocked evidence and remaining limitations.
+  # Kimia
 
-**Independent & unofficial:** Kimi Bot is not affiliated with or endorsed by Moonshot AI, xAI, Cursor or OpenBot. Kimi Code CLI is a separate official engine installed and authenticated by the user. No credentials are copied, no API-key billing is silently used, and no auto-approve / YOLO modes are allowed by app policy.
+  **Your personal AI workspace** · Powered by Kimi Code
 
-## Quick start (development on macOS Apple Silicon)
+  [![CI](https://github.com/Mohammad-Alipour/kimia/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mohammad-Alipour/kimia/actions/workflows/ci.yml)
+  [![Latest Release](https://img.shields.io/github/v/release/Mohammad-Alipour/kimia)](https://github.com/Mohammad-Alipour/kimia/releases/latest)
 
-Prerequisites:
-- Apple Silicon Mac (arm64), Xcode / Command Line Tools (`swiftc` used to build the tiny PTY and Computer Use helpers), Node.js >= 22.19 (Node 26 used during development), npm 11.
-- Official Kimi Code CLI **2.x** installed and signed in. Standard locations checked automatically:
-  `~/.kimi-code/bin/kimi`, `~/.local/bin/kimi`, `/opt/homebrew/bin/kimi`, `/usr/local/bin/kimi` (or set an explicit path in Settings → Engine).
-  If the CLI is missing, install via the official script (app shows this guide too):
-  `curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash`
-  If `kimi` needs login, click **Sign in with Kimi** in the app — it runs the official `kimi login` device-code flow inside an app terminal view and re-checks auth automatically. The app never reads or copies your Kimi tokens.
+  [فارسی (Persian)](README.fa.md) · English
+</div>
 
-Commands:
+> **Independent and unofficial:** Kimia is an independent open-source-style local project that runs on top of the separately installed official [Kimi Code CLI](https://moonshotai.github.io/kimi-code/en/) through the official Agent Client Protocol (ACP). Kimia is **not** an official product of, sponsored by, or endorsed by Moonshot AI (Kimi), xAI (Grok Bot), Cursor, or OpenBot. Your execution and model quota come from your own local Kimi Code subscription.
+
+## What is Kimia?
+
+Kimia is a local-first macOS desktop workspace for persistent AI teammates and agent teams. Instead of starting from a blank terminal every time, you organize bots with persistent roles and instructions, group chats, delegable tasks with git worktrees, reviewed memory, scheduled routines, a sandboxed browser workspace, skills and custom MCP servers — all running through your own authenticated `kimi acp` subprocesses.
+
+**Supported platform today:** macOS with separate **Apple Silicon (`arm64`)** and **Intel (`x64`)** DMG/ZIP builds (native Swift helpers are universal `arm64`+`x86_64`). `arm64` is natively installed, launched and tested on macOS 27.2.1 (Apple M4 Pro). `x64` packages are separately verified for exact `x86_64` slices, bundle id and signature; **native execution on Intel hardware was not tested** (Rosetta is not installed on the test Mac and was not installed via `sudo`). Windows and Linux are not built or supported.
+
+## Screenshots (demo data)
+
+Screenshots below were captured from the real application UI in an isolated demo workspace with **synthetic demo data and a simulated demo ACP responder** (no real user account, no private paths, no API keys). They illustrate the current interface, not fabricated product metrics.
+
+- Dark workspace, group chat and agent roster: `docs/media/demo-chat-dark.png`
+- Light interface theme: `docs/media/demo-chat-light.png`
+- Appearance → App Icon (Dark / Light / System): `docs/media/demo-app-icon-settings.png`
+- Settings → About / Updates and Security settings: `docs/media/demo-updates-settings.png`, `docs/media/demo-security-settings.png`
+
+![Kimia dark workspace](docs/media/demo-chat-dark.png)
+
+## Current status and release availability
+
+- Version `0.3.0` is packaged as `Kimia.app` inside `Kimia-<version>-arm64.dmg` / `Kimia-<version>-x64.dmg` (plus matching updater `.zip` archives), signed locally with **Ad-hoc** signatures — **no paid Apple Developer ID or notarization required**.
+- Release integrity for updates is provided by an **Ed25519-signed manifest (`kimia-release.json` + `.sig`)** verified against a public key pinned in the app, plus **SHA-256** checksums (`SHA256SUMS.txt`). See [Release & Update guide](docs/guides/release-update.md).
+- **No public release has been published yet and the repository is still private.** Releases are created as **Draft Releases by default** by `release.yml` and published only with explicit owner approval. Badge images and in-app GitHub update checks become anonymously usable once the repo and releases are public.
+- **License:** **Apache License 2.0** ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)) with explicit trademark non-grant for the Kimia name and logo. Code is open source; the brand mark remains with the owner.
+
+### Download & verify a Release DMG
+
+Once a release is published publicly, download the DMG for your Mac from **[GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases)**:
 
 ```bash
+uname -m   # arm64 -> Kimia-<version>-arm64.dmg ; x86_64 -> Kimia-<version>-x64.dmg
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+```
+
+### Gatekeeper & Open Anyway (standard Apple flow — never bypass Gatekeeper)
+
+Release DMGs are Ad-hoc signed and **not** notarized. After downloading and verifying checksums, open the DMG, drag **`Kimia.app`** to `Applications` and try launching it once. If macOS shows *"Not Opened"*, click **Done** (not Move to Trash), then go to **System Settings → Privacy & Security → Security** and click **Open Anyway** for `Kimia.app` (authenticate and click **Open**). Gatekeeper remains enabled globally.
+
+**Never** run `sudo spctl --master-disable` or `xattr -dr com.apple.quarantine` / `xattr -cr`. Kimia and its updater never run them.
+
+## Prerequisites
+
+1. **Mac with Apple Silicon (arm64) or Intel (`x86_64`)** (Intel build structure verified; native Intel execution untested on our hardware).
+2. **Official Kimi Code CLI 2.x**, installed and signed in. Verified against Kimi Code CLI `2.11.0` via `@agentclientprotocol/sdk` `1.9.0`.
+   ```bash
+   curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash
+   kimi login
+   ```
+   Or install and authenticate from inside Kimia: **Settings → Engine → Sign in with official Kimi** runs the official `kimi login` device-code flow inside an app terminal and re-checks authentication. Kimia never reads, copies, or rewrites your Kimi tokens or global `~/.kimi-code/config.toml`.
+3. Only to build from source: **Node.js >= 24.15** (`engines` in `package.json`), **npm 11**, and **Xcode Command Line Tools** (`xcode-select --install`, needed for `swiftc`, `sips`, `iconutil`, and `codesign`).
+
+## Installation and quick start
+
+### Option A — From a Release DMG (once published)
+
+1. Download `Kimia-<version>-arm64.dmg` (Apple Silicon) or `Kimia-<version>-x64.dmg` (Intel), verify `SHA256SUMS.txt`, open the DMG and drag **`Kimia.app`** to **`/Applications`** (or `~/Applications`).
+2. Launch `Kimia.app`. If macOS blocks first launch, use **System Settings → Privacy & Security → Open Anyway** as described above — never disable Gatekeeper.
+3. Open **Settings → Engine** and confirm Kimi Code CLI is detected and authenticated (or click **Sign in with official Kimi**).
+4. Pick or create a workspace project folder, create a bot, and start chatting.
+
+### Homebrew (prepared — remote command NOT yet operational)
+
+The Homebrew tap layout and Cask (`packaging/homebrew-tap/Casks/kimia.rb`, with per-architecture SHA-256) are prepared and tested locally with real `brew install --cask` and `brew upgrade --cask` from a temporary local tap.
+
+**Until the owner publishes a public `Mohammad-Alipour/homebrew-tap` repository and a public GitHub Release, `brew install --cask mohammad-alipour/tap/kimia` is NOT operational and is not offered as an active install method.** Once published and operational, Homebrew-installed copies update via `brew upgrade` and Kimia's internal updater stays out of the way (non-conflicting mode with a Copy command button).
+
+### Option B — Build and run from source (Apple Silicon)
+
+```bash
+git clone https://github.com/Mohammad-Alipour/kimia.git
+cd kimi-bot
 npm ci --no-audit --no-fund
-node scripts/make-icon.mjs
+
+# npm 11 blocks package postinstall scripts by default; ensure binaries exist:
+(cd node_modules/electron && node install.js)
+node node_modules/esbuild/install.js
 
 npm run lint
 npm run typecheck
 npm test
 npm run build
-
-# Launch app from repo
-npm run start
-
-# Run Electron UI E2E (uses deterministic test-only ACP subprocess, never production)
-npm run test:e2e
-
-# Run live ACP smoke gate against real installed Kimi CLI (uses quota, small fixture only)
-npm run smoke:acp
-
-# Opt-in live tests against real Kimi using the packaged/installed app (not run in CI; use local login, small quota)
-npm run smoke:live-gui
-node scripts/verify-live-delegation.mjs
-node scripts/capture-live-screenshots.mjs  # real-Kimi screenshots of installed packaged app into docs/validation/evidence
-
-# Build unsigned development DMG (release/KimiBot-arm64.dmg)
-npm run dist
-
-# Verify DMG structure, arm64 architecture, install into ~/Applications and LaunchServices open
-npm run verify:dist
+npm start
 ```
 
-Package-lock note: this project uses npm with `package-lock.json` (committed) rather than pnpm because pnpm resolution repeatedly stalled with `ECONNRESET`/`ERR_SOCKET_TIMEOUT` on this machine's network (see ADR-0001 in `docs/decisions/0001-toolchain-and-sqlite.md`). `node:sqlite` (built into Node 24+/26 and Electron 45) is used instead of native `better-sqlite3` so no Node-ABI native rebuild is required.
+Build Ad-hoc signed DMG + updater ZIP packages locally and verify/install into `~/Applications/Kimia.app`:
 
-## Architecture
+```bash
+npm run dist          # arm64 DMG + ZIP (Ad-hoc signed in scripts/after-pack.cjs)
+npm run dist:x64      # Intel x64 DMG + ZIP
+npm run dist:both     # both architectures
+npm run verify:dist   # verifies arm64, bundle id, codesign, icons, installs and launches via LaunchServices
+```
 
-- `packages/protocol` — domain DTOs, Zod schemas (`schemas.ts`) and versioned `IPC_CONTRACT` validated at the IPC boundary. Zero Electron dependency.
-- `packages/kimi-adapter` — safe binary discovery & architecture check, minimal child environment that strips `*_KEY`/`*_TOKEN` secrets, `kimi acp` stdio transport via official `@agentclientprotocol/sdk` 1.9.0 (`ClientSideConnection` + `ndJsonStream`), `KimiRuntime` pool with a dedicated `kimi acp` child process per live session (concurrency-capped, idle sessions above 8 closed oldest-first) so delegated child sessions never block behind a parent process, per-session prompt serialization, capability-gated `session/resume` / `session/load`, `_session/steering` extension support and negotiated `configOptions` (`model`, `thinking`, `mode`).
-- `packages/storage` — `node:sqlite` `DatabaseSync` in WAL mode, transactional versioned migrations (`schema_migrations`), FTS5 memory with scope checks, monotonic `events` cursor table, online `backup()`.
-- `packages/core` — single business owner (`Orchestrator` + `TurnEngine`):
-  - Approvals with SHA-256 digest binding, once-only atomic consume, expiry sweep and real ACP option IDs only; questions via `elicitation/create`.
-  - Slot and session reservation **before any `await`** in the scheduler (`concurrencyLimit` default 2 for root jobs + separate bounded child lane for delegated subtasks so a waiting parent never deadlocks its children at `concurrencyLimit: 1`). One active turn per engine session; Cancel and Emergency Stop cover `queued`, `opening` (mid-handshake) and `running` jobs, and Emergency Stop also revokes all gateway tokens, CU leases, browser agent leases and closes live engine processes.
-  - Scoped MCP team gateway over a `0700`/`0600` Unix domain socket with per-session random bearer tokens and a stdio MCP gateway (`dist/gateway/gateway.mjs`). **Every tool call re-validates live scope, enabled tools, agent/project status and active turn taskId/depth** against the intersection of token grant and current DB scope. Changing agent scope or disabling/editing/deleting an MCP server immediately revokes tokens and closes live sessions. Delegation and review share depth, per-turn fan-out and project checks (no cross-project task-result leakage).
-  - Git & worktree services via `git` argument arrays (`GIT_TERMINAL_PROMPT=0`); explicit `worktreeId` is validated and registered via `git worktree list --porcelain` and used consistently for diff, local commit and draft PR — never silently falling back to main checkout. Target path, branch and remote are displayed before confirmation; pushing default branches is refused.
-  - Croner IANA timezone routines with **atomic SQLite occurrence claim before task creation** (`UNIQUE(routine_id, scheduled_at)`), missed-run policies (`skip` / at-most-one `catch_up_once`) preserved across restart and sleep, and enforced `maxRunMinutes` turn timeout.
-  - Skills staging/review/SHA-256 and enablement via owned symlinks; MCP inventory/test/trust manager with **Keychain-encrypted secrets** (Electron `safeStorage` -> ciphertext rows in `secret_blobs`, masked `__KB_SECRET_SET__` in IPC/UI and only secret refs in `transport_json` and SQLite backups); sanitized diagnostics and dry-run backup restore.
-- `apps/desktop/src/main` — Electron 45 main process: hardened `BrowserWindow` (`contextIsolation`, `sandbox`, `nodeIntegration: false`, strict CSP), sender/frame-checked IPC with Zod validation, native macOS menu with shortcuts, Tray & background mode, native notifications, native file dialogs, and `BrowserWorkspace` using sandboxed `WebContentsView` partitions (no preload, permission handlers deny by default, per-profile storage, visible lease & Take Over/Release controls, external submit approval and password-field block).
-- `apps/desktop/src/renderer` — React 19 + Vite messenger-first UI faithful to the approved desktop reference (`docs/validation/evidence/`): **pure-black `#000` dark canvas by default**, `#121212` sidebar, `#242424` bot bubbles and `#575757` user bubbles, `#303030` capsule composer; clean light theme. Bot roster with original geometric face avatars (user-selectable shape & color, wiggle on working, presence dot), pin/reorder/hide/rename/delete via context menu and double-click rename, real multi-bot groups with @mention routing and collapsed teammate handoff events with internal-conversation inspector, inline plan/approval/tool cards, per-bot draft & scroll persistence. Slide-over **Computer** panel (real browser screen via snapshot or live native view, Take control/Hand back lease and bot Routines), **Bot profile** panel (Overview, Memory, Routines, Files) and **Plugins** panel; full Tasks/Memory/Routines/Browser/Terminal/Skills & MCP/Computer Use/Settings workflows open from the account menu or Plugins into workspace overlays. No fake microphone or inert controls; `dir="auto"` bubbles and IME-safe Enter handling.
+`npm run dist` uses `identity: null` in `electron-builder.yml`, applies free **Ad-hoc** signing with `codesign --force --deep --sign -` in `scripts/after-pack.cjs`, verifies `codesign --verify --deep --strict`, and runs with `--publish never` — no upload and no Apple Developer certificate needed.
 
-## Functional scope and honest limits
+## Upgrading from Kimi Bot (`0.1.x`) or Kimia (`0.2.x`) to Kimia (`0.3.0`)
 
-See `docs/02-product.md` requirement matrix and `IMPLEMENTATION_STATUS.md` live ledger for per-ID states. Important explicit limits:
-- **Always Ask enforcement details (verified on Kimi 2.11.0):** Kimi 2.11.0's built-in `git-cwd-write-approve` policy auto-approves `Write`/`Edit` inside git worktrees without `session/request_permission` even in `manual` mode (verified from upstream source and reproduced live). Kimi Bot therefore routes filesystem I/O via client capabilities (`fs.readTextFile`/`fs.writeTextFile`) and enforces its own per-write approval cards (pre-approvals bound to exact path + content SHA-256 + single use + current turn ID, and `app_action` approvals bound to session/turn/digest/expiry and re-verified after approval), plus scoped reads. Non-read-only Bash commands use Kimi's `session/request_permission` (verified live); browser `browser_type` always requires an app approval card (typing fires `input`/`change` events) and approval-gated browser clicks/types run only on the exact approved DOM node and URL; statically read-only shell commands and reads inside workspace run locally without prompts. File writes outside workspace show an explicit `OUTSIDE WORKSPACE` approval card requiring user approval and are aborted if the turn is cancelled while waiting.
-- **Trusted local execution, not an OS sandbox.** Kimi tools run on your Mac as your OS user. Git worktrees isolate git edits only. Shell commands run through Kimi's host shell when approved (a shell command can modify files after approval). `SEC-03` (enforced VM/OS isolation) is **not** claimed and the app blocks automatic YOLO/auto modes.
-- **Local background mode** runs jobs while this Mac is awake and the app/tray remains alive. It is **not** cloud 24/7 execution. Sleeping or powering off halts work; missed routines follow their `skip` / `catch_up_once` policy.
-- **Slice 6 (remote runner / phone / multi-provider)** is an optional R3 scope and is **not** implemented or claimed; no remote socket is exposed. **Updates signing/notarization:** builds without an authorized Apple Developer ID certificate are unsigned/unnotarized development builds; public notarized distribution requires owner-provided Apple credentials. No Gatekeeper bypass instructions are provided.
-- **Computer Use** (`DES-02`) is off by default and requires macOS Accessibility and Screen Recording consent via TCC. Password typing via browser agents is refused.
+`Kimi Bot` was renamed to **`Kimia`** for display, while internal compatibility identifiers were deliberately kept stable so an upgrade does **not** create a fresh database:
 
-## Document map
+- Bundle identifier stays **`ai.kimibot.desktop`**.
+- Local data directory stays **`~/Library/Application Support/KimiBot`** and the SQLite file stays `kimi-bot.sqlite` (settings, chats, drafts, projects, tasks, sessions, permissions, and `secret-ref:` encrypted MCP fields stay in place).
+- Keychain service stays **`Kimi Bot Safe Storage`**. Kimia pins Electron's `safeStorage` key before calling `app.setName('Kimia')`, so previously encrypted MCP secrets keep decrypting after the rebrand.
+- The app menu, window title, About panel, Dock icon, and DMG display name use **Kimia**.
+- Replace `Kimi Bot.app` with `Kimia.app` rather than keeping two app bundles pointing at the same live data directory. Before schema migrations, Kimia writes an automatic `pre-migrate-*.sqlite` snapshot into `<dataDir>/backups/`, and before any automatic update install it writes a safety SQLite backup.
 
-| File | Purpose |
-| --- | --- |
-| AGENTS.md | Engineering contract and safety rules |
-| MASTER_PROMPT.md | Original owner implementation prompt |
-| docs/01-research.md … docs/08-github.md | Research, requirements, architecture, ACP contract, UX, security, delivery, GitHub contract |
-| docs/USER_GUIDE.md | Operator guide: setup, workflows, security, backup, uninstall |
-| docs/decisions/0001-toolchain-and-sqlite.md | Toolchain and `node:sqlite` ADR |
-| docs/validation/phase-0.md & smoke-evidence.json | Live provider smoke evidence (Kimi 2.11.0 arm64) |
-| docs/validation/live-gui-evidence.json & evidence/*.png | Real GUI / provider / packaged app validation evidence |
-| IMPLEMENTATION_STATUS.md | Durable slice and live acceptance ledger |
+## Real features today
+
+- **Persistent bots & groups:** role templates, custom instructions, avatar seeds, pinning/archiving, direct and multi-agent group chats with `@mention` fan-out and a Tech Lead coordinator flow.
+- **Real Kimi Code sessions over ACP:** model and thinking-level selection negotiated from CLI capabilities, streaming deltas, cancel/Stop with real process cleanup, session resume/recovery and multi-session process pool bounded by concurrency settings.
+- **Always Ask permission model:** only Default (`default`) and Plan (`plan`) modes are permitted; auto/YOLO modes are rejected by app policy. File writes and non-read-only shell commands require approval cards; approval digests bind to the exact operation, path/content, and active turn, with once-only atomic consume and expiry.
+- **Browser workspace & security:** isolated `WebContentsView` tabs without app IPC access, per-agent tab leases, read snapshots, screenshots, workflow recording to draft skills, and **Always Ask gating for both `browser_click` and `browser_type`** (typing without submit is still gated because `input`/`change` events can trigger network side effects).
+- **Skills & MCP managers:** staged skill imports with explicit approval and symlink scope management; custom stdio/HTTP MCP servers with trust confirmation, API key rotation/deletion, and Keychain-backed encryption (`safeStorage`). Live MCP scopes and tokens are revoked when scopes change or servers are disabled.
+- **Tasks, delegation, git & worktrees:** durable tasks, dependency DAG, review/accept flow, bounded sub-agent fan-out and depth, worktree-isolated commits and draft PRs via `gh` with explicit confirmation.
+- **Memory, routines & terminal:** reviewed/confirmed memory with SQLite FTS5, cron-scheduled routines (`croner`) with concurrency/missed-run policies while the Mac is awake, integrated xterm PTY terminal backed by a native helper.
+- **Computer Use (opt-in, target-locked):** macOS Accessibility + Screen Recording consent, explicit lease per target window, per-action window/owner/bounds checks, in-flight helper process abort on Stop / Emergency Stop / lease expiry / window change. Native physical input requires user-granted macOS TCC permissions (not auto-granted; unverified without TCC on this machine).
+- **Lifecycle & safety tools:** Emergency Stop revoking gateway tokens, browser leases, CU leases and active turns; sanitized diagnostics export; online SQLite backups with dry-run restore; background tray mode (while Mac is awake).
+- **App Icon picker & updater UI:** Dock icon **Dark / Light / System** independent of UI theme, and Settings → About → Updates with real check/download progress via Kimia's custom Ed25519-verified updater (see below), plus interface language English (default) / فارسی (RTL).
+
+## Update system reality on macOS (custom updater, no Apple Developer ID needed)
+
+- Uses Kimia's own `AppUpdateManager` (not `electron-updater`/Squirrel.Mac) fetching **GitHub Releases** of `Mohammad-Alipour/kimia`. Stable channel uses `releases/latest`; opt-in **Update Channel = Beta** (`betaUpdates`) offers SemVer pre-releases. Downgrade and equal versions are never offered or installed.
+- Verifies an **Ed25519 signature** over the signed manifest `kimia-release.json` (public key embedded in app; private key only in GitHub Secret `KIMIA_RELEASE_SIGNING_KEY` and offline owner backup), then checks **SHA-256** of the downloaded ZIP on stream. Only approved HTTPS GitHub hosts and validated redirects are allowed. No GitHub token is ever bundled.
+- Shows current version, new version, publish date, download size and plain-text Release Notes; real download progress, **Cancel**, **Retry** (plus up to 2 automatic retries on transient socket drops), **Later** (snooze per version), channel selector, and pre-download disk-space check. Automatic checks run after launch and every 4 hours (toggleable); **automatic download is off by default** and **install/restart never runs without user confirmation**.
+- **Guided install with safety gates and rollback:** refuses while any AI turn is active/opening, job is queued, approval is pending or Computer Use lease exists. Enters maintenance mode blocking new tasks/messages during install, writes an online SQLite backup, **re-checks bundle integrity and active work after async steps** (anti-race), quits gracefully (helper waits up to 120 s and never kills the app), swaps bundles with a sibling backup, verifies post-swap signature/version/arch and **automatically rolls back and relaunches the previous version on failure**. Safe ZIP extraction blocks path traversal and escaping symlinks.
+- **Data & Keychain:** bundle id (`ai.kimibot.desktop`), data dir (`~/Library/Application Support/KimiBot`) and Keychain service (`Kimi Bot Safe Storage`) stay unchanged, preserving chats, sessions, projects, settings, auth, MCP servers/keys, Skills and agents. Because Ad-hoc CDHASH changes on rebuild, macOS Keychain **may show a one-time prompt** asking to allow the updated binary to use `Kimi Bot Safe Storage` — choose **Always Allow** only if you trust/verified that update. Details in the [Release & Update guide](docs/guides/release-update.md).
+- **Homebrew non-conflict:** Homebrew installs (including custom `--appdir` Caskroom symlinks) lock internal replacement (`installMode: 'homebrew-managed'`) and offer a working **Copy brew upgrade command** button.
+- **Private repository limitation:** while the repository/releases are private, anonymous GitHub update checks return 404 and the app shows a clear message rather than embedding a PAT.
+
+## Permissions and security model (read before use)
+
+- **Trusted local execution — not an OS sandbox.** Kimia runs Kimi Code CLI processes under your macOS user account. Always Ask reduces accidental or unauthorized tool calls inside the app workflow, but it is not a kernel or VM boundary. Do not point an agent at secrets or untrusted repositories expecting OS isolation.
+- Kimia sets `0700` permissions on its data directory and `0600` on sensitive files/backups. SQLite databases and ordinary settings are **not** encrypted at rest (rely on macOS FileVault); MCP secret values are encrypted with Electron `safeStorage` (macOS Keychain) and only `secret-ref:` references are stored in SQLite rows.
+- Browser pages run in a sandboxed Chromium `WebContentsView` with Node integration disabled and no Kimia IPC bridge. Agent browser actions require explicit agent browser scope and tab lease plus per-action approval for click/type.
+- Older plaintext MCP backups created **before** encrypted migration are not auto-deleted; create a fresh backup and remove old backups after verifying migration. Pre-migration snapshots (`backups/pre-migrate-*.sqlite`) likewise contain the pre-migration database contents.
+- See [Security & privacy guide](docs/guides/security-privacy.md) and [SECURITY.md](SECURITY.md).
+
+## Brief architecture
+
+- `packages/protocol` — Zod schemas, DTO types, `IPC_CONTRACT` and pure update/icon policy helpers (no Electron dependency).
+- `packages/kimi-adapter` — Kimi CLI discovery, minimal child environment (strips `*_KEY`/`*_TOKEN` secrets from tool environments), ACP `ndJsonStream` transport and per-session runtime pool.
+- `packages/storage` — `node:sqlite` WAL database, transactional migrations with pre-migration backups, FTS5, repositories.
+- `packages/core` — `Orchestrator`, `TurnEngine` scheduler, approvals, scoped team MCP gateway (Unix socket + per-session bearer tokens), tasks/worktrees, memory, routines, browser policy, MCP secret encryption/migration.
+- `apps/desktop` — Electron main (`index.ts`, `browser.ts`, `updater.ts`, `app-icon.ts`, `secrets.ts`), typed preload bridge, React + Vite renderer with pure-black dark theme and warm-ivory light theme.
+- `native/` — Swift PTY helper (`kb-pty`) and target-locked Computer Use helper (`kb-cu-helper`).
+
+Full details: [Architecture](docs/guides/architecture.md) and [docs/03-architecture.md](docs/03-architecture.md).
+
+## Documentation
+
+| Topic | English | فارسی |
+|---|---|---|
+| Installation & setup | [docs/guides/installation.md](docs/guides/installation.md) | [فارسی](docs/guides/fa/installation.md) |
+| Usage guide | [docs/guides/usage.md](docs/guides/usage.md) | [فارسی](docs/guides/fa/usage.md) |
+| Settings & App Icon | [docs/guides/settings.md](docs/guides/settings.md) | [فارسی](docs/guides/fa/settings.md) |
+| Security & privacy | [docs/guides/security-privacy.md](docs/guides/security-privacy.md) | [فارسی](docs/guides/fa/security-privacy.md) |
+| Architecture | [docs/guides/architecture.md](docs/guides/architecture.md) | — |
+| Development | [docs/guides/development.md](docs/guides/development.md) | — |
+| Release & Auto Update | [docs/guides/release-update.md](docs/guides/release-update.md) | [فارسی](docs/guides/fa/release-update.md) |
+| Troubleshooting & limits | [docs/guides/troubleshooting.md](docs/guides/troubleshooting.md) | [فارسی](docs/guides/fa/troubleshooting.md) |
+| Public-release readiness checklist | [docs/guides/public-release-checklist.md](docs/guides/public-release-checklist.md) | — |
+| License (Apache-2.0) & notices | [`LICENSE`](LICENSE) · [`NOTICE`](NOTICE) · [attributions](THIRD_PARTY_NOTICES.md) | — |
+| Public release runbook & GitHub protection | [docs/guides/public-release-runbook.md](docs/guides/public-release-runbook.md) | — |
+| Homebrew tap structure | [packaging/homebrew-tap/README.md](packaging/homebrew-tap/README.md) | — |
+
+## Contributing, issues and roadmap
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) — development workflow, conventions, and PR rules (never merge or release without owner approval).
+- [Bug report](https://github.com/Mohammad-Alipour/kimia/issues/new?template=bug_report.yml) / [Feature request](https://github.com/Mohammad-Alipour/kimia/issues/new?template=feature_request.yml) — use GitHub issue forms (once repo is public).
+- [SECURITY.md](SECURITY.md) — private vulnerability reporting; never open public issues for vulnerabilities.
+- [ROADMAP.md](ROADMAP.md), [CHANGELOG.md](CHANGELOG.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) (live verification ledger).
+
+## License
+
+**Licensed under the [Apache License 2.0](LICENSE)** — Copyright (c) 2026 Mohammad Alipour (see also [`NOTICE`](NOTICE)). You may use, modify and redistribute the code under Apache-2.0 terms, including its patent grant and license/notice preservation requirements. **Trademark notice (Apache-2.0 §6):** this license does not grant rights to use the **Kimia** name or logo #03 artwork except to describe the origin of the work. Kimia is an independent, unofficial project: "Kimi" and "Kimi Code" belong to Moonshot AI and no endorsement is implied. Third-party component licenses and attributions are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) (ACP SDK Apache-2.0, Electron MIT/Chromium notices, React MIT, etc.). The license audit behind this choice is recorded in [Final Apache-2.0 Review](docs/guides/license-final-review.md).

@@ -10,3 +10,4 @@ export * from './secrets.js';
 export * from './mcp-secrets.js';
 export * from './browser-policy.js';
 export * from './download-artifacts.js';
+export * from './release-crypto.js';

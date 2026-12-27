@@ -232,7 +232,7 @@ export function BrowserView(): React.ReactElement {
           <div className="empty-state" style={{ height: '100%' }}>
             <div style={{ fontWeight: 600, color: 'var(--text)' }}>No browser tabs open</div>
             <p className="small muted" style={{ maxWidth: 480 }}>
-              Open a sandboxed Chromium tab. Pages cannot access Kimi Bot IPC or your credentials. Give agents browser access only after enabling Browser scope on an agent and releasing a tab lease.
+              Open a sandboxed Chromium tab. Pages cannot access Kimia IPC or your credentials. Give agents browser access only after enabling Browser scope on an agent and releasing a tab lease.
             </p>
             <button className="btn btn-primary" onClick={() => void openTab()} disabled={!projectId} data-testid="browser-open-first-tab">
               Open browser tab

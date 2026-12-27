@@ -370,6 +370,9 @@ export class TurnEngine {
   // ---------------------------------------------------------------- Job scheduling
 
   enqueueJob(job: Omit<QueuedTurnJob, 'enqueuedAt'>): { queued: boolean } {
+    if (this.maintenanceMode) {
+      throw new AppError('UPDATE_INSTALL_IN_PROGRESS', 'Update installation in progress; new tasks cannot start until maintenance ends');
+    }
     if (this.callbacks.isEmergencyStopped()) {
       throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency stop is active. Resume safety state before starting new runs.');
     }
@@ -377,6 +380,16 @@ export class TurnEngine {
     this.jobQueue.sort((a, b) => b.priority - a.priority || a.enqueuedAt - b.enqueuedAt);
     this.pumpQueue();
     return { queued: true };
+  }
+
+  private maintenanceMode = false;
+
+  setUpdateMaintenanceMode(active: boolean): void {
+    this.maintenanceMode = active;
+  }
+
+  isUpdateMaintenanceMode(): boolean {
+    return this.maintenanceMode;
   }
 
   private concurrencyLimit(): number {
@@ -1579,7 +1592,7 @@ export class TurnEngine {
     if (!allowed) {
       this.callbacks.onAudit({ projectId: this.store.getEngineSessionById(sessionKey)?.project_id as string ?? null, actionClass: 'fs_read_denied', target: canonical, outcome: 'denied_scope' });
       // IMPORTANT: use -32603 (never -32002) so Kimi ACP filesystem never falls back to host disk on denial.
-      throw new RequestError(-32603, 'Kimi Bot denied file read outside authorized workspace scope', { path: canonical });
+      throw new RequestError(-32603, 'Kimia denied file read outside authorized workspace scope', { path: canonical });
     }
     if (!fs.existsSync(canonical)) {
       throw new RequestError(-32002, 'File not found', { path: canonical });
@@ -1642,7 +1655,7 @@ export class TurnEngine {
 
     if (!res.approved) {
       this.callbacks.onAudit({ projectId, actionClass: 'fs_write_denied', target: canonical, outcome: 'denied_by_user_or_expired' });
-      throw new RequestError(-32603, 'File write denied by user or expired in Kimi Bot', { path: canonical });
+      throw new RequestError(-32603, 'File write denied by user or expired in Kimia', { path: canonical });
     }
 
     // Re-read approval row from storage and verify it is exactly the approved, unexpired record for this digest.
@@ -1957,7 +1970,7 @@ export class TurnEngine {
   }
 
   async conversationSetMode(input: { conversationId: string; agentId?: string; modeId: string }): Promise<{ modeId: string }> {
-    if (!SAFE_MODES.has(input.modeId)) throw new AppError('UNSAFE_MODE_BLOCKED', 'Kimi Bot only permits Default (Always Ask) and Plan modes');
+    if (!SAFE_MODES.has(input.modeId)) throw new AppError('UNSAFE_MODE_BLOCKED', 'Kimia only permits Default (Always Ask) and Plan modes');
     const conv = this.store.getConversation(input.conversationId);
     if (!conv) throw new AppError('NOT_FOUND', 'Conversation not found');
     const agentId = input.agentId ?? conv.primaryAgentId ?? conv.agentIds[0];

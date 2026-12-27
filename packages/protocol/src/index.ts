@@ -32,6 +32,7 @@ import {
   AuditEventSchema,
   EngineStatusSchema,
   AppSettingsSchema,
+  AppIconModeSchema,
   ProviderCapabilitiesSummarySchema,
 } from './schemas.js';
 export * from './schemas.js';
@@ -102,6 +103,42 @@ export type AuditEvent = z.infer<typeof AuditEventSchema>;
 export type EngineStatus = z.infer<typeof EngineStatusSchema>;
 
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
+
+export type AppIconMode = z.infer<typeof AppIconModeSchema>;
+
+export type UpdateStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'preparing' | 'downloaded' | 'installing' | 'error';
+
+export interface UpdateState {
+  status: UpdateStatus;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseDate: string | null;
+  releaseNotes: string;
+  releasePageUrl: string;
+  assetFileName: string | null;
+  downloadSizeBytes: number | null;
+  percent: number | null;
+  bytesPerSecond: number | null;
+  transferredBytes: number | null;
+  totalBytes: number | null;
+  retryAttempt: number;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+  statusMessage: string;
+  autoCheck: boolean;
+  autoDownload: boolean;
+  channel: 'stable' | 'beta';
+  platform: string;
+  arch: string;
+  installMode: 'guided-replace' | 'homebrew-managed' | 'manual-download';
+  canGuidedInstall: boolean;
+  isHomebrewInstall: boolean;
+  snoozedVersion: string | null;
+  postInstallNotice: string | null;
+}
+
+export * from './update-policy.js';
+export * from './release-manifest.js';
 
 export type ProviderCapabilitiesSummary = z.infer<typeof ProviderCapabilitiesSummarySchema>;
 

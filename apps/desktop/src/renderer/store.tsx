@@ -89,6 +89,11 @@ export function useApp(): AppContextValue {
 
 const defaultSettings: AppSettings = {
   theme: 'dark',
+  language: 'en',
+  appIcon: 'dark',
+  autoCheckUpdates: true,
+  autoDownloadUpdates: false,
+  betaUpdates: false,
   enginePathOverride: null,
   concurrencyLimit: 2,
   defaultPermissionMode: 'default',
@@ -509,7 +514,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       if (action === 'open-settings') navigate('settings');
       else if (action === 'new-bot') setAgentModal({ open: true, agent: null });
       else if (action === 'new-group') window.dispatchEvent(new CustomEvent('kb:internal-menu', { detail: 'new-group' }));
-      else if (action === 'open-about') navigate('settings');
+      else if (action === 'open-about' || action === 'open-updates') {
+        sessionStorage.setItem('kb.settingsTab', 'about');
+        navigate('settings');
+      }
       else if (action === 'quick-switch') setQuickSwitchOpen(true);
       else if (action === 'nav-tasks') navigate('tasks');
       else if (action === 'nav-approvals') navigate('approvals');
@@ -541,6 +549,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const applyTheme = () => {
       const theme = settings.theme === 'system' ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : settings.theme;
       root.setAttribute('data-theme', theme);
+      root.setAttribute('dir', settings.language === 'fa' ? 'rtl' : 'ltr');
+      root.setAttribute('lang', settings.language === 'fa' ? 'fa' : 'en');
     };
     applyTheme();
     root.style.setProperty('--reduced-motion', settings.reducedMotion ? '1' : '0');
@@ -548,7 +558,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const mq = window.matchMedia('(prefers-color-scheme: light)');
     mq.addEventListener('change', applyTheme);
     return () => mq.removeEventListener('change', applyTheme);
-  }, [settings.theme, settings.reducedMotion]);
+  }, [settings.theme, settings.reducedMotion, settings.language]);
 
   // Global keyboard shortcuts
   useEffect(() => {

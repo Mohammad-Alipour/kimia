@@ -50,7 +50,7 @@ function Shell(): React.ReactElement {
   if (!booted) {
     return (
       <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#000', color: '#b1b1b1' }} role="status">
-        Opening Kimi Bot…
+        Opening Kimia…
       </div>
     );
   }

@@ -1,0 +1,66 @@
+# Optional future config for Apple Developer ID signing + notarization (not required today).
+# Requires KIMIA_ENABLE_DEVELOPER_ID=1 and CSC_LINK/CSC_KEY_PASSWORD plus APPLE_* notarization envs.
+appId: ai.kimibot.desktop
+productName: Kimia
+artifactName: Kimia-${version}-${arch}.${ext}
+copyright: Copyright (c) 2026 Kimia contributors. Unofficial independent application.
+directories:
+  output: release
+  buildResources: resources
+afterPack: scripts/after-pack.cjs
+files:
+  - dist/main/**/*
+  - dist/preload/**/*
+  - dist/renderer/**/*
+  - package.json
+extraResources:
+  - from: resources/native
+    to: native
+    filter:
+      - kb-pty
+      - kb-cu-helper
+  - from: dist/gateway/gateway.mjs
+    to: gateway.mjs
+  - from: THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+  - from: NOTICE
+    to: NOTICE
+  - from: resources/icon.png
+    to: resources/icon.png
+  - from: resources/icons
+    to: resources/icons
+  - from: resources/trayTemplate.png
+    to: resources/trayTemplate.png
+  - from: resources/trayTemplate@2x.png
+    to: resources/trayTemplate@2x.png
+asar: true
+npmRebuild: false
+buildDependenciesFromSource: false
+nodeGypRebuild: false
+mac:
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+  category: public.app-category.productivity
+  icon: resources/icon.icns
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  notarize: true
+dmg:
+  title: Kimia ${version}
+  icon: resources/icon.icns
+  contents:
+    - x: 140
+      y: 200
+      type: file
+    - x: 400
+      y: 200
+      type: link
+      path: /Applications
+  window:
+    width: 540
+    height: 380

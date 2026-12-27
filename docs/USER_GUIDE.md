@@ -1,3 +1,5 @@
+> Note: As of `0.2.0`, the product's display name is **Kimia (formerly Kimi Bot)**. Internal paths (`~/Library/Application Support/KimiBot`), bundle id (`ai.kimibot.desktop`) and the repository name remain unchanged for upgrade continuity. For current instructions see [README.md](../README.md) and [docs/guides/](guides/).
+
 # Kimi Bot user guide (macOS Apple Silicon)
 
 ## 1. Installation and first launch

@@ -514,7 +514,7 @@ export class Orchestrator {
 
     const draftCwd = fs.mkdtempSync(path.join(this.appDataDir, 'draft-work-'));
     try {
-      const prompt = `You are generating a Kimi Bot teammate profile draft. Based on the user's role description below, output ONLY a valid JSON object with keys:
+      const prompt = `You are generating a Kimia teammate profile draft. Based on the user's role description below, output ONLY a valid JSON object with keys:
 - "name": short English teammate name (2-4 words, no quotes inside)
 - "role": one of ["tech-lead", "backend", "frontend", "qa", "devops", "general"]
 - "instructions": concise operational system instructions (80-250 words) covering responsibilities, boundaries (no git push/merge without user approval), and how it collaborates via available tools.
@@ -663,6 +663,7 @@ ${input.description}`;
     attachmentIds: string[];
     asTask: boolean;
   }) {
+    if (this.isUpdateMaintenanceMode()) throw new AppError('UPDATE_INSTALL_IN_PROGRESS', 'Update installation in progress; please retry after the update completes');
     const conv = this.store.getConversation(input.conversationId);
     if (!conv) throw new AppError('NOT_FOUND', 'Conversation not found');
     const project = this.store.getProject(conv.projectId);
@@ -868,6 +869,7 @@ ${input.description}`;
     depth?: number;
     attachmentIds?: string[];
   }): Promise<Task> {
+    if (this.isUpdateMaintenanceMode()) throw new AppError('UPDATE_INSTALL_IN_PROGRESS', 'Update installation in progress; please retry after the update completes');
     const project = this.store.getProject(input.projectId);
     if (!project) throw new AppError('NOT_FOUND', 'Project not found');
     const agent = this.store.getAgent(input.agentId);
@@ -2201,6 +2203,14 @@ ${input.description}`;
 
   hasActiveWork(): boolean {
     return this.turnEngine.hasActiveWork();
+  }
+
+  setUpdateMaintenanceMode(active: boolean): void {
+    this.turnEngine.setUpdateMaintenanceMode(active);
+  }
+
+  isUpdateMaintenanceMode(): boolean {
+    return this.turnEngine.isUpdateMaintenanceMode();
   }
 
   async close(): Promise<void> {

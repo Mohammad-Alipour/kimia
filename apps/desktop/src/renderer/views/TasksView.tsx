@@ -266,7 +266,7 @@ export function TasksView(): React.ReactElement {
           }
         >
           <p className="small muted">
-            Kimi Bot never auto-retries tasks with uncertain side effects. Retrying creates a new attempt on the same workspace/worktree. Confirm only if you have checked what already ran.
+            Kimia never auto-retries tasks with uncertain side effects. Retrying creates a new attempt on the same workspace/worktree. Confirm only if you have checked what already ran.
           </p>
         </Modal>
       )}

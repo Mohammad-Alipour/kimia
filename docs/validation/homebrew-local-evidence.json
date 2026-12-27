@@ -1,0 +1,45 @@
+{
+  "testedAt": "2026-12-27T08:59:15.505Z",
+  "scope": "Real brew install --cask and brew upgrade --cask from temporary local tap using local file:// DMGs, isolated --appdir, real Caskroom symlinks, Gatekeeper quarantine preserved (spctl rejects Ad-hoc without user Open Anyway, never bypassed), non-conflict updater behavior verified on identical local build in Caskroom layout. Remote public tap brew install --cask mohammad-alipour/tap/kimia NOT claimed operational until public homebrew-tap repo and public release exist.",
+  "passed": 7,
+  "failed": 0,
+  "results": [
+    {
+      "name": "Local Homebrew tap registered with brew tap",
+      "state": "PASS",
+      "detail": "\n==> Tapping mohammad-alipour/tap\nCloning into '/opt/homebrew/Library/Taps/mohammad-alipour/homebrew-tap'...\ndone.\nTapped 1 cask (16 files, 6.3KB).\n"
+    },
+    {
+      "name": "Real brew install --cask from local tap installs Kimia.app into isolated appdir tracked by Caskroom",
+      "state": "PASS",
+      "detail": "exit=0, caskroomSymlinkMatches=true",
+      "detailTail": " SHA-256 checksum and Kimia's signed release manifest.\nNever disable Gatekeeper. Homebrew manages updates for this installation:\n  brew upgrade --cask mohammad-alipour/tap/kimia\n\n==> Trusted cask mohammad-alipour/tap/kimia\n==> Fetching downloads for: mohammad-alipour/tap/kimia\n✔︎ Cask kimia (0.3.0)\n"
+    },
+    {
+      "name": "Homebrew cask keeps macOS quarantine attribute and Gatekeeper policy is NOT bypassed (Ad-hoc rejected by spctl, codesign seal valid)",
+      "state": "PASS",
+      "detail": "quarantinePresent=true, spctlExit=3, codesignExit=0, version=0.3.0"
+    },
+    {
+      "name": "Packaged app in Caskroom layout enters Homebrew-managed mode and internal updater never replaces or modifies app files (no conflict)",
+      "state": "PASS",
+      "detail": "{\"mode\":\"homebrew-managed\",\"canGuided\":false,\"refusalCode\":\"GUIDED_INSTALL_UNAVAILABLE\",\"binaryShaUnchanged\":true}"
+    },
+    {
+      "name": "Homebrew Copy brew upgrade command button writes exact command to system clipboard and renders real UI panel",
+      "state": "PASS",
+      "detail": "clipboard=\"brew upgrade --cask mohammad-alipour/tap/kimia\""
+    },
+    {
+      "name": "Real brew upgrade --cask upgrades Kimia installation from 0.3.0 to 0.3.1 and updates Caskroom links cleanly",
+      "state": "PASS",
+      "detail": "exit=0, before=0.3.0, after=0.3.1, oldCaskroomRemoved=true, newCaskroomSymlinkMatches=true",
+      "detailTail": "y -> Open Anyway\nafter verifying the release SHA-256 checksum and Kimia's signed release manifest.\nNever disable Gatekeeper. Homebrew manages updates for this installation:\n  brew upgrade --cask mohammad-alipour/tap/kimia\n\n==> Fetching downloads for: mohammad-alipour/tap/kimia\n✔︎ Cask kimia (0.3.1)\n"
+    },
+    {
+      "name": "Cleanup restores Homebrew state (test cask uninstalled, Caskroom removed, test tap untapped, tap list identical to before)",
+      "state": "PASS",
+      "detail": "uninstallExit=0, caskroomAndAppRemoved=true, tapListRestored=true"
+    }
+  ]
+}

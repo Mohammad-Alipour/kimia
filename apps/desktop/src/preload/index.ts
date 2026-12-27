@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { UiStreamEvent } from '@kimi-bot/protocol';
+import type { UiStreamEvent, UpdateState } from '@kimi-bot/protocol';
 
 interface ErrorEnvelope {
   ok: false;
@@ -31,6 +31,16 @@ const bridge = {
     const handler = (_event: Electron.IpcRendererEvent, action: string, data?: Record<string, unknown>) => callback(action, data);
     ipcRenderer.on('kb:menu', handler);
     return () => ipcRenderer.removeListener('kb:menu', handler);
+  },
+  onIconState: (callback: (state: { mode: string; effective: 'dark' | 'light'; systemUsesDark: boolean; dockIconFile: string }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: { mode: string; effective: 'dark' | 'light'; systemUsesDark: boolean; dockIconFile: string }) => callback(state);
+    ipcRenderer.on('kb:icon-state', handler);
+    return () => ipcRenderer.removeListener('kb:icon-state', handler);
+  },
+  onUpdates: (callback: (state: UpdateState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: UpdateState) => callback(state);
+    ipcRenderer.on('kb:updates', handler);
+    return () => ipcRenderer.removeListener('kb:updates', handler);
   },
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   platform: process.platform,

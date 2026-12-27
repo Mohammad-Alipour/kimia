@@ -369,8 +369,15 @@ export const EngineStatusSchema = z.object({
   checkedAt: isoDateSchema.nullable(),
 });
 
+export const AppIconModeSchema = z.enum(['dark', 'light', 'system']);
+
 export const AppSettingsSchema = z.object({
   theme: z.enum(['dark', 'light', 'system']).default('dark'),
+  language: z.enum(['en', 'fa']).default('en'),
+  appIcon: AppIconModeSchema.default('dark'),
+  autoCheckUpdates: z.boolean().default(true),
+  autoDownloadUpdates: z.boolean().default(false),
+  betaUpdates: z.boolean().default(false),
   enginePathOverride: z.string().nullable().default(null),
   concurrencyLimit: z.number().int().min(1).max(8).default(2),
   defaultPermissionMode: z.enum(['default', 'plan']).default('default'),

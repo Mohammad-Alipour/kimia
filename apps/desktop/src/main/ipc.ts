@@ -1,15 +1,20 @@
-import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
+import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { AppError, IPC_CONTRACT, type IpcChannelName } from '@kimi-bot/protocol';
+import { AppError, IPC_CONTRACT, KIMIA_LATEST_RELEASE_URL,
+  KIMIA_HOMEBREW_UPGRADE_CMD, type AppIconMode, type IpcChannelName } from '@kimi-bot/protocol';
 import type { Orchestrator } from '@kimi-bot/core';
 import { canonicalExisting } from '@kimi-bot/tools';
 import type { BrowserWorkspace } from './browser.js';
+import type { DockIconController } from './app-icon.js';
+import type { AppUpdateManager } from './updater.js';
 
 export interface MainContext {
   win: BrowserWindow;
   orch: Orchestrator;
   browser: BrowserWorkspace;
+  iconCtl: DockIconController;
+  updater: AppUpdateManager;
   onRequestQuitMode: (mode: 'background' | 'quit_stop' | 'cancel') => void;
 }
 
@@ -82,12 +87,46 @@ async function dispatch(
     case 'settingsGet':
       return orch.settingsGet();
     case 'settingsUpdate': {
+      const patchObj = (p.patch ?? {}) as Record<string, unknown>;
       const updated = orch.settingsUpdate((p.patch ?? {}) as Record<string, never>);
-      if (p.patch && 'launchAtLogin' in (p.patch as Record<string, unknown>)) {
+      if ('launchAtLogin' in patchObj) {
         app.setLoginItemSettings({ openAtLogin: Boolean(updated.launchAtLogin) });
+      }
+      if ('appIcon' in patchObj) {
+        ctx.iconCtl.apply(updated.appIcon);
+      }
+      if ('autoCheckUpdates' in patchObj || 'autoDownloadUpdates' in patchObj || 'betaUpdates' in patchObj) {
+        ctx.updater.applySettings(updated);
       }
       return updated;
     }
+    case 'appIconSet': {
+      const updated = orch.settingsUpdate({ appIcon: p.mode as AppIconMode });
+      return ctx.iconCtl.apply(updated.appIcon);
+    }
+    case 'appIconGetState':
+      return ctx.iconCtl.getState();
+    case 'updatesGetState':
+      return ctx.updater.getState();
+    case 'updatesCheck':
+      return ctx.updater.check(p.manual as boolean);
+    case 'updatesDownload':
+      await ctx.updater.download();
+      return ctx.updater.getState();
+    case 'updatesCancelDownload':
+      return ctx.updater.cancelDownload();
+    case 'updatesRestartAndInstall':
+      return ctx.updater.restartAndInstall();
+    case 'updatesOpenManualRelease':
+      await shell.openExternal(KIMIA_LATEST_RELEASE_URL);
+      return { ok: true };
+    case 'updatesSnooze':
+      return ctx.updater.snoozeCurrentVersion();
+    case 'updatesDismissNotice':
+      return ctx.updater.clearPostInstallNotice();
+    case 'updatesCopyHomebrewCommand':
+      clipboard.writeText(KIMIA_HOMEBREW_UPGRADE_CMD);
+      return { ok: true };
 
     // Projects & repos
     case 'projectsList':

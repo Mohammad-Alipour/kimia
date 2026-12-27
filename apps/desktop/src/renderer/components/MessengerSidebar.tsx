@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Plus, Plug, ChevronRight, Settings2, Sun, Moon, Layers3, Activity, CircleHelp,
-  PanelLeft, Pencil, Pin, ArrowUp, ArrowDown, EyeOff, Users, Trash2, ShieldCheck, Terminal, Cpu, ListChecks, ShieldAlert, Database,
+  PanelLeft, Pencil, Pin, ArrowUp, ArrowDown, EyeOff, Users, Trash2, ShieldCheck, Terminal, Cpu, ListChecks, ShieldAlert, Database, Download,
 } from 'lucide-react';
 import type { Agent, Conversation, Project } from '../types.js';
 import { api } from '../api.js';
 import { Modal, ConfirmModal } from './common.js';
 import { BotAvatar } from './BotAvatar.js';
 import { useApp, type ViewKey } from '../store.js';
+import { useUpdateState } from '../useUpdates.js';
 
 type RosterItem =
   | { key: string; kind: 'bot'; name: string; preview: string; time: string; pinned: boolean; unread: boolean; agent: Agent; conversationId: string | null }
@@ -42,6 +43,13 @@ export function MessengerSidebar(): React.ReactElement {
   const [filter, setFilter] = useState('');
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const updateState = useUpdateState();
+  const openUpdatesPage = () => {
+    setAccountOpen(false);
+    sessionStorage.setItem('kb.settingsTab', 'about');
+    navigate('settings');
+    window.dispatchEvent(new CustomEvent('kb:settings-tab', { detail: 'about' }));
+  };
   const [groupModal, setGroupModal] = useState<{ preselectAgentId?: string; edit?: Conversation | null } | null>(null);
   const [renameBot, setRenameBot] = useState<Agent | null>(null);
   const [renameConv, setRenameConv] = useState<Conversation | null>(null);
@@ -182,7 +190,7 @@ export function MessengerSidebar(): React.ReactElement {
   return (
     <aside className="kb-sidebar" aria-label="Conversations" data-testid="sidebar">
       <div className="kb-window-head">
-        <span className="kb-brand-label">Kimi Bot</span>
+        <span className="kb-brand-label">Kimia</span>
         <div style={{ position: 'relative', WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
           <button className="kb-icon-btn" onClick={() => setNewMenuOpen((v) => !v)} aria-label="Create bot or group" title="New bot or group" data-testid="new-agent-btn">
             <Plus size={19} />
@@ -272,6 +280,16 @@ export function MessengerSidebar(): React.ReactElement {
       </div>
 
       <div className="kb-side-foot" ref={accountRef}>
+        {updateState && (updateState.status === 'downloading' || updateState.status === 'downloaded' || (updateState.status === 'available' && updateState.latestVersion !== updateState.snoozedVersion)) && (
+          <div className="kb-update-pill" data-testid="sidebar-update-pill">
+            <button className="kb-update-pill-main" onClick={openUpdatesPage} data-testid="sidebar-update-open">
+              <Download size={14} /> <span className="ellipsis">{updateState.status === 'downloaded' ? `Update v${updateState.latestVersion} ready` : updateState.status === 'downloading' ? `Downloading ${updateState.percent ?? 0}%` : `Update v${updateState.latestVersion} available`}</span>
+            </button>
+            {updateState.status === 'available' && (
+              <button className="kb-update-pill-later" data-testid="sidebar-update-later" onClick={() => void api('updatesSnooze')}>Later</button>
+            )}
+          </div>
+        )}
         <button className={`kb-side-action ${panel === 'plugins' ? 'active' : ''}`} onClick={() => togglePanel('plugins')} data-testid="open-plugins-btn">
           <span className="kb-round"><Plug size={15} /></span> <span className="fill">Plugins</span>
         </button>
@@ -315,7 +333,8 @@ export function MessengerSidebar(): React.ReactElement {
               <span className="dim">{document.documentElement.getAttribute('data-theme') === 'light' ? 'Light' : 'Dark'}</span>
             </button>
             <button role="menuitem" onClick={() => { setAccountOpen(false); setBackupOpen(true); }}><Database size={15} /> <span className="fill">Backup & diagnostics</span></button>
-            <button role="menuitem" onClick={() => { setAccountOpen(false); setAboutOpen(true); }}><CircleHelp size={15} /> <span className="fill">About Kimi Bot</span></button>
+            <button role="menuitem" onClick={openUpdatesPage} data-testid="open-updates-item"><Download size={15} /> <span className="fill">Check for Updates</span>{updateState?.status === 'available' ? <span className="dim">New</span> : null}</button>
+            <button role="menuitem" onClick={() => { setAccountOpen(false); setAboutOpen(true); }}><CircleHelp size={15} /> <span className="fill">About Kimia</span></button>
             <div className="kb-menu-sep" />
             {securityState?.emergencyStopped ? (
               <button role="menuitem" onClick={async () => { await api('securityResumeAfterStop'); await refreshAppState(); setAccountOpen(false); showToast('Emergency Stop cleared'); }} data-testid="menu-resume-stop">
@@ -486,11 +505,19 @@ function RenameModal({ title, initial, onClose, onSave }: { title: string; initi
 }
 
 function AboutModal({ onClose, engineVersion }: { onClose: () => void; engineVersion: string | null }): React.ReactElement {
+  const { appState } = useApp();
   return (
-    <Modal title="About Kimi Bot" onClose={onClose} footer={<button className="btn btn-primary" onClick={onClose}>Done</button>}>
+    <Modal title="About Kimia" onClose={onClose} footer={<button className="btn btn-primary" onClick={onClose}>Done</button>}>
       <div className="form-grid-1">
-        <p className="small">Independent local macOS workspace for persistent AI teammate bots, powered by the official Kimi Code CLI over ACP.</p>
-        <p className="small muted">Kimi Bot is unofficial and not affiliated with or endorsed by Moonshot AI, xAI, Cursor or OpenBot. UI design language was built for this project; execution runs on your local Kimi Code subscription.</p>
+        <div className="row" style={{ gap: 14, alignItems: 'center' }}>
+          <img src="./icons/icon-dark.png" alt="Kimia logo" width={56} height={56} style={{ borderRadius: 13 }} />
+          <div>
+            <strong style={{ fontSize: 18 }}>Kimia {appState?.version ?? ''}</strong>
+            <div className="small muted">Your personal AI workspace · Powered by Kimi Code</div>
+          </div>
+        </div>
+        <p className="small">Independent local macOS workspace for persistent AI teammate agents, powered by the official Kimi Code CLI over ACP.</p>
+        <p className="small muted">Kimia is an independent project and is not affiliated with, sponsored by or endorsed by Moonshot AI (Kimi), xAI (Grok Bot) or Cursor. Execution uses your own local Kimi Code subscription.</p>
         <div className="panel-banner"><b>Engine</b><p className="mono">{engineVersion ? `Kimi Code CLI ${engineVersion}` : 'Kimi engine not detected yet'}</p></div>
       </div>
     </Modal>
