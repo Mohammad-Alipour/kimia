@@ -59,3 +59,28 @@ We aim to acknowledge reports within 72 hours and provide a remediation plan or 
 - **Backups and pre-migration snapshots:** pre-migration SQLite snapshots in `backups/` and backups taken before encrypted-secret migration may contain plaintext secrets from before migration. Remove old backups once you confirm migration succeeded; store backups on encrypted disks.
 - **Computer Use TCC consent:** macOS Accessibility and Screen Recording must be granted manually in System Settings. Unrevoked macOS-level permissions outside the app cannot be revoked by Kimia alone; revoking inside Kimia ends Kimia's lease and kills its helper child processes.
 - **Auto-update and unsigned builds:** macOS auto-update requires Developer ID signing and notarization. Unsigned builds are for local development only and refuse automatic installation of updates.
+
+## Documented Follow-Up Plan — Remaining Moderate Dev-Only Advisories (as of 2026-12-27)
+
+After merging PR #13 (`fix(deps): remediate critical and runtime dependency advisories`), GitHub Dependabot's API on default branch reports **0 critical, 0 high, 0 runtime-scope open alerts** and exactly **5 open moderate alerts**, all in `development` scope. Verified via `npm ls minimatch vitest @vitest/mocker --omit=dev` that **none** of these packages ship in the packaged desktop application's runtime dependency tree.
+
+| GHSA | Package (manifest `package-lock.json`) | Vulnerable range | First patched version | Summary | Real exploitability in Kimia workflow |
+|---|---|---|---|---|---|
+| `GHSA-c859-jr93-m5j4` | `minimatch` (transitive via `electron-builder` → `app-builder-lib` `^10.2.5` and `@electron/universal` `^9.0.3`) | `>= 7.4.0, <= 11.0.7` | `11.0.8` | `minimatch.escape()` output matches more/less than literal input | Build-time glob escaping correctness issue only; Kimia's build paths do not rely on `minimatch.escape()` for security boundaries, and `tar`/ZIP safety in the custom updater uses `yauzl` + Node path resolution, not `minimatch`. |
+| `GHSA-g3hv-75wg-m249` | `minimatch` (same build-only parents) | `>= 7.0.0, < 11.0.1` | `11.0.1` | DoS via globparts amplification | Amplification requires attacker-supplied glob pattern with **non-default `optimizationLevel >= 2`**. Our packaging uses local fixed source globs; no untrusted user input reaches build globs. |
+| `GHSA-qxg6-89mg-rqv8` | `@vitest/mocker` (via `vitest@3.2.7`) | `>= 2.1.0-beta.7, < 4.1.12` | `4.1.12` | Code injection via unauthenticated manual mock registration on Vite dev-server WebSocket | Requires a network client able to reach the **loopback-only Vite test dev server WebSocket while tests are running**. Tests run via `vitest run` (ephemeral local server), never in the production app or shipped DMG. |
+| `GHSA-82fw-gwwq-j7x9` (2 alerts: `vitest` and `@vitest/mocker`) | `vitest` and `@vitest/mocker` (via `vitest@3.2.7`) | `>= 2.1.0, < 4.1.11` | `4.1.11` | Path traversal / file read via `@vitest/mocker` redirect mock | Same local Vite test dev-server WebSocket exposure during active test runs only; requires local/dev-network WebSocket reachability and runs only on developer/CI machine, never on end-user systems. |
+
+### Why fixed by avoiding unnecessary major upgrades
+- Fixing `minimatch` requires forcing transitive major version overrides (`9`/`10` → `11`) outside `app-builder-lib` (`^10.2.5`) and `@electron/universal` (`^9.0.3`) declared ranges — risking packaging glob breakage for zero runtime-user benefit.
+- Fixing the three Vitest WebSocket advisories requires a **Vitest 3 → 4 major upgrade** (patches only in `4.1.11`/`4.1.12`). Major test-runner upgrades must be deliberate standalone tasks with full unit, integration, Electron E2E and packaged verification, not blind Dependabot merges or overrides just before release.
+
+### Follow-up triggers, cadence and owner
+- **Cadence:** reviewed weekly (Dependabot is configured weekly in `.github/dependabot.yml` for grouped minor/patch updates; this plan is reviewed at least monthly until closed and before any future public release gate).
+- **Owner:** `@Mohammad-Alipour` (repository owner).
+- **Trigger 1 — Upstream `electron-builder` / `@electron/universal` releases:** adopt a normal `electron-builder` upgrade (within compatible range) when it natively declares `minimatch >= 11.0.8` — closes the two `minimatch` advisories without forcing manual major overrides. Re-test `npm run dist:both` and `verify-package-arch.mjs` on any such change.
+- **Trigger 2 — Deliberate Vitest 4 evaluation task (not before first release unless exposure changes):** evaluate `vitest` `4.1.12+` (or current patched major) in its own branch with `npm ci`, lint, strict typecheck, full `npm test`, 31-step Electron E2E, packaged updater suite and rebuild before considering merge — only if the owner approves a test-stack major upgrade. Never expose Vitest UI / Vite dev servers on non-loopback interfaces (`--host` external) as a standing mitigation rule.
+- **Trigger 3 — Re-open / priority escalation:** immediately re-triage if any advisory in this list changes to **runtime scope**, ships in the desktop bundle, or becomes exploitable without local test-server network reachability.
+
+**Rule on Dependabot PRs:** no blind merges of major version Dependabot PRs; superseded security PRs are closed with an explanatory comment once the targeted fix lands on `main`.
+
