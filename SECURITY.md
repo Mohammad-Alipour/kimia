@@ -83,4 +83,3 @@ After merging PR #13 (`fix(deps): remediate critical and runtime dependency advi
 - **Trigger 3 — Re-open / priority escalation:** immediately re-triage if any advisory in this list changes to **runtime scope**, ships in the desktop bundle, or becomes exploitable without local test-server network reachability.
 
 **Rule on Dependabot PRs:** no blind merges of major version Dependabot PRs; superseded security PRs are closed with an explanatory comment once the targeted fix lands on `main`.
-
