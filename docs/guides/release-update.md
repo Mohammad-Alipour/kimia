@@ -147,8 +147,15 @@ Release bundles are signed **Ad-hoc** (`codesign --force --deep --sign - --ident
 Offline verification of the release manifest with OpenSSL (public key file is in `resources/keys/release-ed25519-public.pem` in source):
 ```bash
 # Decode base64 signature into raw bytes and verify signature over exact manifest bytes:
-openssl base64 -d -in kimia-release.json.sig -out /tmp/kimia.sig
-openssl pkeyutl -verify -pubin -inkey resources/keys/release-ed25519-public.pem -rawin -in kimia-release.json -sigfile /tmp/kimia.sig
+node -e '
+const fs = require("node:fs"), crypto = require("node:crypto");
+const pem = fs.existsSync("resources/keys/release-ed25519-public.pem")
+  ? fs.readFileSync("resources/keys/release-ed25519-public.pem")
+  : `-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAyHYOjuQLVUEHp+IgX6m29rjv+uA1ypq+DzrJr486XZY=\n-----END PUBLIC KEY-----\n`;
+const ok = crypto.verify(null, fs.readFileSync("kimia-release.json"), crypto.createPublicKey(pem), Buffer.from(fs.readFileSync("kimia-release.json.sig", "utf8").trim(), "base64"));
+console.log(ok ? "Manifest Ed25519 signature: VALID" : "Manifest Ed25519 signature: INVALID");
+process.exit(ok ? 0 : 1);
+'
 ```
 
 ## 9. Optional future Apple Developer ID signing (no rewrite needed)

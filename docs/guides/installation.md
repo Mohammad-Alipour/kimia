@@ -35,10 +35,17 @@ Kimia checks standard binary locations automatically (`~/.kimi-code/bin/kimi`, `
    shasum -a 256 -c SHA256SUMS.txt --ignore-missing
    ```
 
-   Optional verification of the Ed25519-signed release manifest using the public key shipped in source (`resources/keys/release-ed25519-public.pem`):
+   Optional verification of the Ed25519-signed release manifest using built-in Node `crypto` (reads `resources/keys/release-ed25519-public.pem` from a source checkout or falls back to the embedded public key — works on stock macOS Node because Apple's stock LibreSSL `openssl` lacks Ed25519):
    ```bash
-   openssl base64 -d -in kimia-release.json.sig -out /tmp/kimia-release.sig
-   openssl pkeyutl -verify -pubin -inkey resources/keys/release-ed25519-public.pem -rawin -in kimia-release.json -sigfile /tmp/kimia-release.sig
+   node -e '
+   const fs = require("node:fs"), crypto = require("node:crypto");
+   const pem = fs.existsSync("resources/keys/release-ed25519-public.pem")
+     ? fs.readFileSync("resources/keys/release-ed25519-public.pem")
+     : `-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAyHYOjuQLVUEHp+IgX6m29rjv+uA1ypq+DzrJr486XZY=\n-----END PUBLIC KEY-----\n`;
+   const ok = crypto.verify(null, fs.readFileSync("kimia-release.json"), crypto.createPublicKey(pem), Buffer.from(fs.readFileSync("kimia-release.json.sig", "utf8").trim(), "base64"));
+   console.log(ok ? "Manifest Ed25519 signature: VALID" : "Manifest Ed25519 signature: INVALID");
+   process.exit(ok ? 0 : 1);
+   '
    ```
 
 4. Open the DMG and drag **`Kimia.app`** into **`/Applications`** (or `~/Applications`). The DMG volume title is `Kimia <version>` and shows a drag-to-Applications shortcut.
