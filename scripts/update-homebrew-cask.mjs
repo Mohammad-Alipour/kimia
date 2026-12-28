@@ -7,10 +7,11 @@ export function renderCask({ version, arm64Sha, x64Sha, urlTemplate }) {
   const cleanVer = version.replace(/^v/, '');
   const url = urlTemplate || `https://github.com/Mohammad-Alipour/kimia/releases/download/v#{version}/Kimia-#{version}-#{arch}.dmg`;
   return `cask "kimia" do
-  version "${cleanVer}"
   arch arm: "arm64", intel: "x64"
 
-  sha256 arm: "${arm64Sha}", intel: "${x64Sha}"
+  version "${cleanVer}"
+  sha256 arm:   "${arm64Sha}",
+         intel: "${x64Sha}"
 
   url "${url}"
   name "Kimia"
