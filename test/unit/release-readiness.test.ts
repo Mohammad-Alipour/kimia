@@ -15,7 +15,6 @@ import { buildReleaseNotes } from '../../scripts/build-release-notes.mjs';
 import { renderCask } from '../../scripts/update-homebrew-cask.mjs';
 
 describe('Kimia rebrand, App Icon and Auto Update pure policy', () => {
-
   it('Homebrew Cask template emits brew style-clean stanza order and aligned sha256 block', () => {
     const arm = '36fd0c16f684296476a24dc0e11e3864709630889c0467507e0354fda89d093a';
     const x64 = '432807239ac7409bdb3fc0a56bf85029cdb8069204b6eaee8859961bf6d1c614';
