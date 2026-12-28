@@ -13,11 +13,25 @@ Your personal AI workspace — independent macOS desktop agent workspace powered
 
 ${section || `Release ${version} of Kimia. See CHANGELOG.md for full history.`}
 
+## Installation on macOS (without an Apple Developer ID)
+
+Official builds are **Ad-hoc** signed and are **not** notarized with a paid Apple Developer ID. Gatekeeper and all macOS security features stay enabled.
+
+1. Download the DMG for your Mac (\`arm64\` for Apple Silicon, \`x64\` for Intel) and \`SHA256SUMS.txt\`, then verify checksums with the command below.
+2. Open the DMG and drag **\`Kimia.app\`** into **Applications**.
+3. On first launch, if macOS shows *"Apple could not verify Kimia is free of malware"*, click **Done** (never **Move to Trash**), open **System Settings → Privacy & Security → Security**, click **Open Anyway** for Kimia, authenticate and click **Open**. Never disable Gatekeeper globally and never strip quarantine attributes.
+
+To install with Homebrew (managed by Homebrew for upgrades, never conflicting with in-app updates):
+
+\`\`\`bash
+brew install --cask mohammad-alipour/tap/kimia
+\`\`\`
+
 ## خلاصه فارسی (نسخهٔ ${version})
 
-- بسته‌ها برای هر دو معماری **Apple Silicon (arm64)** و **Intel (x64)** با امضای رایگان Ad-hoc ساخته شده‌اند و برای انتشار به خرید حساب Apple Developer نیاز نیست.
-- اگر هنگام اولین اجرای بستهٔ دانلودشده macOS آن را مسدود کرد، پس از تطبیق هش SHA-256 از مسیر استاندارد **System Settings → Privacy & Security → Open Anyway** اقدام کنید. هرگز Gatekeeper را غیرفعال نکنید و فایل‌ها را با \`xattr\` دست‌کاری نکنید.
-- آپدیت درون‌برنامه توسط سیستم اختصاصی Kimia با امضای Ed25519 مانیفست انتشار و SHA-256 فایل‌ها تأیید می‌شود. برای نسخهٔ نصب‌شده با Homebrew (در صورت فعال بودن Tap عمومی) از \`brew upgrade --cask mohammad-alipour/tap/kimia\` استفاده کنید.
+- بسته‌ها برای هر دو معماری **Apple Silicon (arm64)** و **Intel (x64)** با امضای رایگان Ad-hoc ساخته شده‌اند و برای انتشار به خرید حساب Apple Developer نیاز نیست. مجوز پروژه Apache-2.0 است.
+- پس از تطبیق هش SHA-256، اگر هنگام اولین اجرای بستهٔ دانلودشده macOS آن را مسدود کرد، روی **Done** بزنید و از مسیر استاندارد **System Settings → Privacy & Security → Open Anyway** اجازهٔ اجرا بدهید. هرگز Gatekeeper را غیرفعال نکنید و ویژگی Quarantine را حذف نکنید.
+- آپدیت درون‌برنامه توسط سیستم اختصاصی Kimia با امضای Ed25519 مانیفست انتشار و SHA-256 فایل‌ها تأیید می‌شود. نسخهٔ نصب‌شده با Homebrew به‌صورت خودکار شناسایی می‌شود و به‌روزرسانی آن با دستور \`brew upgrade --cask mohammad-alipour/tap/kimia\` انجام می‌شود تا تداخلی با Homebrew پیش نیاید.
 
 ## Downloads & verification (macOS)
 

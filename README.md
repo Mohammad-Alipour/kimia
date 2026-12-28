@@ -25,12 +25,12 @@ Kimia is a local-first macOS desktop workspace for persistent AI teammates and a
 
 ## Screenshots (demo data)
 
-Screenshots below were captured from the real application UI in an isolated demo workspace with **synthetic demo data and a simulated demo ACP responder** (no real user account, no private paths, no API keys). They illustrate the current interface, not fabricated product metrics.
+Interface screenshots below were captured from the real application UI in an isolated demo workspace with **synthetic demo data and a simulated demo ACP responder** (no real user account, no private paths, no API keys). The **Settings → About / Updates** screenshot was captured directly from the real packaged `0.3.0` Homebrew install after a live GitHub Releases check ("You are up to date").
 
 - Dark workspace, group chat and agent roster: `docs/media/demo-chat-dark.png`
 - Light interface theme: `docs/media/demo-chat-light.png`
 - Appearance → App Icon (Dark / Light / System): `docs/media/demo-app-icon-settings.png`
-- Settings → About / Updates and Security settings: `docs/media/demo-updates-settings.png`, `docs/media/demo-security-settings.png`
+- Settings → About / Updates (real packaged `0.3.0` live check, Homebrew-managed mode) and Security settings: `docs/media/demo-updates-settings.png`, `docs/media/demo-security-settings.png`
 
 ![Kimia dark workspace](docs/media/demo-chat-dark.png)
 
@@ -38,12 +38,12 @@ Screenshots below were captured from the real application UI in an isolated demo
 
 - Version `0.3.0` is packaged as `Kimia.app` inside `Kimia-<version>-arm64.dmg` / `Kimia-<version>-x64.dmg` (plus matching updater `.zip` archives), signed locally with **Ad-hoc** signatures — **no paid Apple Developer ID or notarization required**.
 - Release integrity for updates is provided by an **Ed25519-signed manifest (`kimia-release.json` + `.sig`)** verified against a public key pinned in the app, plus **SHA-256** checksums (`SHA256SUMS.txt`). See [Release & Update guide](docs/guides/release-update.md).
-- **No public release has been published yet and the repository is still private.** Releases are created as **Draft Releases by default** by `release.yml` and published only with explicit owner approval. Badge images and in-app GitHub update checks become anonymously usable once the repo and releases are public.
+- **Official release `0.3.0` is publicly available** at [GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases) and anonymous in-app update checks are live. Future releases are built by `release.yml` as **Draft Releases** from an exact verified tag commit and published only with owner approval.
 - **License:** **Apache License 2.0** ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)) with explicit trademark non-grant for the Kimia name and logo. Code is open source; the brand mark remains with the owner.
 
 ### Download & verify a Release DMG
 
-Once a release is published publicly, download the DMG for your Mac from **[GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases)**:
+Download the DMG for your Mac from **[GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases)**:
 
 ```bash
 uname -m   # arm64 -> Kimia-<version>-arm64.dmg ; x86_64 -> Kimia-<version>-x64.dmg
@@ -69,24 +69,30 @@ Release DMGs are Ad-hoc signed and **not** notarized. After downloading and veri
 
 ## Installation and quick start
 
-### Option A — From a Release DMG (once published)
+### Option A — From a Release DMG (official release)
 
 1. Download `Kimia-<version>-arm64.dmg` (Apple Silicon) or `Kimia-<version>-x64.dmg` (Intel), verify `SHA256SUMS.txt`, open the DMG and drag **`Kimia.app`** to **`/Applications`** (or `~/Applications`).
 2. Launch `Kimia.app`. If macOS blocks first launch, use **System Settings → Privacy & Security → Open Anyway** as described above — never disable Gatekeeper.
 3. Open **Settings → Engine** and confirm Kimi Code CLI is detected and authenticated (or click **Sign in with official Kimi**).
 4. Pick or create a workspace project folder, create a bot, and start chatting.
 
-### Homebrew (prepared — remote command NOT yet operational)
+### Homebrew (official tap — operational)
 
-The Homebrew tap layout and Cask (`packaging/homebrew-tap/Casks/kimia.rb`, with per-architecture SHA-256) are prepared and tested locally with real `brew install --cask` and `brew upgrade --cask` from a temporary local tap.
+The public tap [`mohammad-alipour/tap`](https://github.com/Mohammad-Alipour/homebrew-tap) is live and its Cask carries per-architecture SHA-256 hashes:
 
-**Until the owner publishes a public `Mohammad-Alipour/homebrew-tap` repository and a public GitHub Release, `brew install --cask mohammad-alipour/tap/kimia` is NOT operational and is not offered as an active install method.** Once published and operational, Homebrew-installed copies update via `brew upgrade` and Kimia's internal updater stays out of the way (non-conflicting mode with a Copy command button).
+```bash
+brew install --cask mohammad-alipour/tap/kimia
+# Upgrade an existing Homebrew install:
+brew upgrade --cask mohammad-alipour/tap/kimia
+```
+
+Homebrew marks Cask downloads with macOS `quarantine`, so on first launch use **System Settings → Privacy & Security → Open Anyway** (Gatekeeper stays enabled). Kimia detects Homebrew-managed bundles automatically (`Homebrew-managed` badge in Settings → About → Updates) and disables internal in-place replacement so Homebrew and the app never conflict.
 
 ### Option B — Build and run from source (Apple Silicon)
 
 ```bash
 git clone https://github.com/Mohammad-Alipour/kimia.git
-cd kimi-bot
+cd kimia
 npm ci --no-audit --no-fund
 
 # npm 11 blocks package postinstall scripts by default; ensure binaries exist:
@@ -142,7 +148,7 @@ npm run verify:dist   # verifies arm64, bundle id, codesign, icons, installs and
 - **Guided install with safety gates and rollback:** refuses while any AI turn is active/opening, job is queued, approval is pending or Computer Use lease exists. Enters maintenance mode blocking new tasks/messages during install, writes an online SQLite backup, **re-checks bundle integrity and active work after async steps** (anti-race), quits gracefully (helper waits up to 120 s and never kills the app), swaps bundles with a sibling backup, verifies post-swap signature/version/arch and **automatically rolls back and relaunches the previous version on failure**. Safe ZIP extraction blocks path traversal and escaping symlinks.
 - **Data & Keychain:** bundle id (`ai.kimibot.desktop`), data dir (`~/Library/Application Support/KimiBot`) and Keychain service (`Kimi Bot Safe Storage`) stay unchanged, preserving chats, sessions, projects, settings, auth, MCP servers/keys, Skills and agents. Because Ad-hoc CDHASH changes on rebuild, macOS Keychain **may show a one-time prompt** asking to allow the updated binary to use `Kimi Bot Safe Storage` — choose **Always Allow** only if you trust/verified that update. Details in the [Release & Update guide](docs/guides/release-update.md).
 - **Homebrew non-conflict:** Homebrew installs (including custom `--appdir` Caskroom symlinks) lock internal replacement (`installMode: 'homebrew-managed'`) and offer a working **Copy brew upgrade command** button.
-- **Private repository limitation:** while the repository/releases are private, anonymous GitHub update checks return 404 and the app shows a clear message rather than embedding a PAT.
+- **Public release feed:** anonymous update checks read `https://api.github.com/repos/Mohammad-Alipour/kimia/releases/latest` and never embed a GitHub token; network failures or rate limits show a clear error with Retry.
 
 ## Permissions and security model (read before use)
 

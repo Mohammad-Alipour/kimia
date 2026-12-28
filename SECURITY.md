@@ -17,11 +17,10 @@ Only the latest release line receives security fixes. Older preview builds (`0.1
 
 Use one of these private channels:
 
-1. **GitHub Private Vulnerability Reporting (preferred once available):**
-   - Open the repository's **Security** tab → **Advisories** → **Report a vulnerability**.
-   - Note: on private repositories, the "Report a vulnerability" button availability depends on the repo owner enabling private vulnerability reporting; if the button is not visible, use channel 2 below.
-2. **Direct private contact with the repository owner:**
-   - Open a minimal GitHub issue containing **no exploit details or secrets** titled `Security contact request` and ask the owner to enable private vulnerability reporting or provide a private contact channel. Details and proof-of-concept are then shared privately.
+1. **GitHub Private Vulnerability Reporting (enabled and preferred):**
+   - Open [Report a vulnerability](https://github.com/Mohammad-Alipour/kimia/security/advisories/new) or the repository's **Security** tab → **Advisories** → **Report a vulnerability**. Reports and discussions stay private until a fix is coordinated.
+2. **Fallback if GitHub Advisories is unreachable:**
+   - Open a minimal GitHub issue containing **no exploit details or secrets** titled `Security contact request` so the owner can contact you through a private channel.
 
 Please include:
 - Affected version (`appGetState().version` or DMG version) and commit SHA if built from source.

@@ -24,18 +24,18 @@ Language: **English** · [فارسی](fa/troubleshooting.md) · Back to [README]
 
 ## Gatekeeper / macOS blocks opening the app
 
-- On an official **signed and notarized** release, Gatekeeper allows normal opening.
-- On a local **unsigned development build** you compiled yourself with `npm run dist`, macOS may show `"Kimia.app" cannot be opened because the developer cannot be verified` (especially if downloaded via another app that adds quarantine). For a local build you trust from source, right-click `Kimia.app` in Finder → **Open** → **Open** (or launch via `open ~/Applications/Kimia.app`).
-- **Do not** disable Gatekeeper system-wide (`spctl --master-disable`) and do not run `xattr -cr` on third-party downloads you do not trust. Report unsigned public artifacts so the signed release pipeline can be used instead.
+- Official releases (`0.3.0` and later) are **Ad-hoc signed without an Apple Developer ID** and are not notarized. Gatekeeper therefore asks for a one-time user confirmation, especially when the file carries `com.apple.quarantine` (which Homebrew and browsers add).
+- Standard flow: try launching `Kimia.app` once → click **Done** (never **Move to Trash**) → open **System Settings → Privacy & Security → Security** → click **Open Anyway** for Kimia → authenticate → click **Open**. On macOS Sequoia (15) and later Apple routes approval through System Settings.
+- Local builds from `npm run dist` are also Ad-hoc signed by `scripts/after-pack.cjs` and follow the same Open Anyway flow on first launch.
+- **Do not** disable Gatekeeper system-wide (`spctl --master-disable`) and never strip quarantine with `xattr -cr` / `xattr -dr`. `spctl --assess` may still report `rejected` for an Ad-hoc bundle even after you approved it with Open Anyway — that is expected because user overrides live in Gatekeeper's own policy database.
 
 ## Update check says release feed not available / offline / 404
 
 - **404 / "No published release feed is available":**
-  - While the GitHub repository is **private** (or before the first signed release is published), anonymous GitHub release URLs return 404 and no client PAT is shipped. This is expected until the owner publishes public signed releases.
-  - Confirm a release exists at `https://github.com/Mohammad-Alipour/kimia/releases/latest` once public.
+  - Confirm the repository and latest stable release are reachable anonymously at `https://api.github.com/repos/Mohammad-Alipour/kimia/releases/latest`. No GitHub token is embedded in the app; HTTP 403 rate limits or proxy filtering of GitHub can also block checks.
 - **Offline error ("Check your internet connection"):** check VPN/firewall/proxy rules for `github.com` and `objects.githubusercontent.com` (GitHub release downloads redirect to `objects.githubusercontent.com` or `release-assets.githubusercontent.com`), then click **Retry**.
 - **"Checksum verification failed":** download was truncated or modified. Never install that package; press **Retry** and verify `SHA256SUMS.txt` if downloading manually.
-- **"macOS rejected the update package signature" or unsigned badge in Settings → Updates:** the installed build is unsigned. Squirrel.Mac refuses auto-install on unsigned builds. Download the signed DMG from Releases (or use your locally built app and update via `npm run dist` yourself). Auto-install on signed builds also requires zero active turns/jobs/approvals/CU leases.
+- **"macOS rejected the update package signature" / signature or codesign error in Settings → Updates:** Kimia's custom updater verifies the Ed25519 release manifest before parsing, verifies the ZIP's streaming SHA-256 and checks `codesign --verify --deep --strict` plus bundle id/version/arch on the staged `.app` before install. Never bypass a failed check. Installation is also gated on zero active turns/jobs/approvals/CU leases and, on Ad-hoc bundles, macOS may hold the relaunched version at Gatekeeper approval (backup is kept until launch health is confirmed).
 
 ## App Icon did not change in Finder or Launchpad
 
@@ -72,10 +72,10 @@ Language: **English** · [فارسی](fa/troubleshooting.md) · Back to [README]
 
 ## Known limitations summary (truthful scope)
 
-- macOS **Apple Silicon (arm64)** only; no Intel/Windows/Linux builds.
+- macOS **Apple Silicon (`arm64`)** is fully verified; **Intel (`x64`)** DMG/ZIP builds exist and are structurally verified (`lipo`, codesign, arch checks) but native Intel execution has not been tested on Intel hardware yet. Windows and Linux builds are future roadmap items only.
 - Trusted-local execution (not an OS sandbox).
 - SQLite chat/settings data unencrypted at rest (MCP secrets encrypted via Keychain `safeStorage`); enable FileVault.
 - Background execution only while Mac is awake; sleep pauses engine processes and missed routines follow missed-run policy.
-- Auto-update install on macOS requires Apple Developer ID signed + notarized builds and a public release feed (or separate private provider auth design); unsigned dev builds only support check/download + manual DMG fallback.
+- Guided in-app update works with **Ad-hoc signed** builds via `Open Anyway` (with launch-health check and backup retention); it requires a public GitHub Release feed and never disables Gatekeeper. Homebrew-managed installs update via `brew upgrade --cask mohammad-alipour/tap/kimia`.
 - Computer Use physical input requires manual TCC grants; browser content is untrusted and browser actions remain approval-gated.
 - Context usage header metric (`ENG-06`) and full screen-action teaching UX (`AUT-04`) are partial per `IMPLEMENTATION_STATUS.md`; OS sandbox (`SEC-03`) and remote runner (`REM-01..03`) are not implemented.

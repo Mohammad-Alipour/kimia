@@ -27,7 +27,7 @@ Kimia یک فضای کاری دسکتاپ محلی (local-first) برای مک �
 
 ## تصاویر واقعی رابط کاربری (با دادهٔ دمو)
 
-این تصاویر از UI واقعی برنامه در یک محیط دمو ایزوله و با **داده‌های کاملاً ساختگی و پاسخ‌دهندهٔ آزمایشی (demo fixture)** گرفته شده‌اند؛ هیچ کلید API، ایمیل، مسیر خصوصی یا حساب حقیقی در آن‌ها دیده نمی‌شود.
+تصاویر اصلی رابط کاربری از UI واقعی برنامه در یک محیط دمو ایزوله و با **داده‌های کاملاً ساختگی و پاسخ‌دهندهٔ آزمایشی (demo fixture)** گرفته شده‌اند؛ هیچ کلید API، ایمیل، مسیر خصوصی یا حساب حقیقی در آن‌ها دیده نمی‌شود. تصویر بخش **Settings → About / Updates** مستقیماً از بستهٔ واقعی نصب‌شده با Homebrew (`0.3.0`) پس از یک بررسی زندهٔ آپدیت از GitHub گرفته شده است.
 
 ![محیط کار کاری Kimia در تم تیره](docs/media/demo-chat-dark.png)
 
@@ -40,12 +40,12 @@ Kimia یک فضای کاری دسکتاپ محلی (local-first) برای مک �
 
 - نسخهٔ `0.3.0` با نام `Kimia.app` داخل `Kimia-<version>-arm64.dmg` و `Kimia-<version>-x64.dmg` (به‌همراه فایل‌های `.zip` مخصوص به‌روزرسانی درون‌برنامه) ساخته می‌شود و با امضای رایگان **Ad-hoc** امضا می‌شود — **نیازی به خرید حساب Apple Developer ID و Notarization نیست**.
 - صحت آپدیت با **امضای دیجیتال Ed25519 روی مانیفست انتشار (`kimia-release.json` و فایل `.sig`)** با کلید عمومی جاسازی‌شده درون برنامه و هش **SHA-256** فایل‌ها تضمین می‌شود. جزئیات در [راهنمای انتشار و به‌روزرسانی](docs/guides/fa/release-update.md).
-- **هنوز هیچ Release عمومی منتشر نشده و مخزن هنوز Private است.** خروجی گردش‌کار انتشار به‌صورت پیش‌فرض **Draft Release** است و انتشار نهایی فقط با تأیید صریح مالک انجام می‌شود. تصویر badgeها و بررسی آپدیت ناشناس GitHub پس از Public شدن مخزن برای عموم فعال می‌شوند.
+- **نسخهٔ رسمی `0.3.0` به‌صورت عمومی منتشر شده است** و در [GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases) در دسترس است و بررسی آپدیت ناشناس درون برنامه فعال کار می‌کند. خروجی گردش‌کار انتشار برای نسخه‌های بعدی به‌صورت پیش‌فرض **Draft Release** ساخته می‌شود و انتشار نهایی فقط با تأیید صریح مالک انجام می‌شود.
 - **مجوز نرم‌افزار:** تحت مجوز متن‌باز **Apache License 2.0** (`LICENSE` و `NOTICE`) منتشر می‌شود، با حفظ حقوق علامت تجاری نام و لوگوی Kimia برای مالک (طبق بند ۶ مجوز).
 
 ### دانلود و راستی‌آزمایی فایل DMG
 
-پس از انتشار عمومی Release، فایل DMG مناسب تراشهٔ مک خود را از **[GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases)** دانلود کنید:
+فایل DMG مناسب تراشهٔ مک خود را از **[GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases)** دانلود کنید:
 </div>
 
 ```bash
@@ -80,19 +80,31 @@ kimi login
 
 ## نصب و شروع سریع
 
-### روش اول — نصب از فایل DMG (پس از انتشار رسمی)
+### روش اول — نصب از فایل DMG رسمی
 
-1. فایل `Kimia-<version>-arm64.dmg` را باز کنید و **`Kimia.app`** را به پوشهٔ **`Applications`** بکشید.
-2. برنامه را اجرا کنید. در نسخهٔ امضاشده و Notarizeشده، Gatekeeper به‌طور طبیعی آن را تأیید می‌کند. اگر macOS نسخه را unsigned تشخیص داد، **Gatekeeper را غیرفعال نکنید**؛ از نسخهٔ امضاشده استفاده کنید یا برای استفادهٔ شخصی از سورس بسازید.
+1. فایل DMG مناسب معماری مک (`Kimia-0.3.0-arm64.dmg` برای Apple Silicon و `Kimia-0.3.0-x64.dmg` برای Intel) را باز کنید و **`Kimia.app`** را به پوشهٔ **`Applications`** بکشید.
+2. یک بار برنامه را اجرا کنید؛ بسته‌ها Ad-hoc امضا و بدون Notarization هستند. اگر پیام عدم تأیید امنیتی ظاهر شد روی **Done** بزنید و از مسیر **System Settings → Privacy & Security → Open Anyway** اجازهٔ اجرا بدهید (**Gatekeeper را هرگز غیرفعال نکنید**).
 3. وارد **Settings → Engine** شوید و مطمئن شوید Kimi Code CLI شناسایی شده و وارد حساب است (یا دکمهٔ **Sign in with official Kimi** را بزنید).
 4. یک پوشهٔ پروژه انتخاب یا بسازید، یک Bot بسازید و شروع به گفتگو کنید.
+
+### نصب با Homebrew (تپ رسمی فعال و تست‌شده)
+
+تپ رسمی [mohammad-alipour/tap](https://github.com/Mohammad-Alipour/homebrew-tap) به‌صورت عمومی فعال است:
+
+```bash
+brew install --cask mohammad-alipour/tap/kimia
+# ارتقای نسخه‌های نصب‌شده با Homebrew:
+brew upgrade --cask mohammad-alipour/tap/kimia
+```
+
+Homebrew روی بسته ویژگی `quarantine` قرار می‌دهد؛ در اولین اجرا همان مسیر استاندارد **Open Anyway** را دنبال کنید. خود برنامه نصب Homebrew را شناسایی کرده و نصب درون‌برنامه را در آن غیرفعال می‌کند تا با Homebrew تداخلی نداشته باشد.
 
 ### روش دوم — ساخت و اجرا از سورس روی Apple Silicon
 </div>
 
 ```bash
 git clone https://github.com/Mohammad-Alipour/kimia.git
-cd kimi-bot
+cd kimia
 npm ci --no-audit --no-fund
 
 # در npm 11 اسکریپت‌های postinstall به‌صورت پیش‌فرض اجرا نمی‌شوند:

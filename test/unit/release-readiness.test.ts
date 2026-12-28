@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   AppSettingsSchema,
@@ -120,5 +122,19 @@ describe('Kimia rebrand, App Icon and Auto Update pure policy', () => {
     expect(notes).toContain('خلاصه فارسی');
     expect(notes).toContain('Kimia-0.2.0-arm64.dmg');
     expect(notes).toContain('kimia-release.json');
+    expect(notes).toContain('Installation on macOS (without an Apple Developer ID)');
+    expect(notes).toContain('Open Anyway');
+    expect(notes).toContain('brew install --cask mohammad-alipour/tap/kimia');
+    expect(notes).not.toContain('spctl --master-disable');
+  });
+
+  it('Release notes generator includes clean installation guide and changelog section for 0.3.1', () => {
+    const changelog = fs.readFileSync(path.resolve(__dirname, '../../CHANGELOG.md'), 'utf8');
+    const notes = buildReleaseNotes('0.3.1', changelog);
+    expect(notes).toContain('# Kimia 0.3.1');
+    expect(notes).toContain('Homebrew Cask generator formatting');
+    expect(notes).toContain('Installation on macOS (without an Apple Developer ID)');
+    expect(notes).toContain('brew install --cask mohammad-alipour/tap/kimia');
+    expect(notes).not.toContain('UNLICENSED');
   });
 });
