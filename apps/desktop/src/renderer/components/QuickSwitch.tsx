@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from './common.js';
 import { useApp } from '../store.js';
+import { te } from '../locales-extra.js';
 
 interface Item {
   id: string;
@@ -23,6 +24,7 @@ export function QuickSwitch(): React.ReactElement {
     openConversation,
     openDirectWithAgent,
     setSelectedTaskId,
+    lang,
   } = useApp();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
@@ -38,24 +40,25 @@ export function QuickSwitch(): React.ReactElement {
 
   const items: Item[] = useMemo(() => {
     if (!quickSwitchOpen) return [];
+    const viewSub = te('viewCategoryLabel', lang);
     const list: Item[] = [
-      { id: 'v-tasks', label: 'Go to Tasks', sub: 'View', run: () => navigate('tasks') },
-      { id: 'v-approvals', label: 'Go to Approvals', sub: 'View', run: () => navigate('approvals') },
-      { id: 'v-routines', label: 'Go to Routines', sub: 'View', run: () => navigate('routines') },
-      { id: 'v-memory', label: 'Go to Memory', sub: 'View', run: () => navigate('memory') },
-      { id: 'v-browser', label: 'Go to Browser', sub: 'View', run: () => navigate('browser') },
-      { id: 'v-terminal', label: 'Go to Terminal', sub: 'View', run: () => navigate('terminal') },
-      { id: 'v-tools', label: 'Go to Skills & MCP', sub: 'View', run: () => navigate('tools') },
-      { id: 'v-settings', label: 'Go to Settings', sub: 'View', run: () => navigate('settings') },
+      { id: 'v-tasks', label: te('goToTasksItem', lang), sub: viewSub, run: () => navigate('tasks') },
+      { id: 'v-approvals', label: te('goToApprovalsItem', lang), sub: viewSub, run: () => navigate('approvals') },
+      { id: 'v-routines', label: te('goToRoutinesItem', lang), sub: viewSub, run: () => navigate('routines') },
+      { id: 'v-memory', label: te('goToMemoryItem', lang), sub: viewSub, run: () => navigate('memory') },
+      { id: 'v-browser', label: te('goToBrowserItem', lang), sub: viewSub, run: () => navigate('browser') },
+      { id: 'v-terminal', label: te('goToTerminalItem', lang), sub: viewSub, run: () => navigate('terminal') },
+      { id: 'v-tools', label: te('goToToolsItem', lang), sub: viewSub, run: () => navigate('tools') },
+      { id: 'v-settings', label: te('goToSettingsItem', lang), sub: viewSub, run: () => navigate('settings') },
     ];
-    for (const a of agents) list.push({ id: `a-${a.id}`, label: a.name, sub: `Teammate · ${a.role}`, run: () => void openDirectWithAgent(a.id) });
-    for (const c of conversations) if (c.kind !== 'task') list.push({ id: `c-${c.id}`, label: c.title, sub: `Conversation · ${c.kind}`, run: () => openConversation(c.id) });
-    for (const t of tasks.slice(0, 60)) list.push({ id: `t-${t.id}`, label: t.brief.slice(0, 80), sub: `Task · ${t.status}`, run: () => { setSelectedTaskId(t.id); navigate('tasks'); } });
-    for (const p of projects) list.push({ id: `p-${p.id}`, label: `Switch project: ${p.name}`, sub: 'Workspace', run: () => selectProject(p.id) });
+    for (const a of agents) list.push({ id: `a-${a.id}`, label: a.name, sub: `${te('teammateCategoryLabel', lang)} · ${a.role}`, run: () => void openDirectWithAgent(a.id) });
+    for (const c of conversations) if (c.kind !== 'task') list.push({ id: `c-${c.id}`, label: c.title, sub: `${te('conversationCategoryLabel', lang)} · ${c.kind}`, run: () => openConversation(c.id) });
+    for (const taskItem of tasks.slice(0, 60)) list.push({ id: `t-${taskItem.id}`, label: taskItem.brief.slice(0, 80), sub: `${te('taskCategoryLabel', lang)} · ${taskItem.status}`, run: () => { setSelectedTaskId(taskItem.id); navigate('tasks'); } });
+    for (const p of projects) list.push({ id: `p-${p.id}`, label: te('switchProjectItem', lang, { name: p.name }), sub: te('workspaceCategoryLabel', lang), run: () => selectProject(p.id) });
     void projectId;
     const q = query.trim().toLowerCase();
     return (q ? list.filter((i) => i.label.toLowerCase().includes(q) || i.sub.toLowerCase().includes(q)) : list).slice(0, 40);
-  }, [agents, conversations, navigate, openConversation, openDirectWithAgent, projectId, projects, quickSwitchOpen, query, selectProject, setSelectedTaskId, tasks]);
+  }, [agents, conversations, lang, navigate, openConversation, openDirectWithAgent, projectId, projects, quickSwitchOpen, query, selectProject, setSelectedTaskId, tasks]);
 
   if (!quickSwitchOpen) return <></>;
 
@@ -65,7 +68,7 @@ export function QuickSwitch(): React.ReactElement {
   };
 
   return (
-    <Modal title="Quick Switch (⌘K)" onClose={() => setQuickSwitchOpen(false)} testId="quick-switch-modal">
+    <Modal title={te('quickSwitchTitle', lang)} onClose={() => setQuickSwitchOpen(false)} testId="quick-switch-modal">
       <input
         ref={inputRef}
         className="input"
@@ -86,17 +89,17 @@ export function QuickSwitch(): React.ReactElement {
             exec(items[index]);
           }
         }}
-        placeholder="Search agents, conversations, tasks, views…"
+        placeholder={te('quickSwitchPh', lang)}
         data-testid="quick-switch-input"
       />
-      <div style={{ maxHeight: 340, overflowY: 'auto', marginTop: 10 }}>
+      <div className="quick-switch-list">
         {items.map((it, i) => (
-          <button key={it.id} className={`nav-item ${i === index ? 'active' : ''}`} style={{ width: '100%', margin: '1px 0' }} onClick={() => exec(it)} onMouseEnter={() => setIndex(i)}>
-            <span className="nav-item-label">{it.label}</span>
-            <span className="small muted">{it.sub}</span>
+          <button type="button" key={it.id} className={`nav-item ${i === index ? 'active' : ''}`} style={{ width: '100%', margin: '1px 0' }} onClick={() => exec(it)} onMouseEnter={() => setIndex(i)}>
+            <span className="nav-item-label" dir="auto">{it.label}</span>
+            <span className="small muted" dir="auto">{it.sub}</span>
           </button>
         ))}
-        {items.length === 0 && <div className="small muted" style={{ padding: 10 }}>No matches</div>}
+        {items.length === 0 && <div className="small muted quick-switch-empty">{te('noMatchesText', lang)}</div>}
       </div>
     </Modal>
   );

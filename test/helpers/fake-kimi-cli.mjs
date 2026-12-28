@@ -273,6 +273,12 @@ async function handlePrompt(msg) {
     return;
   }
 
+  if (userText.includes('CODE_BLOCK_DEMO')) {
+    textChunks(sessionId, '```bash\nnpm run lint && npm run test:e2e\nshasum -a 256 -c SHA256SUMS.txt --ignore-missing\n```', msgId);
+    respond(msg.id, { stopReason: 'end_turn' });
+    return;
+  }
+
   if (userText.includes('STEER_TEST')) {
     let n = 0;
     const timer = setInterval(() => {

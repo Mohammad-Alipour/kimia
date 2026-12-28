@@ -15,6 +15,7 @@ import type {
   Artifact,
 } from './types.js';
 import { api } from './api.js';
+import { makeT, type LanguageCode, type TranslateFn } from './i18n.js';
 
 export type ViewKey = 'chat' | 'tasks' | 'approvals' | 'routines' | 'memory' | 'browser' | 'terminal' | 'tools' | 'cu' | 'settings';
 export type DetailPanelKind = 'computer' | 'profile' | 'plugins' | null;
@@ -34,6 +35,9 @@ interface AppContextValue {
   routines: Routine[];
   engineStatus: EngineStatus | null;
   settings: AppSettings;
+  lang: LanguageCode;
+  t: TranslateFn;
+  sidebarCollapsed: boolean;
   appState: Record<string, any> | null;
   securityState: { emergencyStopped: boolean; activeRuns: number; pendingApprovals: number; isolationDisclosure: string } | null;
   activeView: ViewKey;
@@ -61,6 +65,7 @@ interface AppContextValue {
   openDirectWithAgent(agentId: string): Promise<void>;
   setPanel(p: DetailPanelKind): void;
   togglePanel(p: Exclude<DetailPanelKind, null>): void;
+  toggleSidebar(): void;
   setProfileTab(t: string): void;
   refreshArtifacts(): Promise<void>;
   setInspectorOpen(open: boolean): void;
@@ -123,6 +128,16 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('kb.sidebarCollapsed.v1') === '1'; } catch { return false; }
+  });
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('kb.sidebarCollapsed.v1', next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
   const [appState, setAppState] = useState<Record<string, any> | null>(null);
   const [securityState, setSecurityState] = useState<AppContextValue['securityState']>(null);
   const [activeView, setActiveView] = useState<ViewKey>('chat');
@@ -511,7 +526,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
     const unsubMenu = window.kimiBot.onMenu((action) => {
       setMenuAction({ action, at: Date.now() });
-      if (action === 'open-settings') navigate('settings');
+      if (action === 'toggle-sidebar') toggleSidebar();
+      else if (action === 'open-settings') navigate('settings');
       else if (action === 'new-bot') setAgentModal({ open: true, agent: null });
       else if (action === 'new-group') window.dispatchEvent(new CustomEvent('kb:internal-menu', { detail: 'new-group' }));
       else if (action === 'open-about' || action === 'open-updates') {
@@ -541,7 +557,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       clearInterval(interval);
       if (flushTimer.current) clearTimeout(flushTimer.current);
     };
-  }, [navigate, refreshAppState, refreshApprovals, refreshEngine, refreshTasks, reloadActiveConversation]);
+  }, [navigate, refreshAppState, refreshApprovals, refreshEngine, refreshTasks, reloadActiveConversation, toggleSidebar]);
 
   // Apply theme & reduced motion on document root
   useEffect(() => {
@@ -549,7 +565,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const applyTheme = () => {
       const theme = settings.theme === 'system' ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : settings.theme;
       root.setAttribute('data-theme', theme);
-      root.setAttribute('dir', settings.language === 'fa' ? 'rtl' : 'ltr');
+      root.setAttribute('dir', 'ltr');
       root.setAttribute('lang', settings.language === 'fa' ? 'fa' : 'en');
     };
     applyTheme();
@@ -576,6 +592,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, [quickSwitchOpen]);
 
   const project = useMemo(() => projects.find((p) => p.id === projectId) ?? null, [projects, projectId]);
+  const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
+  const t = useMemo(() => makeT(lang), [lang]);
 
   const value: AppContextValue = {
     booted,
@@ -592,6 +610,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     routines,
     engineStatus,
     settings,
+    lang,
+    t,
+    sidebarCollapsed,
     appState,
     securityState,
     activeView,
@@ -618,6 +639,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     openDirectWithAgent,
     setPanel,
     togglePanel,
+    toggleSidebar,
     setProfileTab,
     refreshArtifacts,
     setInspectorOpen,

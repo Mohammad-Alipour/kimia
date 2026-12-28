@@ -4,8 +4,10 @@ import type { BrowserTabInfo } from '@kimi-bot/protocol';
 import { api } from '../api.js';
 import { Badge, Modal } from '../components/common.js';
 import { useApp } from '../store.js';
+import { bi } from '../i18n.js';
 
 export function BrowserView(): React.ReactElement {
+  const __lang = useApp().lang;
   const { projectId, browserTabs, activeView, showToast } = useApp();
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [urlInput, setUrlInput] = useState('');
@@ -128,24 +130,24 @@ export function BrowserView(): React.ReactElement {
               </button>
             </div>
           ))}
-          <button className="btn btn-sm" disabled={!projectId} onClick={() => void openTab()} title="Open new browser tab" data-testid="browser-new-tab-btn">
+          <button className="btn btn-sm" disabled={!projectId} onClick={() => void openTab()} title={bi(__lang, 'Open new browser tab', 'باز کردن تب جدید مرورگر')} data-testid="browser-new-tab-btn">
             <Plus size={13} /> Tab
           </button>
         </div>
 
         <div className="row" style={{ gap: 6 }}>
-          <button className="icon-btn" disabled={!current} onClick={() => current && void api('browserHistoryNav', { tabId: current.id, direction: 'back' })} aria-label="Back">
+          <button className="icon-btn" disabled={!current} onClick={() => current && void api('browserHistoryNav', { tabId: current.id, direction: 'back' })} aria-label={bi(__lang, 'Back', 'قبلی')}>
             <ArrowLeft size={15} />
           </button>
-          <button className="icon-btn" disabled={!current} onClick={() => current && void api('browserHistoryNav', { tabId: current.id, direction: 'forward' })} aria-label="Forward">
+          <button className="icon-btn" disabled={!current} onClick={() => current && void api('browserHistoryNav', { tabId: current.id, direction: 'forward' })} aria-label={bi(__lang, 'Forward', 'بعدی')}>
             <ArrowRight size={15} />
           </button>
-          <button className="icon-btn" disabled={!current} onClick={() => current && void api('browserHistoryNav', { tabId: current.id, direction: 'reload' })} aria-label="Reload">
+          <button className="icon-btn" disabled={!current} onClick={() => current && void api('browserHistoryNav', { tabId: current.id, direction: 'reload' })} aria-label={bi(__lang, 'Reload', 'بارگذاری مجدد')}>
             <RotateCw size={14} />
           </button>
           <div className="row grow" style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 10px' }}>
             <Lock size={12} className="muted" />
-            <input ref={urlInputRef} className="grow" style={{ border: 'none', background: 'transparent', outline: 'none', padding: '6px 8px' }} value={urlInput} onChange={(e) => setUrlInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void navigate()} placeholder="https://…" data-testid="browser-url-input" />
+            <input ref={urlInputRef} className="grow" style={{ border: 'none', background: 'transparent', outline: 'none', padding: '6px 8px' }} value={urlInput} onChange={(e) => setUrlInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void navigate()} placeholder={bi(__lang, 'https://…', 'https://…')} data-testid="browser-url-input" />
           </div>
           <button className="btn btn-sm btn-primary" data-testid="browser-go-btn" disabled={!current} onClick={() => void navigate()}>
             Go
@@ -156,14 +158,14 @@ export function BrowserView(): React.ReactElement {
               <UserCheck size={12} /> Take over
             </button>
           ) : current ? (
-            <button className="btn btn-sm" onClick={() => void api('browserReleaseLease', { tabId: current.id })} data-testid="browser-release-btn" title="Release lease so an agent with browser scope may act on this tab">
+            <button className="btn btn-sm" onClick={() => void api('browserReleaseLease', { tabId: current.id })} data-testid="browser-release-btn" title={bi(__lang, 'Release lease so an agent with browser scope may act on this tab', 'آزادسازی lease تا ایجنت مجاز مرورگر بتواند در این تب عمل کند')}>
               <ShieldCheck size={12} /> Release to agent
             </button>
           ) : null}
 
           <button
             className="icon-btn"
-            title="Screenshot tab"
+            title={bi(__lang, 'Screenshot tab', 'گرفتن تصویر از تب')}
             disabled={!current}
             onClick={async () => {
               if (!current) return;
@@ -175,7 +177,7 @@ export function BrowserView(): React.ReactElement {
           </button>
 
           {!recording ? (
-            <button className="btn btn-sm" disabled={!current} title="Record redacted clicks & non-password inputs" onClick={async () => { const id = await ensureActiveSelected(); if (id) { await api('browserWorkflowStart', { tabId: id }); setRecording(true); } }}>
+            <button className="btn btn-sm" disabled={!current} title={bi(__lang, 'Record redacted clicks & non-password inputs', 'ضبط کلیک\u200cها و ورودی\u200cهای غیررمز (بدون رمز عبور)')} onClick={async () => { const id = await ensureActiveSelected(); if (id) { await api('browserWorkflowStart', { tabId: id }); setRecording(true); } }}>
               <CircleDot size={13} style={{ color: 'var(--danger)' }} /> Record
             </button>
           ) : (
@@ -201,7 +203,7 @@ export function BrowserView(): React.ReactElement {
             {showHistory && (
               <div className="card" style={{ position: 'absolute', right: 0, top: 34, width: 340, maxHeight: 340, overflowY: 'auto', zIndex: 150, boxShadow: 'var(--shadow)' }}>
                 <div className="row space-between mb-8">
-                  <strong className="small">Recent page visits</strong>
+                  <strong className="small">{bi(__lang, 'Recent page visits', 'بازدیدهای اخیر صفحه')}</strong>
                   <button className="icon-btn" onClick={() => setShowHistory(false)}>
                     ✕
                   </button>
@@ -211,7 +213,7 @@ export function BrowserView(): React.ReactElement {
                     <span className="truncate small">{h.title || h.url}</span>
                   </button>
                 ))}
-                {historyItems.length === 0 && <div className="small muted">No history yet</div>}
+                {historyItems.length === 0 && <div className="small muted">{bi(__lang, 'No history yet', 'هنوز تاریخچه\u200cای نیست')}</div>}
               </div>
             )}
           </div>
@@ -230,7 +232,7 @@ export function BrowserView(): React.ReactElement {
       <div style={{ flex: 1, position: 'relative', background: '#1a262e', minHeight: 0 }} ref={placeholderRef}>
         {!current && (
           <div className="empty-state" style={{ height: '100%' }}>
-            <div style={{ fontWeight: 600, color: 'var(--text)' }}>No browser tabs open</div>
+            <div style={{ fontWeight: 600, color: 'var(--text)' }}>{bi(__lang, 'No browser tabs open', 'تبی در مرورگر باز نیست')}</div>
             <p className="small muted" style={{ maxWidth: 480 }}>
               Open a sandboxed Chromium tab. Pages cannot access Kimia IPC or your credentials. Give agents browser access only after enabling Browser scope on an agent and releasing a tab lease.
             </p>
@@ -270,7 +272,7 @@ export function BrowserView(): React.ReactElement {
             {JSON.stringify(recordedSteps, null, 2)}
           </pre>
           <div className="form-grid mt-8">
-            <input className="input" value={skillName} onChange={(e) => setSkillName(e.target.value)} placeholder="Skill name" />
+            <input className="input" value={skillName} onChange={(e) => setSkillName(e.target.value)} placeholder={bi(__lang, 'Skill name', 'نام اسکیل')} />
             <input className="input" value={skillDesc} onChange={(e) => setSkillDesc(e.target.value)} placeholder="Description" />
           </div>
         </Modal>

@@ -848,12 +848,12 @@ try {
 
     await page.click('[data-testid="app-icon-system"]');
     await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'light'; });
-    await page.waitForFunction(() => document.querySelector('[data-testid="app-icon-effective"]')?.textContent?.includes('light'));
+    await page.waitForFunction(() => document.querySelector('[data-testid="app-icon-effective"]')?.getAttribute('data-effective') === 'light');
     iconState = await invoke('appIconGetState');
     assert(iconState.effective === 'light', 'System mode followed light appearance');
 
     await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'dark'; });
-    await page.waitForFunction(() => document.querySelector('[data-testid="app-icon-effective"]')?.textContent?.includes('dark'));
+    await page.waitForFunction(() => document.querySelector('[data-testid="app-icon-effective"]')?.getAttribute('data-effective') === 'dark');
     assert((await invoke('appIconGetState')).effective === 'dark', 'System mode followed dark appearance');
 
     await page.click('[data-testid="app-icon-light"]');
@@ -909,23 +909,25 @@ try {
     assert((await page.locator('[data-testid="app-shell"]').count()) === 1, 'app never quit during blocked install check');
   });
 
-  await step('30 Persian language and full RTL layout with Dark and Light themes (minimum 1024px width without overflow) plus English LTR restoration', async () => {
+  await step('30 Persian language with LTR shell layout preserved (sidebar on left, no overflow) in Dark and Light themes plus English restoration', async () => {
     await closeOverlays();
     await openAccountNav('open-settings-item', 'overlay-settings');
     await invoke('settingsUpdate', { patch: { language: 'fa', theme: 'dark' } });
     await page.click('.tab-btn:has-text("درباره و آپدیت")');
     await page.waitForTimeout(400);
     const darkRtl = await page.evaluate(() => ({ dir: document.documentElement.getAttribute('dir'), lang: document.documentElement.getAttribute('lang') }));
-    assert(darkRtl.dir === 'rtl' && darkRtl.lang === 'fa', `RTL attributes applied: ${JSON.stringify(darkRtl)}`);
+    assert(darkRtl.dir === 'ltr' && darkRtl.lang === 'fa', `Persian language active with LTR shell layout preserved (owner preference): ${JSON.stringify(darkRtl)}`);
     assert((await page.locator('[data-testid="updates-check-btn"]').innerText()).includes('بررسی'), 'Persian button label rendered');
     await page.screenshot({ path: path.join(evidenceDir, 'ui-14-fa-rtl-dark.png') });
 
     await invoke('settingsUpdate', { patch: { theme: 'light' } });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 720));
     await page.waitForTimeout(500);
-    const layout = await page.evaluate(() => ({ dir: document.documentElement.getAttribute('dir'), theme: document.documentElement.getAttribute('data-theme'), scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth }));
-    assert(layout.dir === 'rtl' && layout.theme === 'light', `RTL + light theme active: ${JSON.stringify(layout)}`);
-    assert(layout.scrollW <= layout.innerW + 2, `no horizontal overflow in RTL light 1024px: ${JSON.stringify(layout)}`);
+    const layout = await page.evaluate(() => ({ dir: document.documentElement.getAttribute('dir'), lang: document.documentElement.getAttribute('lang'), theme: document.documentElement.getAttribute('data-theme'), scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth }));
+    assert(layout.dir === 'ltr' && layout.lang === 'fa' && layout.theme === 'light', `Persian + light theme with LTR shell active: ${JSON.stringify(layout)}`);
+    assert(layout.scrollW <= layout.innerW + 2, `no horizontal overflow in Persian light 1024px: ${JSON.stringify(layout)}`);
+    const geom = await page.evaluate(() => ({ side: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left ?? -1, main: document.querySelector('.kb-main')?.getBoundingClientRect().left ?? -1 }));
+    assert(geom.side === 0 && geom.side < geom.main, `sidebar remains on the left in Persian mode: ${JSON.stringify(geom)}`);
     await page.screenshot({ path: path.join(evidenceDir, 'ui-15-fa-rtl-light-1024.png') });
 
     await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
@@ -935,8 +937,203 @@ try {
     await closeOverlays();
   });
 
+  await step('31 Sidebar collapse and expand via header toggle, native menu command and persistence', async () => {
+    await closeOverlays();
+    await page.waitForSelector('[data-testid="sidebar-toggle-btn"]');
+    if (await page.locator('[data-testid="sidebar"]').isVisible().catch(() => false)) {
+      await page.click('[data-testid="sidebar-toggle-btn"]');
+      await page.waitForTimeout(150);
+    }
+    assert((await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed'), 'app has sidebar-collapsed class after toggle');
+    assert(!(await page.locator('[data-testid="sidebar"]').isVisible()), 'sidebar hidden when collapsed');
+
+    // Reopen via native View menu item click (exercises buildAppMenu Toggle Sidebar action)
+    await app.evaluate(({ Menu }) => {
+      const menu = Menu.getApplicationMenu();
+      for (const top of menu.items) {
+        if (top.label === 'View' && top.submenu) {
+          const item = top.submenu.items.find((i) => i.label === 'Toggle Sidebar');
+          if (item) item.click();
+        }
+      }
+    });
+    await page.waitForTimeout(250);
+    assert(await page.locator('[data-testid="sidebar"]').isVisible(), 'sidebar visible after native menu Toggle Sidebar command');
+    assert(!(await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed'), 'collapsed class removed via native menu');
+
+    // Collapse and reload -> persisted in localStorage; then expand back cleanly
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.reload();
+    await page.waitForSelector('[data-testid="app-shell"]');
+    await page.waitForTimeout(600);
+    assert(!(await page.locator('[data-testid="sidebar"]').isVisible()), 'sidebar collapsed state persisted across reload');
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForTimeout(200);
+    assert(await page.locator('[data-testid="sidebar"]').isVisible(), 'sidebar re-expanded after persistence check');
+  });
+
+  await step('32 Full Persian localization, Vazirmatn font loaded, LTR shell preserved, instant switch without reload and native menu localization', async () => {
+    await closeOverlays();
+    await openAccountNav('open-settings-item', 'overlay-settings');
+    await page.locator('[data-testid="settings-view"] .tab-btn').nth(1).click();
+    await page.selectOption('[data-testid="language-select"]', 'fa');
+    await page.waitForTimeout(700);
+
+    const faState = await page.evaluate(async () => {
+      await document.fonts.load('13px Vazirmatn');
+      const bodyStyle = getComputedStyle(document.body);
+      return {
+        dir: document.documentElement.getAttribute('dir'),
+        lang: document.documentElement.getAttribute('lang'),
+        font: bodyStyle.fontFamily,
+        vazirmatnLoaded: document.fonts.check('13px Vazirmatn'),
+        searchPlaceholder: document.querySelector('[data-testid="sidebar-search"]')?.getAttribute('placeholder'),
+        overlayTitle: document.querySelector('[data-testid="overlay-settings"] .kb-overlay-title')?.textContent,
+        innerHeaderCount: document.querySelectorAll('[data-testid="settings-view"] .view-header').length,
+      };
+    });
+    assert(faState.dir === 'ltr' && faState.lang === 'fa', `instant Persian lang with LTR layout preserved without reload: ${JSON.stringify(faState)}`);
+    const posFa = await page.evaluate(() => ({ side: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left ?? -1, main: document.querySelector('.kb-main')?.getBoundingClientRect().left ?? -1 }));
+    assert(posFa.side === 0 && posFa.side < posFa.main, `sidebar stays on left side in Persian: ${JSON.stringify(posFa)}`);
+    assert(faState.font.includes('Vazirmatn') && faState.vazirmatnLoaded, `Vazirmatn font applied and loaded: ${faState.font}`);
+    assert(faState.searchPlaceholder === 'جستجو', `sidebar search localized to Persian: ${faState.searchPlaceholder}`);
+    assert(faState.overlayTitle === 'تنظیمات', `overlay title localized once: ${faState.overlayTitle}`);
+    assert(faState.innerHeaderCount === 0, 'duplicate inner settings header removed');
+
+    const nativeMenuLabelsFa = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map((i) => i.label));
+    assert(nativeMenuLabelsFa.includes('نما'), `native macOS menu labels switched to Persian: ${JSON.stringify(nativeMenuLabelsFa)}`);
+    await page.screenshot({ path: path.join(evidenceDir, 'ui-16-v04-fa-settings-instant.png') });
+
+    // Back to chat and verify chrome Persian labels & LTR code direction
+    await closeOverlays();
+    await page.locator('[data-testid="roster-entry"]').first().click().catch(() => undefined);
+    await page.waitForTimeout(600);
+    const chromeText = await page.locator('body').innerText();
+    assert(chromeText.includes('افزونه‌ها') || chromeText.includes('آمادهٔ اولین پیام شما'), 'sidebar chrome labels translated to Persian');
+    const codeDirs = await page.evaluate(() => Array.from(document.querySelectorAll('.kb-bubble pre, .pre-box')).slice(0, 5).map((el) => ({ dir: getComputedStyle(el).direction })));
+    assert(codeDirs.every((c) => c.dir === 'ltr'), `code/pre blocks forced LTR in RTL: ${JSON.stringify(codeDirs)}`);
+    if (await page.locator('[data-testid="composer-input"]').count()) {
+      await page.locator('[data-testid="composer-input"]').fill('');
+      await page.waitForTimeout(150);
+    }
+    const composerFaStyle = await page.evaluate(() => {
+      const ta = document.querySelector('[data-testid="composer-input"]');
+      if (!ta) return null;
+      const cs = getComputedStyle(ta);
+      return { direction: cs.direction, textAlign: cs.textAlign };
+    });
+    assert(composerFaStyle?.direction === 'rtl' && composerFaStyle?.textAlign === 'right', `Persian composer placeholder right-aligned RTL: ${JSON.stringify(composerFaStyle)}`);
+
+    // Code block regression: commands must be LTR left-aligned on the left in every language/theme, Copy button never overlaps code
+    await page.locator('[data-testid="composer-input"]').fill('CODE_BLOCK_DEMO');
+    await page.locator('[data-testid="composer-input"]').press('Enter');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.code-wrap pre')).some((el) => el.textContent?.includes('shasum -a 256')), null, { timeout: 15000 });
+    await page.waitForTimeout(500);
+    const checkCodeBlock = () => {
+      const wraps = Array.from(document.querySelectorAll('.code-wrap')).filter((w) => w.querySelector('pre')?.textContent?.includes('shasum -a 256'));
+      return wraps.map((wrap) => {
+        const bar = wrap.querySelector('.code-bar');
+        const pre = wrap.querySelector('pre');
+        const btn = wrap.querySelector('.code-copy-btn');
+        const codeEl = pre.querySelector('code');
+        const wr = wrap.getBoundingClientRect();
+        const br = bar.getBoundingClientRect();
+        const pr = pre.getBoundingClientRect();
+        const cr = codeEl.getBoundingClientRect();
+        const btr = btn.getBoundingClientRect();
+        const pcs = getComputedStyle(pre);
+        const padLeft = parseFloat(pcs.paddingLeft) || 0;
+        const lineLeft = cr.left;
+        return {
+          dir: pcs.direction,
+          align: pcs.textAlign,
+          wrapLeft: Math.round(wr.left),
+          lineLeft: Math.round(lineLeft),
+          preLeft: Math.round(pr.left + padLeft),
+          preRight: Math.round(pr.right),
+          barBottom: Math.round(br.bottom),
+          preTop: Math.round(pr.top),
+          btnBottom: Math.round(btr.bottom),
+          btnRightInsideBar: btr.right <= br.right + 1,
+        };
+      });
+    };
+    const faBlocks = await page.evaluate(checkCodeBlock);
+    assert(faBlocks.length >= 1, 'CODE_BLOCK_DEMO rendered at least one code block');
+    for (const b of faBlocks) {
+      assert(b.dir === 'ltr' && b.align === 'left', `Persian code block LTR left-aligned: ${JSON.stringify(b)}`);
+      assert(Math.abs(b.lineLeft - b.preLeft) <= 2 && b.lineLeft < b.wrapLeft + 60, `command starts at left edge of code block: ${JSON.stringify(b)}`);
+      assert(b.preTop >= b.barBottom - 1 && b.btnBottom <= b.preTop + 1 && b.btnRightInsideBar, `Copy button inside bar and never overlaps command lines: ${JSON.stringify(b)}`);
+    }
+
+    // Persist across reload
+    await page.reload();
+    await page.waitForSelector('[data-testid="sidebar"]');
+    await page.waitForTimeout(800);
+    const persistedFa = await page.evaluate(() => ({ dir: document.documentElement.getAttribute('dir'), ph: document.querySelector('[data-testid="sidebar-search"]')?.getAttribute('placeholder') }));
+    assert(persistedFa.dir === 'ltr' && persistedFa.ph === 'جستجو', `Persian labels persist after reload while shell stays LTR: ${JSON.stringify(persistedFa)}`);
+
+    // Restore English for clean defaults
+    await openAccountNav('open-settings-item', 'overlay-settings');
+    await page.locator('[data-testid="settings-view"] .tab-btn').nth(1).click();
+    await page.selectOption('[data-testid="language-select"]', 'en');
+    await page.waitForTimeout(500);
+    const nativeMenuEn = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map((i) => i.label));
+    assert(nativeMenuEn.includes('View') && (await page.evaluate(() => document.documentElement.getAttribute('dir'))) === 'ltr', 'English language and native menu restored');
+    await closeOverlays();
+    await page.locator('[data-testid="roster-entry"]').first().click().catch(() => undefined);
+    await page.waitForTimeout(500);
+    const enBlocks = await page.evaluate(checkCodeBlock);
+    assert(enBlocks.length >= 1, 'code block still present after restoring English');
+    for (const b of enBlocks) {
+      assert(b.dir === 'ltr' && b.align === 'left' && Math.abs(b.lineLeft - b.preLeft) <= 2 && b.btnBottom <= b.preTop + 1, `English code block LTR left-aligned and non-overlapping: ${JSON.stringify(b)}`);
+    }
+  });
+
+  await step('33 Modal keyboard focus trap, message copy action and reduced-motion setting', async () => {
+    await closeOverlays();
+    await page.locator('[data-testid="roster-entry"]').first().click();
+    await page.waitForSelector('[data-testid="chat-more-btn"]');
+    await page.click('[data-testid="chat-more-btn"]');
+    await page.locator('.kb-menu-pop button:has-text("Rename")').click();
+    await page.waitForSelector('.modal-panel[role="dialog"]');
+    await page.waitForTimeout(150);
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press('Tab');
+      const inside = await page.evaluate(() => Boolean(document.querySelector('.modal-panel')?.contains(document.activeElement)));
+      assert(inside, `focus stays trapped inside modal on Tab cycle #${i}`);
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    assert((await page.locator('.modal-panel').count()) === 0, 'Escape closes modal');
+
+    const msg = page.locator('[data-testid="agent-message"]').last();
+    if (await msg.count()) {
+      await msg.scrollIntoViewIfNeeded().catch(() => undefined);
+      await msg.hover();
+      const copyBtn = msg.locator('[data-testid="copy-message-btn"]').first();
+      if (await copyBtn.count()) {
+        await copyBtn.click({ force: true });
+        await page.waitForSelector('[data-testid="app-toast"]', { timeout: 5000 });
+        assert((await page.locator('[data-testid="app-toast"]').innerText()).includes('Copied'), 'copy message toast shown');
+      }
+    }
+
+    await openAccountNav('open-settings-item', 'overlay-settings');
+    await page.locator('[data-testid="settings-view"] .tab-btn').nth(1).click();
+    const rmSelect = page.locator('[data-testid="theme-select"]').locator('..').locator('..').locator('select').nth(1);
+    if (await rmSelect.count()) {
+      await rmSelect.selectOption('yes');
+      await page.waitForTimeout(200);
+      assert(await page.evaluate(() => document.documentElement.classList.contains('reduced-motion')), 'reduced-motion class applied on root');
+      await rmSelect.selectOption('no');
+      await page.waitForTimeout(150);
+    }
+    await closeOverlays();
+  });
+
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));
-  record('31 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
+  record('Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
 } catch (err) {
   record('E2E fatal harness error', 'FAIL', (err && err.stack ? err.stack : String(err)).slice(0, 600));
 } finally {

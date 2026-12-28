@@ -24,6 +24,7 @@ Kimia (formerly Kimi Bot) is an independent, unofficial application. It does **n
 - `semver` — ISC License (Isaac Z. Schlueter).
 - `yauzl` — MIT License (Josh Wolfe) — used for ZIP entry pre-validation and safe extraction in the custom updater.
 - `lucide-react` — ISC License (Lucide contributors).
+- **Vazirmatn** (`33.0.3` variable font, bundled locally for Persian UI typography at `dist/renderer/fonts/Vazirmatn-Variable.woff2`) — **SIL Open Font License 1.1** (Copyright 2015 The Vazirmatn Project Authors). Full license text bundled alongside the font as `fonts/OFL-Vazirmatn.txt` and included in source at `apps/desktop/public/fonts/OFL-Vazirmatn.txt`.
 - `@xterm/xterm` and `@xterm/addon-fit` — MIT License (xterm.js contributors).
 
 ## Build & development tools (not redistributed as app runtime dependencies)

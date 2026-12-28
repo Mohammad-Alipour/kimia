@@ -4,6 +4,7 @@ import type { Artifact, AuditEvent } from '../types.js';
 import { api, fmtDateTime, fmtTime } from '../api.js';
 import { Badge, EmptyState, Modal, StatusBadge } from './common.js';
 import { useApp } from '../store.js';
+import { bi } from '../i18n.js';
 
 export type InspectorTab = 'changes' | 'files' | 'activity';
 
@@ -42,6 +43,7 @@ export function Inspector({ tab, setTab }: { tab: InspectorTab; setTab: (t: Insp
 }
 
 function ChangesTab(): React.ReactElement {
+  const __lang = useApp().lang;
   const { project, showToast } = useApp();
   const [repoId, setRepoId] = useState<string>(project?.repos[0]?.id ?? '');
   const [worktrees, setWorktrees] = useState<any[]>([]);
@@ -75,14 +77,14 @@ function ChangesTab(): React.ReactElement {
     void load();
   }, [project?.id, repoId, selectedWt]);
 
-  if (!project) return <EmptyState title="Select a workspace" />;
-  if (project.repos.length === 0) return <EmptyState title="No repositories" body="Add a repository folder in project settings." />;
+  if (!project) return <EmptyState title={bi(__lang, 'Select a workspace', 'یک فضای کاری انتخاب کنید')} />;
+  if (project.repos.length === 0) return <EmptyState title={bi(__lang, 'No repositories', 'مخزنی وجود ندارد')} body="Add a repository folder in project settings." />;
 
   return (
     <div>
       <div className="form-grid-1">
         <div>
-          <label className="field-label">Repository</label>
+          <label className="field-label">{bi(__lang, 'Repository', 'مخزن')}</label>
           <select className="select" value={repoId} onChange={(e) => { setRepoId(e.target.value); setSelectedWt(''); }} data-testid="git-repo-select">
             {project.repos.map((r) => (
               <option key={r.id} value={r.id}>
@@ -109,7 +111,7 @@ function ChangesTab(): React.ReactElement {
               <GitBranch size={12} style={{ display: 'inline' }} /> Isolated worktrees
             </span>
             <select className="select" style={{ width: 'auto', minWidth: 120, fontSize: 11.5 }} value={selectedWt} onChange={(e) => setSelectedWt(e.target.value)}>
-              <option value="">Main checkout diff</option>
+              <option value="">{bi(__lang, 'Main checkout diff', 'تغییرات شاخهٔ اصلی')}</option>
               {worktrees.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.branch}
@@ -119,13 +121,13 @@ function ChangesTab(): React.ReactElement {
           </div>
           {diffData && (
             <div className="kb-target-box mt-8 small" data-testid="git-target-box" dir="ltr">
-              <div><strong>Target path:</strong> {diffData.cwd}</div>
-              <div><strong>Branch:</strong> {diffData.branch ?? 'unknown'} {selectedWt ? '(selected worktree)' : '(main checkout)'}</div>
-              <div><strong>Remote:</strong> {diffData.remoteUrl ?? 'none'}</div>
+              <div><strong>{bi(__lang, 'Target path:', 'مسیر مقصد:')}</strong> {diffData.cwd}</div>
+              <div><strong>{bi(__lang, 'Branch:', 'شاخه:')}</strong> {diffData.branch ?? 'unknown'} {selectedWt ? '(selected worktree)' : '(main checkout)'}</div>
+              <div><strong>{bi(__lang, 'Remote:', 'مخزن راه دور:')}</strong> {diffData.remoteUrl ?? 'none'}</div>
             </div>
           )}
           <div className="row mt-8">
-            <input className="input" style={{ fontSize: 12, minHeight: 28 }} placeholder="branch name e.g. kb/feature" value={branchName} onChange={(e) => setBranchName(e.target.value)} />
+            <input className="input" style={{ fontSize: 12, minHeight: 28 }} placeholder={bi(__lang, 'branch name e.g. kb/feature', 'نام شاخه، مثلاً kb/feature')} value={branchName} onChange={(e) => setBranchName(e.target.value)} />
             <button
               className="btn btn-sm"
               disabled={!branchName.trim() || !repoId}
@@ -178,7 +180,7 @@ function ChangesTab(): React.ReactElement {
           {diffData?.branch && <Badge>{diffData.branch}</Badge>}
         </div>
         {loading ? (
-          <div className="small muted">Loading diff…</div>
+          <div className="small muted">{bi(__lang, 'Loading diff…', 'در حال بارگذاری تغییرات…')}</div>
         ) : diffData && (diffData.diff || diffData.untracked?.length) ? (
           <>
             {diffData.untracked?.length > 0 && (
@@ -196,7 +198,7 @@ function ChangesTab(): React.ReactElement {
             </div>
           </>
         ) : (
-          <div className="small muted">No uncommitted changes in this checkout.</div>
+          <div className="small muted">{bi(__lang, 'No uncommitted changes in this checkout.', 'تغییر کامیت\u200cنشده\u200cای در این شاخه نیست.')}</div>
         )}
       </div>
 
@@ -207,6 +209,7 @@ function ChangesTab(): React.ReactElement {
 }
 
 function CommitModal({ repoId, worktreeId, target, onClose, onDone }: { repoId: string; worktreeId?: string; target: { cwd?: string; branch?: string | null; remoteUrl?: string | null } | null; onClose: () => void; onDone: () => void }): React.ReactElement {
+  const __lang = useApp().lang;
   const { showToast } = useApp();
   const [message, setMessage] = useState('');
   const [includeAll, setIncludeAll] = useState(true);
@@ -241,24 +244,25 @@ function CommitModal({ repoId, worktreeId, target, onClose, onDone }: { repoId: 
     >
       <div className="form-grid-1">
         <div className="kb-target-box small" dir="ltr">
-          <div><strong>Commit target:</strong> {target?.cwd ?? worktreeId ?? repoId}</div>
-          <div><strong>Branch:</strong> {target?.branch ?? 'unknown'}</div>
+          <div><strong>{bi(__lang, 'Commit target:', 'هدف کامیت:')}</strong> {target?.cwd ?? worktreeId ?? repoId}</div>
+          <div><strong>{bi(__lang, 'Branch:', 'شاخه:')}</strong> {target?.branch ?? 'unknown'}</div>
         </div>
         <div>
-          <label className="field-label">Commit message</label>
-          <input className="input" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="feat: describe change" />
+          <label className="field-label">{bi(__lang, 'Commit message', 'پیام کامیت')}</label>
+          <input className="input" value={message} onChange={(e) => setMessage(e.target.value)} placeholder={bi(__lang, 'feat: describe change', 'feat: توضیح تغییر')} />
         </div>
         <label className="check-row">
           <input type="checkbox" checked={includeAll} onChange={(e) => setIncludeAll(e.target.checked)} />
           Include all tracked modified files (`git add -u`)
         </label>
-        <div className="small muted">Creates a local git commit only. Pushing or merging is never automatic.</div>
+        <div className="small muted">{bi(__lang, 'Creates a local git commit only. Pushing or merging is never automatic.', 'فقط یک کامیت محلی Git ایجاد می\u200cشود. Push یا Merge هرگز خودکار انجام نمی\u200cشود.')}</div>
       </div>
     </Modal>
   );
 }
 
 function PrModal({ repoId, worktreeId, target, defaultBranch, onClose }: { repoId: string; worktreeId?: string; target: { cwd?: string; branch?: string | null; remoteUrl?: string | null } | null; defaultBranch: string; onClose: () => void }): React.ReactElement {
+  const __lang = useApp().lang;
   const { showToast } = useApp();
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
@@ -299,30 +303,30 @@ function PrModal({ repoId, worktreeId, target, defaultBranch, onClose }: { repoI
     >
       {prUrl ? (
         <div>
-          <div className="small">Draft pull request created:</div>
+          <div className="small">{bi(__lang, 'Draft pull request created:', 'Pull Request پیش\u200cنویس ایجاد شد:')}</div>
           <button className="btn btn-primary mt-8" onClick={() => void api('openExternalUrl', { url: prUrl })}>
             {prUrl}
           </button>
-          <p className="small muted mt-8">Kimia never merges pull requests automatically.</p>
+          <p className="small muted mt-8">{bi(__lang, 'Kimia never merges pull requests automatically.', 'Kimia هرگز Pull Requestها را به\u200cصورت خودکار Merge نمی\u200cکند.')}</p>
         </div>
       ) : (
         <div className="form-grid-1">
           <div className="kb-target-box small" dir="ltr">
-            <div><strong>Target path:</strong> {target?.cwd ?? worktreeId ?? repoId}</div>
-            <div><strong>Push branch:</strong> {target?.branch ?? 'unknown'}</div>
-            <div><strong>Remote:</strong> {target?.remoteUrl ?? 'origin'}</div>
+            <div><strong>{bi(__lang, 'Target path:', 'مسیر مقصد:')}</strong> {target?.cwd ?? worktreeId ?? repoId}</div>
+            <div><strong>{bi(__lang, 'Push branch:', 'شاخهٔ Push\u200cشونده:')}</strong> {target?.branch ?? 'unknown'}</div>
+            <div><strong>{bi(__lang, 'Remote:', 'مخزن راه دور:')}</strong> {target?.remoteUrl ?? 'origin'}</div>
           </div>
           <div className="banner warn small">Explicit action: pushes the current feature branch to origin (never force-pushes, refuses default branch) and runs `gh pr create --draft`.</div>
           <div>
-            <label className="field-label">PR title</label>
+            <label className="field-label">{bi(__lang, 'PR title', 'عنوان PR')}</label>
             <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
           </div>
           <div>
-            <label className="field-label">Base branch</label>
+            <label className="field-label">{bi(__lang, 'Base branch', 'شاخهٔ پایه')}</label>
             <input className="input" value={base} onChange={(e) => setBase(e.target.value)} />
           </div>
           <div>
-            <label className="field-label">Body</label>
+            <label className="field-label">{bi(__lang, 'Body', 'متن توضیحات')}</label>
             <textarea className="textarea" rows={4} value={body} onChange={(e) => setBody(e.target.value)} />
           </div>
         </div>
@@ -332,6 +336,7 @@ function PrModal({ repoId, worktreeId, target, defaultBranch, onClose }: { repoI
 }
 
 function FilesTab({ conversationId }: { conversationId: string | null }): React.ReactElement {
+  const __lang = useApp().lang;
   const { project } = useApp();
   const [rel, setRel] = useState('.');
   const [entries, setEntries] = useState<Array<{ name: string; relativePath: string; kind: string; sizeBytes: number }>>([]);
@@ -356,7 +361,7 @@ function FilesTab({ conversationId }: { conversationId: string | null }): React.
     void api('artifactList', { projectId: project.id, conversationId: conversationId ?? undefined }).then(setArtifacts).catch(() => undefined);
   }, [project, rel, conversationId]);
 
-  if (!project) return <EmptyState title="Select a workspace" />;
+  if (!project) return <EmptyState title={bi(__lang, 'Select a workspace', 'یک فضای کاری انتخاب کنید')} />;
 
   const parent = rel === '.' ? '.' : rel.split('/').slice(0, -1).join('/') || '.';
 
@@ -407,14 +412,14 @@ function FilesTab({ conversationId }: { conversationId: string | null }): React.
               {e.kind === 'file' && <span className="small dim">{Math.round(e.sizeBytes / 1024) || '<1'}KB</span>}
             </button>
           ))}
-          {entries.length === 0 && <div className="small muted">Empty directory</div>}
+          {entries.length === 0 && <div className="small muted">{bi(__lang, 'Empty directory', 'پوشهٔ خالی')}</div>}
         </div>
       )}
 
       <div className="sidebar-section-label" style={{ paddingLeft: 0 }}>
         Artifacts & attachments
       </div>
-      {artifacts.length === 0 && <div className="small muted">No artifacts attached to this chat yet.</div>}
+      {artifacts.length === 0 && <div className="small muted">{bi(__lang, 'No artifacts attached to this chat yet.', 'هنوز فایلی به این گفتگو پیوست نشده است.')}</div>}
       {artifacts.map((a) => (
         <div key={a.id} className="row space-between small card" style={{ padding: 8, marginBottom: 6 }}>
           <div className="grow truncate">
@@ -456,6 +461,7 @@ function FilesTab({ conversationId }: { conversationId: string | null }): React.
 }
 
 function ActivityTab({ activityCount, auditProjectId }: { activityCount: number; auditProjectId?: string }): React.ReactElement {
+  const __lang = useApp().lang;
   const { activeConversationId } = useApp();
   const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [snapshot, setSnapshot] = useState<any>(null);
@@ -469,10 +475,10 @@ function ActivityTab({ activityCount, auditProjectId }: { activityCount: number;
     <div>
       {snapshot?.externalSessionId && (
         <div className="card" style={{ padding: 10 }}>
-          <div className="small muted">Engine session</div>
+          <div className="small muted">{bi(__lang, 'Engine session', 'نشست موتور')}</div>
           <div className="mono small">{String(snapshot.externalSessionId).slice(0, 26)}…</div>
           <div className="row space-between small mt-4">
-            <span className="muted">Mode</span>
+            <span className="muted">{bi(__lang, 'Mode', 'حالت')}</span>
             <Badge>{snapshot.currentModeId ?? 'default'}</Badge>
           </div>
         </div>
@@ -491,7 +497,7 @@ function ActivityTab({ activityCount, auditProjectId }: { activityCount: number;
           </div>
         </div>
       ))}
-      {audit.length === 0 && <div className="small muted">No audit events recorded yet.</div>}
+      {audit.length === 0 && <div className="small muted">{bi(__lang, 'No audit events recorded yet.', 'هنوز رویداد حسابرسی ثبت نشده است.')}</div>}
     </div>
   );
 }

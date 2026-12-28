@@ -5,8 +5,10 @@ import { api, fmtDateTime } from '../api.js';
 import { ApprovalCard } from '../components/ApprovalCard.js';
 import { Badge, EmptyState, Modal, StatusBadge } from '../components/common.js';
 import { useApp } from '../store.js';
+import { bi } from '../i18n.js';
 
 export function ApprovalsView(): React.ReactElement {
+  const __lang = useApp().lang;
   const { pendingApprovals, projects, securityState, refreshAppState, showToast } = useApp();
   const [tab, setTab] = useState<'pending' | 'history'>('pending');
   const [history, setHistory] = useState<Approval[]>([]);
@@ -38,7 +40,7 @@ export function ApprovalsView(): React.ReactElement {
     <div className="center-pane" data-testid="approvals-view">
       <div className="view-header">
         <div>
-          <strong style={{ fontSize: 16 }}>Approvals & Safety</strong>
+          <strong style={{ fontSize: 16 }}>{bi(__lang, 'Approvals & Safety', 'تأییدها و ایمنی')}</strong>
           <div className="small muted">Every sensitive tool action waits here until you choose an explicit option. Decisions are once-only and digest-bound.</div>
         </div>
         <div className="row">
@@ -69,7 +71,7 @@ export function ApprovalsView(): React.ReactElement {
             <div className="banner danger">
               <div className="row">
                 <ShieldAlert size={18} />
-                <strong>Emergency stop is ACTIVE</strong>
+                <strong>{bi(__lang, 'Emergency stop is ACTIVE', 'توقف اضطراری فعال است')}</strong>
               </div>
               <div className="small mt-4">
                 Scheduled routines, new agent turns and app-owned actions are blocked until you click Resume. External side effects completed before stopping remain on disk/services.
@@ -79,7 +81,7 @@ export function ApprovalsView(): React.ReactElement {
 
           {tab === 'pending' ? (
             pendingApprovals.length === 0 ? (
-              <EmptyState title="No pending approvals" body="When Kimi needs permission for a write, command or tool, the request appears here and in the conversation." />
+              <EmptyState title={bi(__lang, 'No pending approvals', 'درخواست تأییدی در انتظار نیست')} body="When Kimi needs permission for a write, command or tool, the request appears here and in the conversation." />
             ) : (
               pendingApprovals.map((a) => (
                 <div key={a.id}>
@@ -93,7 +95,7 @@ export function ApprovalsView(): React.ReactElement {
             )
           ) : (
             history.length === 0 ? (
-              <EmptyState title="No decided approvals yet" />
+              <EmptyState title={bi(__lang, 'No decided approvals yet', 'هنوز تصمیمی ثبت نشده است')} />
             ) : (
               history.map((h) => (
                 <div key={h.id} className="card">
@@ -114,7 +116,7 @@ export function ApprovalsView(): React.ReactElement {
 
       {confirmEmergency && (
         <Modal
-          title="Confirm emergency stop"
+          title={bi(__lang, 'Confirm emergency stop', 'تأیید توقف اضطراری')}
           onClose={() => setConfirmEmergency(false)}
           footer={
             <>

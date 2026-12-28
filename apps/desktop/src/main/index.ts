@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Orchestrator } from '@kimi-bot/core';
 import { BrowserWorkspace } from './browser.js';
 import { registerIpcHandlers } from './ipc.js';
+import { nativeMenuLabels } from './menu-i18n.js';
 import { createElectronSecretCipher, prepareSecretStorageKey } from './secrets.js';
 import { DockIconController } from './app-icon.js';
 import { AppUpdateManager } from './updater.js';
@@ -75,7 +76,8 @@ function showMainWindow(): void {
   mainWindow.focus();
 }
 
-function buildAppMenu(): void {
+function buildAppMenu(lang: string = 'en'): void {
+  const L = nativeMenuLabels(lang === 'fa' ? 'fa' : 'en');
   const sendMenu = (action: string) => () => {
     showMainWindow();
     sendToRenderer('kb:menu', action);
@@ -84,29 +86,29 @@ function buildAppMenu(): void {
     {
       label: 'Kimia',
       submenu: [
-        { label: 'About Kimia', click: sendMenu('open-about') },
+        { label: L.about, click: sendMenu('open-about') },
         { type: 'separator' },
-        { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: sendMenu('open-settings') },
-        { label: 'Check for Updates…', click: sendMenu('open-updates') },
+        { label: L.settings, accelerator: 'CmdOrCtrl+,', click: sendMenu('open-settings') },
+        { label: L.checkUpdates, click: sendMenu('open-updates') },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
-        { role: 'hide', label: 'Hide Kimia' },
+        { label: L.hideApp, role: 'hide' },
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { label: 'Quit Kimia…', accelerator: 'CmdOrCtrl+Q', click: () => void handleQuitRequest() },
+        { label: L.quitApp, accelerator: 'CmdOrCtrl+Q', click: () => void handleQuitRequest() },
       ],
     },
     {
-      label: 'File',
+      label: L.fileMenu,
       submenu: [
-        { label: 'New Bot', accelerator: 'CmdOrCtrl+N', click: sendMenu('new-bot') },
-        { label: 'New Group Chat', accelerator: 'CmdOrCtrl+Shift+N', click: sendMenu('new-group') },
-        { label: 'Quick Switch…', accelerator: 'CmdOrCtrl+K', click: sendMenu('quick-switch') },
+        { label: L.newBot, accelerator: 'CmdOrCtrl+N', click: sendMenu('new-bot') },
+        { label: L.newGroup, accelerator: 'CmdOrCtrl+Shift+N', click: sendMenu('new-group') },
+        { label: L.quickSwitch, accelerator: 'CmdOrCtrl+K', click: sendMenu('quick-switch') },
         { type: 'separator' },
         {
-          label: 'Close Window',
+          label: L.closeWindow,
           accelerator: 'CmdOrCtrl+W',
           click: () => {
             if (mainWindow) {
@@ -121,42 +123,52 @@ function buildAppMenu(): void {
       ],
     },
     {
-      label: 'Edit',
+      label: L.editMenu,
       submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
+        { label: L.undo, role: 'undo' },
+        { label: L.redo, role: 'redo' },
         { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'pasteAndMatchStyle' },
-        { role: 'selectAll' },
+        { label: L.cut, role: 'cut' },
+        { label: L.copy, role: 'copy' },
+        { label: L.paste, role: 'paste' },
+        { label: L.pastePlain, role: 'pasteAndMatchStyle' },
+        { label: L.selectAll, role: 'selectAll' },
       ],
     },
     {
-      label: 'View',
+      label: L.viewMenu,
       submenu: [
-        { label: 'Chat Workspace', click: sendMenu('nav-chat') },
-        { label: 'Tasks', accelerator: 'CmdOrCtrl+2', click: sendMenu('nav-tasks') },
-        { label: 'Approvals', accelerator: 'CmdOrCtrl+3', click: sendMenu('nav-approvals') },
-        { label: 'Routines', click: sendMenu('nav-routines') },
-        { label: 'Memory', click: sendMenu('nav-memory') },
-        { label: 'Browser', click: sendMenu('nav-browser') },
-        { label: 'Terminal', click: sendMenu('nav-terminal') },
-        { label: 'Skills & MCP', click: sendMenu('nav-tools') },
+        { label: L.toggleSidebar, accelerator: 'CmdOrCtrl+B', click: sendMenu('toggle-sidebar') },
         { type: 'separator' },
-        { role: 'togglefullscreen' },
+        { label: L.chatWorkspace, click: sendMenu('nav-chat') },
+        { label: L.tasks, accelerator: 'CmdOrCtrl+2', click: sendMenu('nav-tasks') },
+        { label: L.approvals, accelerator: 'CmdOrCtrl+3', click: sendMenu('nav-approvals') },
+        { label: L.routines, click: sendMenu('nav-routines') },
+        { label: L.memory, click: sendMenu('nav-memory') },
+        { label: L.browser, click: sendMenu('nav-browser') },
+        { label: L.terminal, click: sendMenu('nav-terminal') },
+        { label: L.skillsMcp, click: sendMenu('nav-tools') },
+        { label: L.cu, click: sendMenu('nav-cu') },
+        { type: 'separator' },
+        { label: L.fullscreen, role: 'togglefullscreen' },
       ],
     },
     {
+      label: lang === 'fa' ? 'پنجره' : 'Window',
       role: 'windowMenu',
-      submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }],
+      submenu: [
+        { label: L.minimize, role: 'minimize' },
+        { label: L.zoom, role: 'zoom' },
+        { type: 'separator' },
+        { label: L.bringAllFront, role: 'front' },
+      ],
     },
     {
       role: 'help',
+      label: L.helpMenu,
       submenu: [
-        { label: 'Kimi Code Official Documentation', click: () => void shell.openExternal('https://moonshotai.github.io/kimi-code/en/') },
-        { label: 'Emergency Stop All Agent Work', click: () => void orch?.securityEmergencyStop({ reason: 'Native menu Emergency Stop' }) },
+        { label: L.officialDocs, click: () => void shell.openExternal('https://moonshotai.github.io/kimi-code/en/') },
+        { label: L.emergencyStop, click: () => void orch?.securityEmergencyStop({ reason: 'Native menu Emergency Stop' }) },
       ],
     },
   ];
@@ -388,6 +400,7 @@ if (!gotLock) {
       browser: browser!,
       iconCtl,
       updater,
+      refreshMenu: (lang) => buildAppMenu(lang),
       onRequestQuitMode: (mode) => {
         if (mode === 'background') {
           keepAliveInBackground = true;
@@ -401,7 +414,7 @@ if (!gotLock) {
       },
     });
 
-    buildAppMenu();
+    buildAppMenu(orch?.settingsGet().language ?? 'en');
     updateTray();
     mainWindow?.once('ready-to-show', () => mainWindow?.show());
     await mainWindow!.loadFile(path.join(appRoot, 'dist', 'renderer', 'index.html'));

@@ -4,6 +4,7 @@ import type { Routine } from '@kimi-bot/protocol';
 import { api, fmtDateTime } from '../api.js';
 import { Badge, EmptyState, Modal } from '../components/common.js';
 import { useApp } from '../store.js';
+import { bi } from '../i18n.js';
 
 const CRON_PRESETS = [
   { label: 'Every 15 minutes', cron: '*/15 * * * *' },
@@ -13,11 +14,12 @@ const CRON_PRESETS = [
 ];
 
 export function RoutinesView(): React.ReactElement {
+  const __lang = useApp().lang;
   const { routines, projectId, agents, appState, showToast, refreshProjectData } = useApp();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Routine | null>(null);
 
-  if (!projectId) return <EmptyState title="Select a workspace first" />;
+  if (!projectId) return <EmptyState title={bi(__lang, 'Select a workspace first', 'ابتدا یک فضای کاری انتخاب کنید')} />;
 
   const toggleEnabled = async (r: Routine) => {
     try {
@@ -31,8 +33,8 @@ export function RoutinesView(): React.ReactElement {
     <div className="center-pane" data-testid="routines-view">
       <div className="view-header">
         <div>
-          <strong style={{ fontSize: 16 }}>Routines & Schedules</strong>
-          <div className="small muted">Opt-in scheduled tasks. Occurrences are durable and deduplicated by schedule timestamp.</div>
+          <strong style={{ fontSize: 16 }}>{bi(__lang, 'Routines & Schedules', 'روتین\u200cها و زمان\u200cبندی\u200cها')}</strong>
+          <div className="small muted">{bi(__lang, 'Opt-in scheduled tasks. Occurrences are durable and deduplicated by schedule timestamp.', 'تسک\u200cهای زمان\u200cبندی\u200cشده با فعال\u200cسازی صریح. اجراها ماندگار و بر اساس زمان برنامه بدون تکرار هستند.')}</div>
         </div>
         <button className="btn btn-primary btn-sm" disabled={agents.length === 0} onClick={() => { setEditing(null); setModalOpen(true); }}>
           <Plus size={13} /> New Routine
@@ -42,11 +44,11 @@ export function RoutinesView(): React.ReactElement {
       <div className="view-body">
         <div className="content-wrap">
           <div className="banner accent small">
-            <strong>Host sleep & background policy:</strong> {String(appState?.sleepDisclosure ?? 'Routines run only while this Mac and app are awake.')}
+            <strong>{bi(__lang, 'Host sleep & background policy:', 'سیاست خواب سیستم و اجرای پس\u200cزمینه:')}</strong> {String(appState?.sleepDisclosure ?? 'Routines run only while this Mac and app are awake.')}
             {appState && <div className="mt-4">Background mode: {appState.backgroundModeEnabled ? 'Enabled (window close keeps app in menu bar)' : 'Disabled (closing all windows stops app)'} · configure in Settings → General.</div>}
           </div>
 
-          {routines.length === 0 && <EmptyState title="No routines yet" body="Create a routine, review its next occurrences and timezone, then enable it explicitly." />}
+          {routines.length === 0 && <EmptyState title={bi(__lang, 'No routines yet', 'هنوز روتینی نیست')} body="Create a routine, review its next occurrences and timezone, then enable it explicitly." />}
 
           {routines.map((r) => {
             const agent = agents.find((a) => a.id === r.agentId);
@@ -80,7 +82,7 @@ export function RoutinesView(): React.ReactElement {
                     </button>
                     <button
                       className="icon-btn"
-                      aria-label="Delete routine"
+                      aria-label={bi(__lang, 'Delete routine', 'حذف روتین')}
                       onClick={async () => {
                         if (!window.confirm(`Delete routine ${r.name}? History occurrences are removed.`)) return;
                         await api('routineDelete', { routineId: r.id });
@@ -120,6 +122,7 @@ export function RoutinesView(): React.ReactElement {
 }
 
 function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: () => void }): React.ReactElement {
+  const __lang = useApp().lang;
   const { projectId, agents, showToast, refreshProjectData } = useApp();
   const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const [name, setName] = useState(initial?.name ?? '');
@@ -183,9 +186,7 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
       wide
       footer={
         <>
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
+          <button className="btn" onClick={onClose}>{bi(__lang, 'Cancel', 'لغو')}</button>
           <button className="btn btn-primary" disabled={busy || !name.trim() || !prompt.trim() || Boolean(previewErr)} onClick={() => void save()} data-testid="save-routine-btn">
             {busy ? 'Saving…' : 'Save routine'}
           </button>
@@ -195,11 +196,11 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
       <div className="form-grid-1">
         <div className="form-grid">
           <div>
-            <label className="field-label">Routine name</label>
-            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Morning repo triage" data-testid="routine-name-input" />
+            <label className="field-label">{bi(__lang, 'Routine name', 'نام روتین')}</label>
+            <input dir="auto" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={bi(__lang, 'Morning repo triage', 'بررسی صبحگاهی مخزن')} data-testid="routine-name-input" />
           </div>
           <div>
-            <label className="field-label">Assigned teammate</label>
+            <label className="field-label">{bi(__lang, 'Assigned teammate', 'ایجنت مسئول')}</label>
             <select className="select" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -211,12 +212,12 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
         </div>
 
         <div>
-          <label className="field-label">Prompt executed on each run</label>
-          <textarea className="textarea" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Inspect git status and summarize changed files and failing checks…" />
+          <label className="field-label">{bi(__lang, 'Prompt executed on each run', 'دستوری که در هر اجرا فرستاده می\u200cشود')}</label>
+          <textarea dir="auto" className="textarea" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={bi(__lang, 'Inspect git status and summarize changed files and failing checks…', 'وضعیت Git را بررسی کن و فایل\u200cهای تغییرکرده و خطاها را خلاصه کن…')} />
         </div>
 
         <div>
-          <div className="field-label">Schedule presets</div>
+          <div className="field-label">{bi(__lang, 'Schedule presets', 'زمان\u200cبندی\u200cهای آماده')}</div>
           <div className="row-wrap">
             {CRON_PRESETS.map((p) => (
               <button key={p.cron} className={`pill-btn ${cron === p.cron ? 'active' : ''}`} onClick={() => setCron(p.cron)}>
@@ -228,12 +229,12 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
 
         <div className="form-grid">
           <div>
-            <label className="field-label">Cron expression (5-field)</label>
+            <label className="field-label">{bi(__lang, 'Cron expression (5-field)', 'عبارت Cron (۵ فیلدی)')}</label>
             <input className="input mono" value={cron} onChange={(e) => setCron(e.target.value)} data-testid="routine-cron-input" />
           </div>
           <div>
-            <label className="field-label">IANA timezone</label>
-            <input className="input" value={timezone} onChange={(e) => setTimezone(e.target.value)} list="tz-list" />
+            <label className="field-label">{bi(__lang, 'IANA timezone', 'منطقهٔ زمانی IANA')}</label>
+            <input dir="auto" className="input" value={timezone} onChange={(e) => setTimezone(e.target.value)} list="tz-list" />
             <datalist id="tz-list">
               {zones.map((z) => (
                 <option key={z} value={z} />
@@ -261,26 +262,26 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
 
         <div className="form-grid">
           <div>
-            <label className="field-label">Missed-run policy (after sleep/offline)</label>
+            <label className="field-label">{bi(__lang, 'Missed-run policy (after sleep/offline)', 'سیاست اجراهای جاافتاده (پس از خواب یا آفلاین)')}</label>
             <select className="select" value={missedPolicy} onChange={(e) => setMissedPolicy(e.target.value as 'skip' | 'catch_up_once')}>
-              <option value="skip">Skip missed runs (no surprise catch-up)</option>
-              <option value="catch_up_once">Catch up once when awake</option>
+              <option value="skip">{bi(__lang, 'Skip missed runs (no surprise catch-up)', 'رد کردن اجراهای جاافتاده (بدون اجرای غافلگیرانه در اولین باز شدن)')}</option>
+              <option value="catch_up_once">{bi(__lang, 'Catch up once when awake', 'یک بار جبران هنگام بیداری مک')}</option>
             </select>
           </div>
           <div className="row" style={{ gap: 10 }}>
             <div className="grow">
-              <label className="field-label">Cooldown (min)</label>
-              <input className="input" type="number" min={0} value={cooldown} onChange={(e) => setCooldown(Number(e.target.value))} />
+              <label className="field-label">{bi(__lang, 'Cooldown (min)', 'فاصلهٔ زمانی بین اجرا (دقیقه)')}</label>
+              <input dir="auto" className="input" type="number" min={0} value={cooldown} onChange={(e) => setCooldown(Number(e.target.value))} />
             </div>
             <div className="grow">
-              <label className="field-label">Budget (min)</label>
-              <input className="input" type="number" min={1} value={maxRun} onChange={(e) => setMaxRun(Number(e.target.value))} />
+              <label className="field-label">{bi(__lang, 'Budget (min)', 'بودجهٔ زمان (دقیقه)')}</label>
+              <input dir="auto" className="input" type="number" min={1} value={maxRun} onChange={(e) => setMaxRun(Number(e.target.value))} />
             </div>
           </div>
         </div>
 
         <label className="check-row">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} data-testid="routine-enabled-checkbox" />
+          <input dir="auto" type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} data-testid="routine-enabled-checkbox" />
           Enable schedule now (explicit opt-in — runs create real Kimi tasks while host is awake)
         </label>
       </div>

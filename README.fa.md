@@ -27,20 +27,23 @@ Kimia یک فضای کاری دسکتاپ محلی (local-first) برای مک �
 
 ## تصاویر واقعی رابط کاربری (با دادهٔ دمو)
 
-تصاویر اصلی رابط کاربری از UI واقعی برنامه در یک محیط دمو ایزوله و با **داده‌های کاملاً ساختگی و پاسخ‌دهندهٔ آزمایشی (demo fixture)** گرفته شده‌اند؛ هیچ کلید API، ایمیل، مسیر خصوصی یا حساب حقیقی در آن‌ها دیده نمی‌شود. تصویر بخش **Settings → About / Updates** مستقیماً از بستهٔ واقعی نصب‌شده با Homebrew (`0.3.0`) پس از یک بررسی زندهٔ آپدیت از GitHub گرفته شده است.
+تصاویر رابط کاربری از UI واقعی بازطراحی‌شدهٔ برنامه (شاخهٔ توسعهٔ `0.4.0`؛ نسخهٔ `0.4.0` هنوز منتشر نشده است) در محیط دمو ایزوله و با **داده‌های کاملاً ساختگی و پاسخ‌دهندهٔ آزمایشی (demo fixture)** گرفته شده‌اند؛ هیچ کلید API، ایمیل، مسیر خصوصی یا حساب حقیقی در آن‌ها دیده نمی‌شود. در حالت فارسی چیدمان ستون‌ها (سایدبار سمت چپ) ثابت می‌ماند و متن فارسی با فونت Vazirmatn راست‌چین و کدها چپ‌چین و LTR نمایش داده می‌شود.
 
 ![محیط کار کاری Kimia در تم تیره](docs/media/demo-chat-dark.png)
 
-- فضای کاری تیره و چت گروهی: `docs/media/demo-chat-dark.png`
+![رابط فارسی Kimia با متن راست‌چین و کد LTR](docs/media/demo-chat-fa-dark.png)
+
+- فضای کاری تیره، جدول و بلوک کد: `docs/media/demo-chat-dark.png`
+- رابط فارسی با ساختار ثابت و متن راست‌چین: `docs/media/demo-chat-fa-dark.png`
 - تم روشن رابط کاربری: `docs/media/demo-chat-light.png`
 - بخش Appearance → App Icon (حالت‌های Dark / Light / System): `docs/media/demo-app-icon-settings.png`
 - تنظیمات About / Updates و Security: `docs/media/demo-updates-settings.png` و `docs/media/demo-security-settings.png`
 
 ## وضعیت فعلی و دسترسی به Release
 
-- نسخهٔ `0.3.0` با نام `Kimia.app` داخل `Kimia-<version>-arm64.dmg` و `Kimia-<version>-x64.dmg` (به‌همراه فایل‌های `.zip` مخصوص به‌روزرسانی درون‌برنامه) ساخته می‌شود و با امضای رایگان **Ad-hoc** امضا می‌شود — **نیازی به خرید حساب Apple Developer ID و Notarization نیست**.
+- هر نسخهٔ برنامه با نام `Kimia.app` داخل `Kimia-<version>-arm64.dmg` و `Kimia-<version>-x64.dmg` (به‌همراه فایل‌های `.zip` مخصوص به‌روزرسانی درون‌برنامه) ساخته می‌شود و با امضای رایگان **Ad-hoc** امضا می‌شود — **نیازی به خرید حساب Apple Developer ID و Notarization نیست**.
 - صحت آپدیت با **امضای دیجیتال Ed25519 روی مانیفست انتشار (`kimia-release.json` و فایل `.sig`)** با کلید عمومی جاسازی‌شده درون برنامه و هش **SHA-256** فایل‌ها تضمین می‌شود. جزئیات در [راهنمای انتشار و به‌روزرسانی](docs/guides/fa/release-update.md).
-- **نسخهٔ رسمی `0.3.0` به‌صورت عمومی منتشر شده است** و در [GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases) در دسترس است و بررسی آپدیت ناشناس درون برنامه فعال کار می‌کند. خروجی گردش‌کار انتشار برای نسخه‌های بعدی به‌صورت پیش‌فرض **Draft Release** ساخته می‌شود و انتشار نهایی فقط با تأیید صریح مالک انجام می‌شود.
+- **آخرین نسخهٔ رسمی عمومی `0.3.1` است** و در [GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases/latest) در دسترس است و بررسی آپدیت ناشناس درون برنامه فعال کار می‌کند. خروجی گردش‌کار انتشار برای نسخه‌های بعدی به‌صورت پیش‌فرض **Draft Release** ساخته می‌شود و انتشار نهایی فقط با تأیید صریح مالک انجام می‌شود.
 - **مجوز نرم‌افزار:** تحت مجوز متن‌باز **Apache License 2.0** (`LICENSE` و `NOTICE`) منتشر می‌شود، با حفظ حقوق علامت تجاری نام و لوگوی Kimia برای مالک (طبق بند ۶ مجوز).
 
 ### دانلود و راستی‌آزمایی فایل DMG
@@ -82,7 +85,7 @@ kimi login
 
 ### روش اول — نصب از فایل DMG رسمی
 
-1. فایل DMG مناسب معماری مک (`Kimia-0.3.0-arm64.dmg` برای Apple Silicon و `Kimia-0.3.0-x64.dmg` برای Intel) را باز کنید و **`Kimia.app`** را به پوشهٔ **`Applications`** بکشید.
+1. فایل DMG مناسب معماری مک (`Kimia-0.3.1-arm64.dmg` برای Apple Silicon و `Kimia-0.3.1-x64.dmg` برای Intel) را باز کنید و **`Kimia.app`** را به پوشهٔ **`Applications`** بکشید.
 2. یک بار برنامه را اجرا کنید؛ بسته‌ها Ad-hoc امضا و بدون Notarization هستند. اگر پیام عدم تأیید امنیتی ظاهر شد روی **Done** بزنید و از مسیر **System Settings → Privacy & Security → Open Anyway** اجازهٔ اجرا بدهید (**Gatekeeper را هرگز غیرفعال نکنید**).
 3. وارد **Settings → Engine** شوید و مطمئن شوید Kimi Code CLI شناسایی شده و وارد حساب است (یا دکمهٔ **Sign in with official Kimi** را بزنید).
 4. یک پوشهٔ پروژه انتخاب یا بسازید، یک Bot بسازید و شروع به گفتگو کنید.
@@ -140,7 +143,7 @@ npm run verify:dist     # بررسی arm64، bundle id، امضا، نصب و ا
 
 `npm run dist` در `electron-builder.yml` از `identity: null` استفاده کرده و در `scripts/after-pack.cjs` امضای رایگان **Ad-hoc** (`codesign --force --deep --sign -`) را اعمال و با `codesign --verify --deep --strict` تأیید می‌کند؛ بنابراین هیچ فایلی آپلود نمی‌شود و گواهی Apple لازم نیست.
 
-## ارتقا از نسخهٔ قبلی (Kimi Bot یا Kimia 0.2.x) به Kimia 0.3.0
+## ارتقا از نسخهٔ قبلی (Kimi Bot یا Kimia 0.2.x) به Kimia 0.3.x
 
 نام نمایشی از `Kimi Bot` به **`Kimia`** تغییر کرده، اما شناسه‌های داخلی برای جلوگیری از ایجاد دیتابیس خالی یا ناپدید شدن اطلاعات ثابت نگه داشته شده‌اند:
 

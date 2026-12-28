@@ -3,8 +3,10 @@ import { Monitor, MousePointer, ShieldCheck, Square, Camera } from 'lucide-react
 import { api } from '../api.js';
 import { Badge, Modal } from '../components/common.js';
 import { useApp } from '../store.js';
+import { bi } from '../i18n.js';
 
 export function CuView(): React.ReactElement {
+  const __lang = useApp().lang;
   const { projectId, showToast } = useApp();
   const [status, setStatus] = useState<any>(null);
   const [targetName, setTargetName] = useState('');
@@ -55,7 +57,7 @@ export function CuView(): React.ReactElement {
     <div className="center-pane" data-testid="cu-view">
       <div className="view-header">
         <div>
-          <strong style={{ fontSize: 16 }}>Computer Use (opt-in)</strong>
+          <strong style={{ fontSize: 16 }}>{bi(__lang, 'Computer Use (opt-in)', 'کنترل بومی رایانه (با فعال\u200cسازی اختیاری)')}</strong>
           <div className="small muted">Off by default. Uses macOS Accessibility & Screen Recording permissions knowingly. Never bypasses TCC.</div>
         </div>
         {status?.lease ? (
@@ -111,10 +113,10 @@ export function CuView(): React.ReactElement {
           </div>
 
           <div className="card">
-            <div className="card-title">Exclusive desktop lease</div>
+            <div className="card-title">{bi(__lang, 'Exclusive desktop lease', 'دسترسی انحصاری موقت به دسکتاپ')}</div>
             <p className="small muted">Only one controller may hold the desktop lease. Starting a lease is explicit user consent for this session window; each step is logged below.</p>
             <div className="form-grid">
-              <input className="input" value={targetName} onChange={(e) => setTargetName(e.target.value)} placeholder="Running app name (e.g. Safari)" />
+              <input className="input" value={targetName} onChange={(e) => setTargetName(e.target.value)} placeholder={bi(__lang, 'Running app name (e.g. Safari)', 'نام برنامهٔ در حال اجرا (مثلاً Safari)')} />
               <input className="input" type="number" min={1} max={30} value={maxMinutes} onChange={(e) => setMaxMinutes(Number(e.target.value))} />
             </div>
             <label className="check-row mt-8">
@@ -153,15 +155,15 @@ export function CuView(): React.ReactElement {
                 <label className="small">
                   y <input className="input" style={{ width: 80 }} value={y} onChange={(e) => setY(e.target.value)} />
                 </label>
-                <input className="input grow" style={{ minWidth: 180 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="Text to type (avoid passwords)" />
+                <input className="input grow" style={{ minWidth: 180 }} value={text} onChange={(e) => setText(e.target.value)} placeholder={bi(__lang, 'Text to type (avoid passwords)', 'متن برای تایپ (از نوشتن رمز عبور خودداری کنید)')} />
               </div>
               <div className="small dim">Window anchor bounds: {status.lease.bounds ? `x=${status.lease.bounds.x}, y=${status.lease.bounds.y}, ${status.lease.bounds.width}×${status.lease.bounds.height}` : '—'} (if window moves/resizes, take a fresh Screenshot before clicking)</div>
               <div className="row-wrap mt-8">
-                <button className="btn btn-sm" onClick={() => void step('screenshot')}>Screenshot</button>
-                <button className="btn btn-sm" onClick={() => void step('move')}>Move pointer</button>
-                <button className="btn btn-sm" onClick={() => void step('click')}>Left click</button>
-                <button className="btn btn-sm" onClick={() => void step('type')} disabled={!text}>Type text</button>
-                <button className="btn btn-sm" onClick={() => void step('key')}>Press Return</button>
+                <button className="btn btn-sm" onClick={() => void step('screenshot')}>{bi(__lang, 'Screenshot', 'تصویر صفحه')}</button>
+                <button className="btn btn-sm" onClick={() => void step('move')}>{bi(__lang, 'Move pointer', 'جابه\u200cجایی اشاره\u200cگر')}</button>
+                <button className="btn btn-sm" onClick={() => void step('click')}>{bi(__lang, 'Left click', 'کلیک چپ')}</button>
+                <button className="btn btn-sm" onClick={() => void step('type')} disabled={!text}>{bi(__lang, 'Type text', 'تایپ متن')}</button>
+                <button className="btn btn-sm" onClick={() => void step('key')}>{bi(__lang, 'Press Return', 'فشردن Return')}</button>
               </div>
             </div>
           )}
@@ -172,16 +174,16 @@ export function CuView(): React.ReactElement {
               {new Date(l.at).toLocaleTimeString()} · {l.action} · {l.summary}
             </div>
           ))}
-          {(!status?.log || status.log.length === 0) && <div className="small muted">No actions recorded this session.</div>}
+          {(!status?.log || status.log.length === 0) && <div className="small muted">{bi(__lang, 'No actions recorded this session.', 'هیچ عملیاتی در این نشست ثبت نشده است.')}</div>}
         </div>
       </div>
 
       {shotData && (
         <Modal
-          title="Window screenshot — click to select x, y"
+          title={bi(__lang, 'Window screenshot — click to select x, y', 'تصویر پنجره — برای انتخاب مختصات کلیک کنید')}
           onClose={() => setShotData(null)}
           wide
-          footer={<><span className="small muted fill">Selected point: {x}, {y} (screen coordinates inside anchored window)</span><button className="btn btn-primary btn-sm" onClick={() => setShotData(null)}>Use this point</button></>}
+          footer={<><span className="small muted fill">Selected point: {x}, {y} (screen coordinates inside anchored window)</span><button className="btn btn-primary btn-sm" onClick={() => setShotData(null)}>{bi(__lang, 'Use this point', 'استفاده از این نقطه')}</button></>}
         >
           <img
             src={shotData}

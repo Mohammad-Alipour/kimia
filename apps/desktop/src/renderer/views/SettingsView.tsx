@@ -5,7 +5,8 @@ import { Badge, Modal, StatusBadge } from '../components/common.js';
 import { useApp } from '../store.js';
 import { useUpdateState } from '../useUpdates.js';
 import type { AppIconMode } from '../types.js';
-import { t, type LanguageCode } from '../i18n.js';
+import { t, bi, type LanguageCode } from '../i18n.js';
+import { te } from '../locales-extra.js';
 
 type Tab = 'engine' | 'general' | 'security' | 'data' | 'about';
 
@@ -27,21 +28,16 @@ export function SettingsView(): React.ReactElement {
   }, []);
   return (
     <div className="center-pane" data-testid="settings-view">
-      <div className="view-header">
-        <div>
-          <strong style={{ fontSize: 16 }}>{t('settingsTitle', lang)}</strong>
-          <div className="small muted">{t('settingsSubtitle', lang)}</div>
-        </div>
-      </div>
       <div className="tabs-bar">
-        <button className={`tab-btn ${tab === 'engine' ? 'active' : ''}`} onClick={() => setTab('engine')}><Cpu size={13} style={{ display: 'inline', marginRight: 4 }} />{t('tabEngine', lang)}</button>
-        <button className={`tab-btn ${tab === 'general' ? 'active' : ''}`} onClick={() => setTab('general')}><Palette size={13} style={{ display: 'inline', marginRight: 4 }} />{t('tabGeneral', lang)}</button>
-        <button className={`tab-btn ${tab === 'security' ? 'active' : ''}`} onClick={() => setTab('security')}><ShieldAlert size={13} style={{ display: 'inline', marginRight: 4 }} />{t('tabSecurity', lang)}</button>
-        <button className={`tab-btn ${tab === 'data' ? 'active' : ''}`} onClick={() => setTab('data')}><DatabaseBackup size={13} style={{ display: 'inline', marginRight: 4 }} />{t('tabData', lang)}</button>
-        <button className={`tab-btn ${tab === 'about' ? 'active' : ''}`} onClick={() => setTab('about')}><Info size={13} style={{ display: 'inline', marginRight: 4 }} />{t('tabAbout', lang)}</button>
+        <button className={`tab-btn ${tab === 'engine' ? 'active' : ''}`} onClick={() => setTab('engine')}><Cpu size={13} className="tab-icon" />{t('tabEngine', lang)}</button>
+        <button className={`tab-btn ${tab === 'general' ? 'active' : ''}`} onClick={() => setTab('general')}><Palette size={13} className="tab-icon" />{t('tabGeneral', lang)}</button>
+        <button className={`tab-btn ${tab === 'security' ? 'active' : ''}`} onClick={() => setTab('security')}><ShieldAlert size={13} className="tab-icon" />{t('tabSecurity', lang)}</button>
+        <button className={`tab-btn ${tab === 'data' ? 'active' : ''}`} onClick={() => setTab('data')}><DatabaseBackup size={13} className="tab-icon" />{t('tabData', lang)}</button>
+        <button className={`tab-btn ${tab === 'about' ? 'active' : ''}`} onClick={() => setTab('about')}><Info size={13} className="tab-icon" />{t('tabAbout', lang)}</button>
       </div>
       <div className="view-body">
         <div className="content-wrap">
+          <div className="small muted settings-subtitle-line">{t('settingsSubtitle', lang)}</div>
           {tab === 'engine' && <EngineTab />}
           {tab === 'general' && <GeneralTab />}
           {tab === 'security' && <SecurityTab />}
@@ -54,6 +50,7 @@ export function SettingsView(): React.ReactElement {
 }
 
 function EngineTab(): React.ReactElement {
+  const lang = useLang();
   const { engineStatus, settings, setLoginModalOpen, refreshEngine, showToast } = useApp();
   const [overrideInput, setOverrideInput] = useState(settings.enginePathOverride ?? '');
   const [probing, setProbing] = useState(false);
@@ -65,9 +62,9 @@ function EngineTab(): React.ReactElement {
     try {
       const res = await api('engineProbe', { overridePath: override, force: true });
       await refreshEngine();
-      showToast(res?.detected && res?.authState === 'authenticated' ? `Kimi CLI ${res.version} connected` : `Engine probe finished: ${res?.error ?? res?.authState}`);
+      showToast(res?.detected && res?.authState === 'authenticated' ? te('engineConnectedToast', lang, { version: res.version }) : te('engineProbeFinishedToast', lang, { detail: String(res?.error ?? res?.authState ?? '') }));
     } catch (err) {
-      showToast(`Probe failed: ${(err as Error).message}`);
+      showToast(te('probeFailedToast', lang, { msg: (err as Error).message }));
     } finally {
       setProbing(false);
     }
@@ -81,66 +78,66 @@ function EngineTab(): React.ReactElement {
     <div className="form-grid-1">
       <div className="card" data-testid="engine-status-card">
         <div className="row space-between row-wrap">
-          <div className="card-title">Kimi Code CLI Engine</div>
+          <div className="card-title">{t('engineTitle', lang)}</div>
           <div className="row">
             <StatusBadge status={engineStatus?.authState ?? 'unknown'} />
             {engineStatus?.detected && <Badge tone="ok">{engineStatus.version}</Badge>}
           </div>
         </div>
-        <div className="pre-box mt-8">
-          Binary: {engineStatus?.path ?? 'not found'}
+        <div className="pre-box mt-8" dir="ltr">
+          Binary: {engineStatus?.path ?? te('cliNotFoundText', lang)}
           {'\n'}Arch: {engineStatus?.arch ?? '—'}
           {'\n'}Source: {engineStatus?.source ?? '—'} · Protocol version: {engineStatus?.protocolVersion ?? '—'}
           {'\n'}Auth detail: {engineStatus?.authDetail ?? engineStatus?.error ?? 'unknown'}
         </div>
 
         {engineStatus && engineStatus.availableModels.length > 0 && (
-          <div className="small muted mt-8">
-            Negotiated models ({engineStatus.availableModels.length}): {engineStatus.availableModels.map((m) => m.name).join(', ')}
+          <div className="small muted mt-8" dir="auto">
+            {te('negotiatedModelsLabel', lang, { count: engineStatus.availableModels.length })} <span dir="ltr">{engineStatus.availableModels.map((m) => m.name).join(', ')}</span>
           </div>
         )}
 
         <div className="row-wrap mt-12">
           <button className="btn btn-sm btn-primary" onClick={() => setLoginModalOpen(true)} data-testid="settings-signin-btn">
-            <KeyRound size={12} /> Sign in with official Kimi
+            <KeyRound size={12} /> {t('signInKimi', lang)}
           </button>
           <button className="btn btn-sm" disabled={probing} onClick={() => void probe()}>
-            <RefreshCw size={12} /> {probing ? 'Probing…' : 'Re-probe engine'}
+            <RefreshCw size={12} /> {probing ? te('probingLabel', lang) : t('reprobe', lang)}
           </button>
           <button className="btn btn-sm" onClick={async () => { await api('engineSelectBinary'); await refreshEngine(); }}>
-            Choose binary…
+            {t('chooseBinary', lang)}
           </button>
           <button className="btn btn-sm btn-ghost" onClick={() => void api('engineOpenInstallGuide')}>
-            Official install guide
+            {te('officialInstallGuideBtn', lang)}
           </button>
         </div>
 
         <div className="row mt-12">
-          <input className="input mono" value={overrideInput} onChange={(e) => setOverrideInput(e.target.value)} placeholder="/Users/you/.kimi-code/bin/kimi" />
-          <button className="btn btn-sm" onClick={() => void probe(overrideInput.trim() || null)}>Apply path</button>
+          <input className="input mono" value={overrideInput} onChange={(e) => setOverrideInput(e.target.value)} placeholder="/Users/you/.kimi-code/bin/kimi" style={{ direction: 'ltr' }} />
+          <button className="btn btn-sm" onClick={() => void probe(overrideInput.trim() || null)}>{t('applyPath', lang)}</button>
           {settings.enginePathOverride && (
             <button className="btn btn-sm btn-ghost" onClick={() => { setOverrideInput(''); void probe(null); }}>
-              Auto-detect
+              {t('autoDetect', lang)}
             </button>
           )}
         </div>
       </div>
 
       <div className="card">
-        <div className="card-title">Official installation (only if CLI missing)</div>
-        <p className="small muted">If Kimi CLI is not installed, run this official installer yourself or copy it below. Kimia never silently downloads/replaces your CLI and never copies credentials.</p>
+        <div className="card-title">{te('officialInstallOnlyTitle', lang)}</div>
+        <p className="small muted">{te('officialInstallHelp', lang)}</p>
         <div className="row">
-          <pre className="pre-box grow">{engineStatus?.officialInstallCommand ?? 'curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash'}</pre>
+          <pre className="pre-box grow" dir="ltr">{engineStatus?.officialInstallCommand ?? 'curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash'}</pre>
         </div>
       </div>
 
       <div className="card">
-        <div className="card-title">Execution defaults (app-local)</div>
+        <div className="card-title">{te('execDefaultsTitle', lang)}</div>
         <div className="form-grid mt-8">
           <div>
-            <label className="field-label">Default model</label>
+            <label className="field-label">{te('defaultModelLabel', lang)}</label>
             <select className="select" value={settings.defaultModel ?? ''} onChange={(e) => void updatePref({ defaultModel: e.target.value || null })}>
-              <option value="">CLI session default</option>
+              <option value="">{te('cliSessionDefaultOpt', lang)}</option>
               {(engineStatus?.availableModels ?? []).map((m) => (
                 <option key={m.value} value={m.value}>
                   {m.name} ({m.value})
@@ -149,9 +146,9 @@ function EngineTab(): React.ReactElement {
             </select>
           </div>
           <div>
-            <label className="field-label">Default thinking</label>
+            <label className="field-label">{te('defaultThinkingLabel', lang)}</label>
             <select className="select" value={settings.defaultThinking ?? ''} onChange={(e) => void updatePref({ defaultThinking: e.target.value || null })}>
-              <option value="">CLI session default</option>
+              <option value="">{te('cliSessionDefaultOpt', lang)}</option>
               {(engineStatus?.availableThinking ?? []).map((t) => (
                 <option key={t.value} value={t.value}>
                   {t.name}
@@ -160,18 +157,18 @@ function EngineTab(): React.ReactElement {
             </select>
           </div>
           <div>
-            <label className="field-label">Global concurrency limit (1–4)</label>
+            <label className="field-label">{te('concurrencyLimitLabel', lang)}</label>
             <select className="select" value={settings.concurrencyLimit} onChange={(e) => void updatePref({ concurrencyLimit: Number(e.target.value) })}>
               {[1, 2, 3, 4].map((n) => (
-                <option key={n} value={n}>{n} parallel runs</option>
+                <option key={n} value={n}>{te('parallelRunsOpt', lang, { n })}</option>
               ))}
             </select>
           </div>
           <div>
-            <label className="field-label">Default permission mode</label>
+            <label className="field-label">{te('defaultPermModeLabel', lang)}</label>
             <select className="select" value={settings.defaultPermissionMode} onChange={(e) => void updatePref({ defaultPermissionMode: e.target.value })}>
-              <option value="default">Default (Always Ask)</option>
-              <option value="plan">Plan (read-only)</option>
+              <option value="default">{te('defaultAlwaysAskOpt', lang)}</option>
+              <option value="plan">{te('planReadOnlyOpt', lang)}</option>
             </select>
           </div>
         </div>
@@ -185,7 +182,8 @@ function GeneralTab(): React.ReactElement {
   const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
   const set = async (patch: Record<string, unknown>) => {
     await api('settingsUpdate', { patch });
-    showToast(lang === 'fa' ? 'تنظیمات ذخیره شد' : 'Preferences saved');
+    const nextLang: LanguageCode = patch.language === 'fa' ? 'fa' : patch.language === 'en' ? 'en' : lang;
+    showToast(t('prefsSavedToast', nextLang));
   };
   return (
     <div className="form-grid-1">
@@ -231,7 +229,7 @@ function GeneralTab(): React.ReactElement {
           <input type="checkbox" checked={settings.launchAtLogin} onChange={(e) => void set({ launchAtLogin: e.target.checked })} />
           {t('launchAtLogin', lang)}
         </label>
-        <div className="small muted mt-8">{String(appState?.sleepDisclosure ?? '')}</div>
+        <div className="small muted mt-8 sleep-disclosure-note">{bi(lang, String(appState?.sleepDisclosure ?? ''), 'اجرای پس‌زمینه فقط زمانی که مک روشن و بیدار است (یا به برق متصل است و خواب نمی‌رود) کار می‌کند. خوابیدن یا خاموش کردن سیستم، اجرای موتور محلی را متوقف می‌کند؛ روتین‌های ازدست‌رفته طبق سیاست اجرای عقب‌افتادهٔ خود اجرا می‌شوند.')}</div>
       </div>
 
       <div className="card">
@@ -250,6 +248,7 @@ function GeneralTab(): React.ReactElement {
 }
 
 function SecurityTab(): React.ReactElement {
+  const lang = useLang();
   const { securityState, appState } = useApp();
   const [audit, setAudit] = useState<any[]>([]);
   useEffect(() => {
@@ -263,33 +262,33 @@ function SecurityTab(): React.ReactElement {
   return (
     <div className="form-grid-1">
       <div className="card">
-        <div className="card-title">Execution mode: Trusted local (not an OS sandbox)</div>
-        <p className="small muted">{securityState?.isolationDisclosure}</p>
+        <div className="card-title">{t('securityModeTitle', lang)}</div>
+        <p className="small muted" dir="auto">{securityState?.isolationDisclosure}</p>
         <div className="small">
-          Default permission policy: <Badge tone="ok">Always Ask (mode default)</Badge> <Badge>Plan mode allowed</Badge> <Badge tone="danger">Auto / YOLO blocked by app policy</Badge>
+          {te('defaultPolicyRowLabel', lang)} <Badge tone="ok">{te('alwaysAskModeBadge', lang)}</Badge> <Badge>{te('planAllowedBadge', lang)}</Badge> <Badge tone="danger">{te('autoYoloBlockedBadge', lang)}</Badge>
         </div>
         <div className="small muted mt-8">
-          Emergency stop: <strong>{securityState?.emergencyStopped ? 'ACTIVE' : 'inactive'}</strong> · Active runs: {appState?.activeRuns ?? 0}
+          {te('emergencyShortLabel', lang)} <strong>{securityState?.emergencyStopped ? te('emergencyActiveUpper', lang) : te('emergencyInactiveLower', lang)}</strong> · {te('activeRunsCountLabel', lang, { count: appState?.activeRuns ?? 0 })}
         </div>
         {securityState?.emergencyStopped && (
-          <button className="btn btn-primary mt-8" onClick={async () => { await api('securityResumeAfterStop'); }}>Resume workspace</button>
+          <button className="btn btn-primary mt-8" onClick={async () => { await api('securityResumeAfterStop'); }}>{t('resumeWorkspace', lang)}</button>
         )}
       </div>
 
       <div className="card">
-        <div className="card-title">Audit log (action metadata only, prompts & secrets excluded)</div>
+        <div className="card-title">{t('auditLogTitle', lang)}</div>
         <div style={{ maxHeight: 340, overflowY: 'auto' }} className="mt-8">
           {audit.map((a) => (
             <div key={a.id} className="small row space-between" style={{ padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
-              <span>
+              <span dir="ltr">
                 <strong>{a.actionClass}</strong> · {a.target}
               </span>
-              <span className="muted">
+              <span className="muted mono" dir="ltr">
                 {a.outcome} · {new Date(a.createdAt).toLocaleTimeString()}
               </span>
             </div>
           ))}
-          {audit.length === 0 && <div className="small muted">No audit events yet.</div>}
+          {audit.length === 0 && <div className="small muted">{te('noAuditYet', lang)}</div>}
         </div>
       </div>
     </div>
@@ -297,6 +296,7 @@ function SecurityTab(): React.ReactElement {
 }
 
 function DataTab(): React.ReactElement {
+  const lang = useLang();
   const { appState, showToast } = useApp();
   const [backups, setBackups] = useState<Array<{ path: string; name: string; sizeBytes: number; createdAt: string }>>([]);
   const [restoreInfo, setRestoreInfo] = useState<{ path: string; report: any } | null>(null);
@@ -307,42 +307,42 @@ function DataTab(): React.ReactElement {
   return (
     <div className="form-grid-1">
       <div className="card">
-        <div className="card-title">Local data location</div>
-        <div className="pre-box mt-8">{appState?.appDataDir}</div>
+        <div className="card-title">{t('dataLocationTitle', lang)}</div>
+        <div className="pre-box mt-8" dir="ltr">{appState?.appDataDir}</div>
         <div className="row-wrap mt-8">
           <button className="btn btn-sm" onClick={() => void api('appRevealPath', { path: appState?.appDataDir })}>
-            Reveal in Finder
+            {t('revealFinder', lang)}
           </button>
           <button
             className="btn btn-sm btn-primary"
             onClick={async () => {
               const r = await api('appCreateBackup');
-              showToast(`Backup created: ${r.path}`);
+              showToast(te('backupCreatedToast', lang, { path: r.path }));
               await loadBackups();
             }}
             data-testid="create-backup-btn"
           >
-            <DatabaseBackup size={13} /> Create SQLite backup
+            <DatabaseBackup size={13} /> {t('createBackup', lang)}
           </button>
           <button
             className="btn btn-sm"
             onClick={async () => {
               const r = await api('appExportDiagnostics', { includeConversationTitles: false });
-              showToast(`Sanitized diagnostics saved: ${r.path}`);
+              showToast(te('sanitizedSavedToast', lang, { path: r.path }));
             }}
           >
-            <Download size={13} /> Export sanitized diagnostics (.tar.gz)
+            <Download size={13} /> {t('exportDiag', lang)}
           </button>
         </div>
-        <div className="small muted mt-8">Secrets, Kimi OAuth tokens and prompt bodies are never written into diagnostic bundles. SQLite files are stored in a user-only directory (0700); encryption at rest depends on macOS FileVault.</div>
+        <div className="small muted mt-8">{te('dataDirPrivacyNote', lang)}</div>
       </div>
 
       <div className="card">
-        <div className="card-title">Backups & restore (with dry-run)</div>
-        {backups.length === 0 && <div className="small muted mt-8">No backups in default folder yet.</div>}
+        <div className="card-title">{t('backupsRestoreTitle', lang)}</div>
+        {backups.length === 0 && <div className="small muted mt-8">{te('noBackupsYet', lang)}</div>}
         {backups.map((b) => (
           <div key={b.path} className="row space-between small mt-8">
-            <div className="grow truncate mono">{b.name} ({Math.round(b.sizeBytes / 1024)} KB)</div>
+            <div className="grow truncate mono" dir="ltr">{b.name} ({Math.round(b.sizeBytes / 1024)} KB)</div>
             <button
               className="btn btn-sm"
               onClick={async () => {
@@ -350,7 +350,7 @@ function DataTab(): React.ReactElement {
                 setRestoreInfo({ path: b.path, report });
               }}
             >
-              Dry-run & restore…
+              {te('dryRunRestoreBtn', lang)}
             </button>
           </div>
         ))}
@@ -358,28 +358,28 @@ function DataTab(): React.ReactElement {
 
       {restoreInfo && (
         <Modal
-          title="Restore dry-run report"
+          title={te('restoreDryRunTitle', lang)}
           onClose={() => setRestoreInfo(null)}
           wide
           footer={
             <>
               <button className="btn" onClick={() => setRestoreInfo(null)}>
-                Close
+                {t('closeAction', lang)}
               </button>
               <button
                 className="btn btn-danger"
                 disabled={!restoreInfo.report.ok}
                 onClick={async () => {
                   await api('appRestoreBackup', { backupPath: restoreInfo.path, confirmed: true });
-                  showToast('Restoring database and restarting Kimia…');
+                  showToast(te('restoringRestartToast', lang));
                 }}
               >
-                Restore & restart app
+                {te('restoreRestartBtn', lang)}
               </button>
             </>
           }
         >
-          <pre className="pre-box">{JSON.stringify(restoreInfo.report, null, 2)}</pre>
+          <pre className="pre-box" dir="ltr">{JSON.stringify(restoreInfo.report, null, 2)}</pre>
         </Modal>
       )}
     </div>
@@ -402,9 +402,9 @@ function AppIconPicker({ onSaved }: { onSaved: () => void }): React.ReactElement
   ];
   return (
     <div data-testid="app-icon-picker">
-      <div className="row space-between">
+      <div className="row space-between icon-picker-head">
         <label className="field-label" style={{ marginBottom: 0 }}>{t('appIconTitle', lang)}</label>
-        <span className="small muted" data-testid="app-icon-effective">{t('dockIcon', lang)}: {state?.effective ?? mode}</span>
+        <span className="small muted" data-testid="app-icon-effective" data-effective={state?.effective ?? mode}>{t('dockIcon', lang)}: {t(state?.effective === 'light' ? 'iconLight' : 'iconDark', lang)}</span>
       </div>
       <div className="kb-icon-options mt-8" role="group" aria-label="App Icon">
         {options.map((opt) => (
@@ -489,7 +489,7 @@ function UpdatesCard(): React.ReactElement {
         <input type="checkbox" checked={settings.autoDownloadUpdates} onChange={(e) => void setPref({ autoDownloadUpdates: e.target.checked })} data-testid="auto-download-updates-toggle" />
         {t('updatesAutoDownload', lang)}
       </label>
-      <div className="row mt-8" style={{ gap: 12, alignItems: 'center' }}>
+      <div className="row mt-8 update-channel-row" style={{ gap: 12, alignItems: 'center' }}>
         <label className="field-label" style={{ marginBottom: 0 }}>{t('updatesChannel', lang)}</label>
         <select className="select" style={{ maxWidth: 200 }} value={settings.betaUpdates ? 'beta' : 'stable'} onChange={(e) => void setPref({ betaUpdates: e.target.value === 'beta' })} data-testid="update-channel-select">
           <option value="stable">{t('channelStable', lang)}</option>
@@ -625,30 +625,35 @@ function AboutTab(): React.ReactElement {
         <div className="row" style={{ gap: 14, alignItems: 'center' }}>
           <img src="./icons/icon-dark.png" alt="Kimia logo" width={52} height={52} style={{ borderRadius: 12 }} data-testid="about-logo" />
           <div>
-            <div className="card-title" data-testid="about-product-name">Kimia {appState?.version ?? '0.2.0'}</div>
-            <div className="small muted">{t('tagline', lang)} · Powered by Kimi Code</div>
+            <div className="card-title" data-testid="about-product-name" dir="ltr">Kimia {appState?.version ?? '0.4.0'}</div>
+            <div className="small muted" dir="auto">{t('tagline', lang)}{' · '}{bi(lang, 'Powered by Kimi Code', 'قدرت‌گرفته از Kimi Code')}</div>
           </div>
         </div>
-        <p className="small muted mt-8">
-          Independent, unofficial local-first AI workspace for macOS (Apple Silicon and Intel), powered by the official Kimi Code CLI over the Agent Client Protocol (ACP).
-          Not affiliated with, sponsored by or endorsed by Moonshot AI, xAI, Cursor or OpenBot. Database schema v{appState?.schemaVersion ?? '—'}.
+        <p className="small muted mt-8" dir="auto">
+          {bi(
+            lang,
+            `Independent, unofficial local-first AI workspace for macOS (Apple Silicon and Intel), powered by the official Kimi Code CLI over the Agent Client Protocol (ACP). Not affiliated with, sponsored by or endorsed by Moonshot AI, xAI, Cursor or OpenBot. Database schema v${appState?.schemaVersion ?? '—'}.`,
+            `فضای کاری هوش مصنوعی مستقل، غیررسمی و محلی برای macOS (Apple Silicon و Intel) که با Kimi Code CLI رسمی از طریق پروتکل ACP کار می‌کند. وابسته به Moonshot AI، xAI، Cursor یا OpenBot نیست و از سوی آن‌ها حمایت یا تأیید نشده است. نسخهٔ اسکیمای پایگاه‌داده: \u2066v${appState?.schemaVersion ?? '—'}\u2069.`,
+          )}
         </p>
-        <p className="small muted">
-          Third-party notices: Kimi Code CLI (MIT, Moonshot AI) remains a separate installed engine. Electron (MIT), ACP TypeScript SDK (Apache-2.0, Zed Industries), Model Context Protocol SDK (MIT), React (MIT), Vite (MIT), zod (MIT), croner (MIT), semver (ISC), yauzl (MIT), lucide-react (ISC), xterm.js (MIT). No OpenBot PolyForm Noncommercial code or assets were used. App icon design #03 is original project artwork.
-        </p>
+        <div className="small muted mt-8 third-party-note">
+          <div>{te('thirdPartyNoticeLabel', lang)}</div>
+          <div dir="ltr" className="ltr-block mt-4">Kimi Code CLI (MIT, Moonshot AI), Electron (MIT), ACP TypeScript SDK (Apache-2.0, Zed Industries), Model Context Protocol SDK (MIT), React (MIT), Vite (MIT), zod (MIT), croner (MIT), semver (ISC), yauzl (MIT), lucide-react (ISC), xterm.js (MIT).</div>
+          <div className="mt-4">{bi(lang, 'Kimi Code CLI remains a separate installed engine. No OpenBot PolyForm Noncommercial code or assets were used. App icon design #03 is original project artwork.', 'Kimi Code CLI یک موتور مستقلِ نصب‌شده است. هیچ کد یا دارایی با مجوز OpenBot PolyForm Noncommercial استفاده نشده و طرح آیکون شمارهٔ ۰۳ اثر اختصاصی این پروژه است.')}</div>
+        </div>
       </div>
       <UpdatesCard />
       <div className="card">
         <div className="card-title">{t('keyboardShortcuts', lang)}</div>
         <div className="mt-8 small">
           {[
-            ['⌘K', 'Quick Switch (search chats, agents, tasks, views)'],
-            ['⌘N', 'New teammate / thread'],
-            ['⌘,', 'Settings'],
-            ['⌘Enter / Enter', 'Send message (IME composition safe)'],
-            ['Esc', 'Dismiss menus and dialogs'],
+            ['⌘K', te('shortcutQuickSwitchLabel', lang)],
+            ['⌘N', te('shortcutNewBotLabel', lang)],
+            ['⌘,', t('settingsTitle', lang)],
+            ['⌘Enter / Enter', te('shortcutSendLabel', lang)],
+            ['Esc', te('shortcutDismissLabel', lang)],
           ].map(([k, d]) => (
-            <div key={k} className="row space-between" style={{ padding: '4px 0' }}>
+            <div key={k} className="row space-between shortcut-row" style={{ padding: '4px 0' }}>
               <span>{d}</span>
               <span className="kbd">{k}</span>
             </div>
@@ -657,4 +662,9 @@ function AboutTab(): React.ReactElement {
       </div>
     </div>
   );
+}
+
+function useLang(): LanguageCode {
+  const { settings } = useApp();
+  return settings.language === 'fa' ? 'fa' : 'en';
 }

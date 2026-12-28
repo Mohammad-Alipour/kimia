@@ -6,7 +6,14 @@ Historical entries refer to the previous product name **Kimi Bot**; starting in 
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed (0.4.0 — UI/UX overhaul, pending owner approval — not released)
+- **Design System consolidation:** unified color tokens, consistent button radii and heights across primary/secondary/soft buttons, refined dark surfaces on pure-black `#000` and clean light surfaces, consistent input backgrounds and high-contrast focus rings; removed scattered duplicate CSS override blocks and backdrop blur (no Glassmorphism, gradients or heavy glow).
+- **Chat & Composer reading experience:** borderless readable agent messages in a centered column, softer neutral user bubbles (light gray in Light mode, refined dark gray in Dark mode), full-width styled Markdown tables and code blocks with language header and Copy action, one-click copy message button, and composer aligned to the reading column.
+- **Sidebar & native macOS UX:** collapsible sidebar via header button, native **View → Toggle Sidebar** menu item and `⌘B` shortcut (persisted across reload), logical inline borders/padding for RTL, cleaned menu spacing and keyboard hints, and keyboard focus trap inside modals with Escape close and focus restore.
+- **Complete Persian localization & typography:** Vazirmatn variable font bundled locally (SIL OFL 1.1, license included), full Persian translations across shell, sidebar, menus, chat, composer, approvals, modals, Settings, Skills & MCP and views, native macOS menu labels switched dynamically with language, instant language switching without reload, and natural Persian text rendering with `lang` updates while keeping the shell layout in familiar LTR positions (sidebar stays on the left per owner preference), plus directional isolates for interpolated numbers/names and LTR preservation for code/paths.
+- **Skills & Settings decluttering:** removed duplicate inner view headers on Settings and Skills & MCP overlays, compact two-line-clamped skill cards, refreshed App Icon picker selection state, and improved text contrast (WCAG AA verified across tokens).
+- **Persian reading polish (owner feedback):** window columns stay LTR (sidebar on the left), Persian labels, headings, checkboxes, selects, placeholders and prose are genuinely right-aligned RTL, while `unicode-bidi: plaintext` keeps English paragraphs in Persian mode LTR without sentence scrambling and mixed-language menu labels use proper bidi isolation in their correct word order.
+- **Code blocks always LTR and left-aligned:** commands and code render left-aligned at the left edge in every language, theme and container; Copy lives inside a non-overlapping header bar (`position: static`) with a language label, and geometric E2E regression checks enforce zero overlap in both Persian and English.
 
 ## [0.3.1] - 2026-12-28
 

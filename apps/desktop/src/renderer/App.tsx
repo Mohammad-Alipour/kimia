@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { X, PanelLeft } from 'lucide-react';
 import { AppProvider, useApp, type ViewKey } from './store.js';
+import type { StringKey } from './i18n.js';
 import { MessengerSidebar } from './components/MessengerSidebar.js';
 import { ChatView } from './components/ChatView.js';
 import { BotDetailPanel } from './components/BotDetailPanel.js';
@@ -17,25 +18,24 @@ import { AgentModal } from './components/AgentModal.js';
 import { LoginModal } from './components/LoginModal.js';
 import { QuickSwitch } from './components/QuickSwitch.js';
 
-const OVERLAY_TITLES: Record<Exclude<ViewKey, 'chat'>, string> = {
-  tasks: 'Tasks & delegation',
-  approvals: 'Approvals',
-  routines: 'All routines',
-  memory: 'Memory',
-  browser: 'Browser workspace',
-  terminal: 'Terminal',
-  tools: 'Skills & MCP manager',
-  cu: 'Native Computer Use',
-  settings: 'Settings',
+const OVERLAY_KEYS: Record<Exclude<ViewKey, 'chat'>, StringKey> = {
+  tasks: 'viewTasks',
+  approvals: 'viewApprovals',
+  routines: 'viewRoutines',
+  memory: 'viewMemory',
+  browser: 'viewBrowser',
+  terminal: 'viewTerminal',
+  tools: 'viewTools',
+  cu: 'viewCu',
+  settings: 'settings',
 };
 
 function Shell(): React.ReactElement {
-  const { booted, activeView, agentModal, loginModalOpen, toast, panel, navigate, securityState } = useApp();
+  const { booted, activeView, agentModal, loginModalOpen, toast, panel, navigate, securityState, t, sidebarCollapsed, toggleSidebar } = useApp();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && activeView !== 'chat') {
-        // Let inner modals handle Escape first if any open.
         if (!document.querySelector('.modal-backdrop')) navigate('chat');
       }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'b') {
@@ -49,25 +49,37 @@ function Shell(): React.ReactElement {
 
   if (!booted) {
     return (
-      <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#000', color: '#b1b1b1' }} role="status">
-        Opening Kimia…
+      <div className="kb-boot-screen" role="status">
+        {t('openingApp')}
       </div>
     );
   }
 
   return (
-    <div className={`kb-app ${panel && activeView === 'chat' ? 'with-panel' : ''}`} data-testid="app-shell">
+    <div className={`kb-app ${panel && activeView === 'chat' ? 'with-panel' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`} data-testid="app-shell">
       <MessengerSidebar />
       <main className="kb-main">
+        {activeView !== 'chat' && sidebarCollapsed && (
+          <div className="kb-floating-side-toggle">
+            <button className="kb-icon-btn" onClick={toggleSidebar} aria-label={t('sidebarCollapsedLabel')} title={t('toggleSidebarAction')} data-testid="sidebar-toggle-floating-btn">
+              <PanelLeft size={16} />
+            </button>
+          </div>
+        )}
         <ChatView />
         {activeView !== 'chat' && (
-          <section className="kb-workspace-overlay" aria-label={OVERLAY_TITLES[activeView]} data-testid={`overlay-${activeView}`}>
+          <section className="kb-workspace-overlay" aria-label={t(OVERLAY_KEYS[activeView])} data-testid={`overlay-${activeView}`}>
             <div className="kb-overlay-head">
-              <span className="kb-overlay-title">{OVERLAY_TITLES[activeView]}</span>
-              {securityState?.emergencyStopped && <span className="kb-overlay-alert">Emergency Stop active</span>}
+              {sidebarCollapsed && (
+                <button className="kb-icon-btn" onClick={toggleSidebar} aria-label={t('sidebarCollapsedLabel')} title={t('toggleSidebarAction')}>
+                  <PanelLeft size={16} />
+                </button>
+              )}
+              <span className="kb-overlay-title">{t(OVERLAY_KEYS[activeView])}</span>
+              {securityState?.emergencyStopped && <span className="kb-overlay-alert">{t('emergencyStopActiveBanner')}</span>}
               <span className="fill" />
-              <button className="btn btn-sm" onClick={() => navigate('chat')} data-testid="close-workspace-overlay-btn"><PanelLeft size={13} /> Back to chat</button>
-              <button className="kb-icon-btn" onClick={() => navigate('chat')} aria-label="Close workspace view" data-testid="close-workspace-overlay-icon"><X size={17} /></button>
+              <button className="btn btn-sm" onClick={() => navigate('chat')} data-testid="close-workspace-overlay-btn"><PanelLeft size={14} /> {t('backToChat')}</button>
+              <button className="kb-icon-btn" onClick={() => navigate('chat')} aria-label={t('closeWorkspaceView')} data-testid="close-workspace-overlay-icon"><X size={17} /></button>
             </div>
             <div className="kb-overlay-body">
               {activeView === 'tasks' && <TasksView />}

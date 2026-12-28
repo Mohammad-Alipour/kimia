@@ -25,20 +25,23 @@ Kimia is a local-first macOS desktop workspace for persistent AI teammates and a
 
 ## Screenshots (demo data)
 
-Interface screenshots below were captured from the real application UI in an isolated demo workspace with **synthetic demo data and a simulated demo ACP responder** (no real user account, no private paths, no API keys). The **Settings → About / Updates** screenshot was captured directly from the real packaged `0.3.0` Homebrew install after a live GitHub Releases check ("You are up to date").
+Interface screenshots below were captured from the real redesigned application UI (the `0.4.0` interface branch, not a separate published `0.4.0` release) in an isolated demo workspace with **synthetic demo data and a simulated demo ACP responder** (no real user account, no private paths, no API keys). The Persian screenshot shows the LTR window layout preserved with right-aligned RTL Persian prose in Vazirmatn and LTR code blocks.
 
-- Dark workspace, group chat and agent roster: `docs/media/demo-chat-dark.png`
+- Dark workspace, Markdown table and code block: `docs/media/demo-chat-dark.png`
+- Persian interface (LTR shell, RTL Vazirmatn prose, LTR code): `docs/media/demo-chat-fa-dark.png`
 - Light interface theme: `docs/media/demo-chat-light.png`
 - Appearance → App Icon (Dark / Light / System): `docs/media/demo-app-icon-settings.png`
-- Settings → About / Updates (real packaged `0.3.0` live check, Homebrew-managed mode) and Security settings: `docs/media/demo-updates-settings.png`, `docs/media/demo-security-settings.png`
+- Settings → About / Updates (redesigned Updates and shortcuts UI) and Security settings: `docs/media/demo-updates-settings.png`, `docs/media/demo-security-settings.png`
 
 ![Kimia dark workspace](docs/media/demo-chat-dark.png)
 
+![Kimia Persian interface with RTL text and LTR code](docs/media/demo-chat-fa-dark.png)
+
 ## Current status and release availability
 
-- Version `0.3.0` is packaged as `Kimia.app` inside `Kimia-<version>-arm64.dmg` / `Kimia-<version>-x64.dmg` (plus matching updater `.zip` archives), signed locally with **Ad-hoc** signatures — **no paid Apple Developer ID or notarization required**.
+- Each release is packaged as `Kimia.app` inside `Kimia-<version>-arm64.dmg` / `Kimia-<version>-x64.dmg` (plus matching updater `.zip` archives), signed locally with **Ad-hoc** signatures — **no paid Apple Developer ID or notarization required**.
 - Release integrity for updates is provided by an **Ed25519-signed manifest (`kimia-release.json` + `.sig`)** verified against a public key pinned in the app, plus **SHA-256** checksums (`SHA256SUMS.txt`). See [Release & Update guide](docs/guides/release-update.md).
-- **Official release `0.3.0` is publicly available** at [GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases) and anonymous in-app update checks are live. Future releases are built by `release.yml` as **Draft Releases** from an exact verified tag commit and published only with owner approval.
+- **The latest official public release is [`0.3.1`](https://github.com/Mohammad-Alipour/kimia/releases/tag/v0.3.1)** at [GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases/latest) and anonymous in-app update checks are live. Future releases are built by `release.yml` as **Draft Releases** from an exact verified tag commit and published only with owner approval.
 - **License:** **Apache License 2.0** ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)) with explicit trademark non-grant for the Kimia name and logo. Code is open source; the brand mark remains with the owner.
 
 ### Download & verify a Release DMG
@@ -117,7 +120,7 @@ npm run verify:dist   # verifies arm64, bundle id, codesign, icons, installs and
 
 `npm run dist` uses `identity: null` in `electron-builder.yml`, applies free **Ad-hoc** signing with `codesign --force --deep --sign -` in `scripts/after-pack.cjs`, verifies `codesign --verify --deep --strict`, and runs with `--publish never` — no upload and no Apple Developer certificate needed.
 
-## Upgrading from Kimi Bot (`0.1.x`) or Kimia (`0.2.x`) to Kimia (`0.3.0`)
+## Upgrading from Kimi Bot (`0.1.x`) or Kimia (`0.2.x`) to Kimia (`0.3.x`)
 
 `Kimi Bot` was renamed to **`Kimia`** for display, while internal compatibility identifiers were deliberately kept stable so an upgrade does **not** create a fresh database:
 

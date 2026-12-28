@@ -6,22 +6,13 @@ import { Badge, ConfirmModal, EmptyState, Modal, StatusBadge } from '../componen
 import { useApp } from '../store.js';
 
 export function SkillsMcpView(): React.ReactElement {
+  const { t: tr } = useApp();
   const [tab, setTab] = useState<'skills' | 'mcp'>('skills');
   return (
     <div className="center-pane">
-      <div className="view-header">
-        <div>
-          <strong style={{ fontSize: 16 }}>Skills & MCP Tools</strong>
-          <div className="small muted">Review file hashes and tool inventories before enabling executable capabilities.</div>
-        </div>
-      </div>
-      <div className="tabs-bar">
-        <button className={`tab-btn ${tab === 'skills' ? 'active' : ''}`} onClick={() => setTab('skills')}>
-          Skills
-        </button>
-        <button className={`tab-btn ${tab === 'mcp' ? 'active' : ''}`} onClick={() => setTab('mcp')}>
-          MCP Servers
-        </button>
+      <div className="tabs-bar kb-sub-tabs-bar">
+        <button className={`tab-btn ${tab === 'skills' ? 'active' : ''}`} onClick={() => setTab('skills')}>{tr('skillsTabLabel')}</button>
+        <button className={`tab-btn ${tab === 'mcp' ? 'active' : ''}`} onClick={() => setTab('mcp')}>{tr('mcpServersTabLabel')}</button>
       </div>
       {tab === 'skills' ? <SkillsPane /> : <McpPane />}
     </div>
@@ -29,7 +20,7 @@ export function SkillsMcpView(): React.ReactElement {
 }
 
 function SkillsPane(): React.ReactElement {
-  const { projectId, browserTabs, showToast } = useApp();
+  const { projectId, browserTabs, showToast, t: tr } = useApp();
   const [skills, setSkills] = useState<SkillInfo[]>([]);
   const [query, setQuery] = useState('');
   const [authorOpen, setAuthorOpen] = useState(false);
@@ -54,14 +45,14 @@ function SkillsPane(): React.ReactElement {
   const enableForScope = async (s: SkillInfo, scope: 'project' | 'user', enabled: boolean) => {
     try {
       if (scope === 'project' && !projectId) {
-        showToast('Select an active project first');
+        showToast(tr('selectActiveProjectFirst'));
         return;
       }
       const res = await api('skillSetEnabled', { skillId: s.id, scope, projectId: scope === 'project' ? projectId : undefined, enabled });
-      showToast(enabled ? `Enabled in ${res.targetPath}` : `Disabled (${res.targetPath})`);
+      showToast(enabled ? tr('enabledInPathToast', { path: res.targetPath }) : tr('disabledInPathToast', { path: res.targetPath }));
       await load();
     } catch (err) {
-      showToast(`Skill ${enabled ? 'enable' : 'disable'} failed: ${(err as Error).message}`);
+      showToast(tr('skillToggleFailedToast', { action: enabled ? tr('enableInProjectBtn') : tr('disableInProjectBtn'), msg: (err as Error).message }));
     }
   };
 
@@ -70,38 +61,37 @@ function SkillsPane(): React.ReactElement {
   return (
     <div className="view-body">
       <div className="content-wrap">
+        <div className="small muted skills-sub-note">{tr('reviewSkillHashesNote')}</div>
         <div className="row-wrap space-between mb-12">
-          <input className="input" style={{ maxWidth: 320 }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter skills by name or description…" />
+          <input dir="auto" className="input" style={{ maxWidth: 320 }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr('filterSkillsPh')} />
           <div className="row">
             <button className="btn btn-sm" onClick={() => { setAuthorOpen(true); }}>
-              <Plus size={13} /> Author skill
-            </button>
-            <button className="btn btn-primary btn-sm" onClick={async () => { const r = await api('skillImport'); if (r) { showToast(`Imported '${r.name}' into staging — review files then Approve`); await load(); } }} data-testid="skill-import-btn">
-              <Upload size={13} /> Import skill…
-            </button>
+              <Plus size={13} />{tr('authorSkillBtn')}</button>
+            <button className="btn btn-primary btn-sm" onClick={async () => { const r = await api('skillImport'); if (r) { showToast(tr('importedStagingToast', { name: r.name })); await load(); } }} data-testid="skill-import-btn">
+              <Upload size={13} />{tr('importSkillBtn')}</button>
           </div>
         </div>
 
-        {filtered.length === 0 && <EmptyState title="No skills found" body="Skills are discovered from ~/.kimi-code/skills, ~/.agents/skills and project .kimi-code/skills, plus skills you stage here." />}
+        {filtered.length === 0 && <EmptyState title={tr('noSkillsFoundTitle')} body={tr('noSkillsFoundBody')} />}
 
         {filtered.map((s) => (
-          <div key={`${s.scope}-${s.id}`} className="card" data-testid={`skill-card-${s.name}`}>
+          <div key={`${s.scope}-${s.id}`} className="card kb-skill-card" data-testid={`skill-card-${s.name}`}>
             <div className="row space-between row-wrap">
               <div className="card-title">
                 {s.name}
                 <Badge>{s.scope}</Badge>
                 <Badge tone={s.reviewState === 'approved' || s.reviewState === 'installed' ? 'ok' : 'warn'}>{s.reviewState}</Badge>
-                {s.managedByApp && projectEnabled(s) && <Badge tone="info">Enabled in this project</Badge>}
-                {!s.managedByApp && s.enabledScopes.includes('user-native') && <Badge tone="ok">Active (user skill dir)</Badge>}
+                {s.managedByApp && projectEnabled(s) && <Badge tone="info">{tr('enabledInProjectBadge')}</Badge>}
+                {!s.managedByApp && s.enabledScopes.includes('user-native') && <Badge tone="ok">{tr('activeUserDirBadge')}</Badge>}
               </div>
-              <span className="small mono dim">sha256 {s.sha256.slice(0, 12)}…</span>
+              <span className="small mono dim" dir="ltr">sha256 {s.sha256.slice(0, 12)}…</span>
             </div>
-            <div className="small muted mt-4">{s.description || '(no description)'}</div>
-            <div className="small dim mono mt-4 truncate">{s.sourcePath}</div>
+            <div dir="auto" className="small muted mt-4 skill-desc-text" title={s.description || undefined}>{s.description || tr('noDescriptionText')}</div>
+            <div className="small dim mono mt-4 truncate" dir="ltr">{s.sourcePath}</div>
 
             <details className="mt-8">
               <summary className="small" style={{ cursor: 'pointer' }}>
-                Files ({s.files.length})
+                {tr('filesCountLabel', { count: s.files.length })}
               </summary>
               <div className="mt-4">
                 {s.files.map((f) => (
@@ -121,9 +111,7 @@ function SkillsPane(): React.ReactElement {
                             showToast((err as Error).message);
                           }
                         }}
-                      >
-                        View
-                      </button>
+                      >{tr('viewFileBtn')}</button>
                     </div>
                   </div>
                 ))}
@@ -132,18 +120,17 @@ function SkillsPane(): React.ReactElement {
 
             <div className="row-wrap mt-8">
               {s.managedByApp && s.reviewState === 'staged' && (
-                <button className="btn btn-sm btn-primary" onClick={async () => { await api('skillApprove', { skillId: s.id }); showToast('Skill marked approved'); await load(); }}>
-                  <CheckCircle2 size={12} /> Approve review
-                </button>
+                <button className="btn btn-sm btn-primary" onClick={async () => { await api('skillApprove', { skillId: s.id }); showToast(tr('skillMarkedApprovedToast')); await load(); }}>
+                  <CheckCircle2 size={12} />{tr('approveReviewBtn')}</button>
               )}
 
               {s.managedByApp && s.reviewState === 'approved' && (
                 <>
                   <button className="btn btn-sm" onClick={() => void enableForScope(s, 'project', !projectEnabled(s))}>
-                    {projectEnabled(s) ? 'Disable in this project' : 'Enable in this project'}
+                    {projectEnabled(s) ? tr('disableInProjectBtn') : tr('enableInProjectBtn')}
                   </button>
                   <button className="btn btn-sm btn-ghost" onClick={() => void enableForScope(s, 'user', !s.enabledScopes.includes('user'))}>
-                    {s.enabledScopes.includes('user') ? 'Disable for all users' : 'Enable for user'}
+                    {s.enabledScopes.includes('user') ? tr('disableForUsersBtn') : tr('enableForUserBtn')}
                   </button>
                 </>
               )}
@@ -152,13 +139,11 @@ function SkillsPane(): React.ReactElement {
                 <button
                   className="btn btn-sm btn-danger"
                   onClick={async () => {
-                    if (!window.confirm(`Remove staged skill ${s.name} from app storage and owned links?`)) return;
+                    if (!window.confirm(tr('confirmRemoveSkill', { name: s.name }))) return;
                     await api('skillDeleteStaged', { skillId: s.id });
                     await load();
                   }}
-                >
-                  Remove
-                </button>
+                >{tr('removeSkillBtn')}</button>
               )}
 
               {s.hasWorkflow && (
@@ -168,15 +153,14 @@ function SkillsPane(): React.ReactElement {
                     // Check if skill contains workflow JSON block
                     const content = await api('skillReadFile', { skillId: s.id, relativePath: 'SKILL.md', projectId: projectId ?? undefined });
                     if (!content.includes('```json')) {
-                      showToast('This skill is a prompt/instruction skill, not a recorded browser workflow.');
+                      showToast(tr('promptNotWorkflowToast'));
                       return;
                     }
                     setReplaySkill(s);
                     setReplayTabId(browserTabs[0]?.id ?? '');
                   }}
                 >
-                  <Play size={12} /> Replay workflow…
-                </button>
+                  <Play size={12} />{tr('replayWorkflowBtn')}</button>
               )}
             </div>
           </div>
@@ -185,14 +169,12 @@ function SkillsPane(): React.ReactElement {
 
       {authorOpen && (
         <Modal
-          title="Author a skill"
+          title={tr('authorSkillModalTitle')}
           onClose={() => setAuthorOpen(false)}
           wide
           footer={
             <>
-              <button className="btn" onClick={() => setAuthorOpen(false)}>
-                Cancel
-              </button>
+              <button className="btn" onClick={() => setAuthorOpen(false)}>{tr('cancelAction')}</button>
               <button
                 className="btn btn-primary"
                 disabled={!name.trim() || !desc.trim() || !body.trim()}
@@ -202,22 +184,20 @@ function SkillsPane(): React.ReactElement {
                   setName('');
                   setDesc('');
                   setBody('');
-                  showToast('Skill written to app library');
+                  showToast(tr('skillWrittenToast'));
                   await load();
                 }}
-              >
-                Write skill
-              </button>
+              >{tr('writeSkillBtn')}</button>
             </>
           }
         >
           <div className="form-grid-1">
-            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="skill-name (letters, digits, dashes)" />
-            <input className="input" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="One-line description and when to use it" />
-            <textarea className="textarea mono" rows={10} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Markdown instructions, checklists, or steps…" />
+            <input dir="auto" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('skillSlugPh')} />
+            <input dir="auto" className="input" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder={tr('skillDescPh')} />
+            <textarea className="textarea mono" rows={10} value={body} onChange={(e) => setBody(e.target.value)} placeholder={tr('skillBodyPh')} />
             <label className="check-row">
-              <input type="checkbox" checked={approveNow} onChange={(e) => setApproveNow(e.target.checked)} />
-              Mark reviewed & approved immediately (otherwise stays staged for review)
+              <input dir="auto" type="checkbox" checked={approveNow} onChange={(e) => setApproveNow(e.target.checked)} />
+              {tr('markApprovedNowLabel')}
             </label>
           </div>
         </Modal>
@@ -233,13 +213,11 @@ function SkillsPane(): React.ReactElement {
 
       {replaySkill && (
         <Modal
-          title={`Replay workflow: ${replaySkill.name}`}
+          title={tr('replayModalTitle', { name: replaySkill.name })}
           onClose={() => setReplaySkill(null)}
           footer={
             <>
-              <button className="btn" onClick={() => setReplaySkill(null)}>
-                Cancel
-              </button>
+              <button className="btn" onClick={() => setReplaySkill(null)}>{tr('cancelAction')}</button>
               <button
                 className="btn btn-primary"
                 disabled={!replayTabId}
@@ -247,24 +225,22 @@ function SkillsPane(): React.ReactElement {
                   try {
                     const res = await api('skillReplayWorkflow', { skillId: replaySkill.id, tabId: replayTabId, confirmed: true });
                     setReplaySkill(null);
-                    showToast(`Replay ${res.ok ? 'completed' : 'stopped'}: ${res.log.join(' | ').slice(0, 200)}`);
+                    showToast(tr('replayResultToast', { state: res.ok ? tr('replayStateCompleted') : tr('replayStateStopped'), log: res.log.join(' | ').slice(0, 200) }));
                   } catch (err) {
-                    showToast(`Replay failed: ${(err as Error).message}`);
+                    showToast(tr('replayFailedToast', { msg: (err as Error).message }));
                   }
                 }}
-              >
-                Confirm & run steps
-              </button>
+              >{tr('confirmRunStepsBtn')}</button>
             </>
           }
         >
           {browserTabs.length === 0 ? (
-            <div className="small">Open a browser tab in Browser view first to replay steps into.</div>
+            <div className="small">{tr('replayOpenBrowserFirst')}</div>
           ) : (
             <div className="form-grid-1">
-              <div className="small muted">Steps execute in your visible browser tab using stored selectors (navigate/click/input). No passwords were recorded.</div>
+              <div className="small muted">{tr('replayStepsNote')}</div>
               <select className="select" value={replayTabId} onChange={(e) => setReplayTabId(e.target.value)}>
-                <option value="">Select target tab…</option>
+                <option value="">{tr('selectTargetTabPh')}</option>
                 {browserTabs.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.title} ({t.url})
@@ -280,7 +256,7 @@ function SkillsPane(): React.ReactElement {
 }
 
 function McpPane(): React.ReactElement {
-  const { projectId, showToast } = useApp();
+  const { projectId, showToast, t: tr } = useApp();
   const [servers, setServers] = useState<McpServerDef[]>([]);
   const [editOpen, setEditOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<McpServerDef | null>(null);
@@ -305,10 +281,10 @@ function McpPane(): React.ReactElement {
     setTestingIds((p) => ({ ...p, [s.id]: true }));
     try {
       const r = await api('mcpTest', { mcpId: s.id });
-      showToast(r.result.ok ? `${s.name}: connected, ${r.result.tools.length} tools (${r.result.durationMs}ms)` : `${s.name} test failed: ${r.result.error}`);
+      showToast(r.result.ok ? tr('mcpConnectedToast', { name: s.name, count: r.result.tools.length, ms: r.result.durationMs }) : tr('mcpTestFailedToast', { name: s.name, error: String(r.result.error ?? '') }));
       await load();
     } catch (err) {
-      showToast(`Test failed: ${(err as Error).message}`);
+      showToast(tr('testFailedToast', { msg: (err as Error).message }));
     } finally {
       setTestingIds((p) => ({ ...p, [s.id]: false }));
     }
@@ -318,28 +294,27 @@ function McpPane(): React.ReactElement {
     <div className="view-body">
       <div className="content-wrap">
         <div className="row space-between mb-12">
-          <div className="small muted">MCP servers are passed to Kimi sessions over ACP only when enabled AND trusted. Editing transport resets trust.</div>
+          <div className="small muted">{tr('mcpTrustNote')}</div>
           <button className="btn btn-primary btn-sm" onClick={() => { setEditTarget(null); setEditOpen(true); }}>
-            <Plus size={13} /> Add MCP server
-          </button>
+            <Plus size={13} />{tr('addMcpServerBtn')}</button>
         </div>
 
-        {servers.length === 0 && <EmptyState title="No custom MCP servers configured" body="Add stdio or HTTP MCP servers. Kimia never modifies your global ~/.kimi-code/mcp.json or auto-starts untrusted servers." />}
+        {servers.length === 0 && <EmptyState title={tr('noMcpConfiguredTitle')} body={tr('noMcpConfiguredBody')} />}
 
         {servers.map((s) => (
-          <div key={s.id} className="card" data-testid={`mcp-card-${s.name}`}>
+          <div key={s.id} className="card kb-mcp-card" data-testid={`mcp-card-${s.name}`}>
             <div className="row space-between row-wrap">
               <div className="card-title">
                 <PlugZap size={15} />
                 {s.name}
-                <Badge>{s.scope === 'global' ? 'Global' : 'Project'}</Badge>
-                <Badge tone={s.trusted ? 'ok' : 'warn'}>{s.trusted ? 'Trusted' : 'Untrusted'}</Badge>
+                <Badge>{s.scope === 'global' ? tr('globalScopeBadge') : tr('projectScopeBadge')}</Badge>
+                <Badge tone={s.trusted ? 'ok' : 'warn'}>{s.trusted ? tr('trustedLabelBadge') : tr('untrustedLabelBadge')}</Badge>
                 <StatusBadge status={s.enabled ? 'ok' : 'idle'} />
               </div>
-              <Badge tone={s.lastStatus === 'ok' ? 'ok' : s.lastStatus === 'failed' ? 'danger' : 'muted'}>{s.lastStatus}</Badge>
+              <Badge tone={s.lastStatus === 'ok' ? 'ok' : s.lastStatus === 'failed' ? 'danger' : 'muted'}>{s.lastStatus === 'ok' ? tr('readyLabel') : s.lastStatus === 'failed' ? tr('failedLabel') : tr('neverTested')}</Badge>
             </div>
 
-            <div className="small mono muted mt-4">
+            <div className="small mono muted mt-4" dir="ltr">
               {s.transport.type === 'stdio' ? `stdio: ${s.transport.command} ${s.transport.args.join(' ')}` : `http: ${s.transport.url}`}
             </div>
             {s.lastError && <div className="small mt-4" style={{ color: 'var(--danger)' }}>{s.lastError}</div>}
@@ -363,34 +338,29 @@ function McpPane(): React.ReactElement {
             )}
 
             <div className="row-wrap mt-8">
-              <button className="btn btn-sm" onClick={() => { setEditTarget(s); setEditOpen(true); }} data-testid="edit-mcp-btn">Edit</button>
+              <button className="btn btn-sm" onClick={() => { setEditTarget(s); setEditOpen(true); }} data-testid="edit-mcp-btn">{tr('editActionLabel')}</button>
               <button className="btn btn-sm" disabled={Boolean(testingIds[s.id])} onClick={() => void test(s)}>
-                <PlugZap size={12} /> {testingIds[s.id] ? 'Testing…' : 'Test connection'}
+                <PlugZap size={12} /> {testingIds[s.id] ? tr('testingInProgressLabel') : tr('testConnectionBtn')}
               </button>
               {!s.enabled ? (
                 <button
                   className="btn btn-sm btn-primary"
                   onClick={() => {
                     if (s.lastStatus !== 'ok') {
-                      showToast('Run Test connection successfully before enabling');
+                      showToast(tr('runTestBeforeEnableToast'));
                       return;
                     }
                     setTrustServer(s);
                   }}
                 >
-                  <ShieldCheck size={12} /> Enable…
-                </button>
+                  <ShieldCheck size={12} />{tr('enableWithDotsBtn')}</button>
               ) : (
-                <button className="btn btn-sm" onClick={async () => { await api('mcpSetEnabled', { mcpId: s.id, enabled: false }); await load(); }}>
-                  Disable
-                </button>
+                <button className="btn btn-sm" onClick={async () => { await api('mcpSetEnabled', { mcpId: s.id, enabled: false }); await load(); }}>{tr('disableShortBtn')}</button>
               )}
               <button
                 className="btn btn-sm btn-danger"
                 onClick={() => setDeleteTarget(s)}
-              >
-                Delete
-              </button>
+              >{tr('deleteAction')}</button>
             </div>
           </div>
         ))}
@@ -405,17 +375,17 @@ function McpPane(): React.ReactElement {
             setEditOpen(false);
             await load();
             showToast(wasEdit
-              ? (transportChanged ? 'MCP updated — transport/secret changed so trust was reset; run Test connection before enabling' : 'MCP settings updated')
-              : 'MCP definition saved (untrusted & disabled until tested and approved)');
+              ? (transportChanged ? tr('mcpUpdatedTrustResetToast') : tr('mcpUpdatedToast'))
+              : tr('mcpSavedToast'));
           }}
         />
       )}
 
       {deleteTarget && (
         <ConfirmModal
-          title={`Delete MCP server ${deleteTarget.name}?`}
-          body="Deletes this connection definition and its encrypted secret entries from local storage and closes live sessions that had its tools loaded. Files and external accounts are unaffected."
-          confirmLabel="Delete server"
+          title={tr('deleteMcpTitle', { name: deleteTarget.name })}
+          body={tr('deleteMcpBody')}
+          confirmLabel={tr('deleteServerBtnLabel')}
           danger
           onCancel={() => setDeleteTarget(null)}
           onConfirm={async () => {
@@ -423,9 +393,9 @@ function McpPane(): React.ReactElement {
               await api('mcpDelete', { mcpId: deleteTarget.id });
               setDeleteTarget(null);
               await load();
-              showToast('MCP server and its stored secrets deleted');
+              showToast(tr('mcpDeletedToast'));
             } catch (err) {
-              showToast(`Delete failed: ${(err as Error).message}`);
+              showToast(tr('deleteMcpFailedToast', { msg: (err as Error).message }));
             }
           }}
         />
@@ -433,13 +403,11 @@ function McpPane(): React.ReactElement {
 
       {trustServer && (
         <Modal
-          title={`Enable ${trustServer.name}?`}
+          title={tr('enableMcpConfirmTitle', { name: trustServer.name })}
           onClose={() => setTrustServer(null)}
           footer={
             <>
-              <button className="btn" onClick={() => setTrustServer(null)}>
-                Cancel
-              </button>
+              <button className="btn" onClick={() => setTrustServer(null)}>{tr('cancelAction')}</button>
               <button
                 className="btn btn-primary"
                 onClick={async () => {
@@ -447,19 +415,17 @@ function McpPane(): React.ReactElement {
                     await api('mcpSetEnabled', { mcpId: trustServer.id, enabled: true, trustConfirmed: true });
                     setTrustServer(null);
                     await load();
-                    showToast('MCP server enabled for future sessions');
+                    showToast(tr('mcpEnabledToast'));
                   } catch (err) {
                     showToast((err as Error).message);
                   }
                 }}
-              >
-                Trust & enable
-              </button>
+              >{tr('trustAndEnableBtn')}</button>
             </>
           }
         >
           <p className="small">
-            Enabling starts or connects this server from future Kimi sessions in scope <strong>{trustServer.scope}</strong>. Tools it exposes become callable by agents subject to Kimi permission prompts.
+            {tr('enableMcpInfoBody')} ({trustServer.scope === 'global' ? tr('globalScopeBadge') : tr('projectScopeBadge')})
           </p>
         </Modal>
       )}
@@ -475,7 +441,7 @@ function formatKvForEdit(map: Record<string, string> | undefined): string {
 }
 
 function McpEditModal({ projectId, existing, onClose, onSaved }: { projectId: string | null; existing?: McpServerDef | null; onClose: () => void; onSaved: (wasEdit: boolean, transportChanged: boolean) => void }): React.ReactElement {
-  const { showToast } = useApp();
+  const { showToast, t: tr } = useApp();
   const [name, setName] = useState(existing?.name ?? '');
   const [scope, setScope] = useState<'project' | 'global'>(existing?.scope ?? 'project');
   const [kind, setKind] = useState<'stdio' | 'http'>(existing?.transport.type ?? 'stdio');
@@ -519,25 +485,25 @@ function McpEditModal({ projectId, existing, onClose, onSaved }: { projectId: st
 
   return (
     <Modal
-      title={existing ? `Edit MCP server — ${existing.name}` : 'Add MCP server definition'}
+      title={existing ? tr('mcpEditModalTitleEdit', { name: existing.name }) : tr('mcpAddModalTitle')}
       onClose={onClose}
       wide
       testId="mcp-edit-modal"
       footer={
         <>
-          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn" onClick={onClose}>{tr('cancelAction')}</button>
           <button className="btn btn-primary" disabled={busy || !name.trim() || (kind === 'stdio' ? !command.trim() : !url.trim())} onClick={() => void save()} data-testid="save-mcp-def-btn">
-            {busy ? 'Saving…' : existing ? 'Save changes' : 'Save definition'}
+            {busy ? tr('savingAction') : existing ? tr('saveChangesBtnLabel') : tr('saveDefinitionBtnLabel')}
           </button>
         </>
       }
     >
       <div className="form-grid-1">
         <div className="row-wrap">
-          <input className="input grow" style={{ minWidth: 220 }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Server name (e.g. local-fs)" data-testid="mcp-name-input" />
+          <input dir="auto" className="input grow" style={{ minWidth: 220 }} value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('mcpNamePh')} data-testid="mcp-name-input" />
           <select className="select" style={{ width: 'auto' }} value={scope} onChange={(e) => setScope(e.target.value as 'project' | 'global')}>
-            <option value="project">Project scope</option>
-            <option value="global">Global (all projects)</option>
+            <option value="project">{tr('projectScopeOpt')}</option>
+            <option value="global">{tr('globalScopeOpt')}</option>
           </select>
           <button type="button" className={`btn btn-sm ${kind === 'stdio' ? 'btn-primary' : ''}`} onClick={() => setKind('stdio')}>
             stdio
@@ -549,25 +515,25 @@ function McpEditModal({ projectId, existing, onClose, onSaved }: { projectId: st
 
         {kind === 'stdio' ? (
           <>
-            <input className="input" value={command} onChange={(e) => setCommand(e.target.value)} placeholder="Absolute command (e.g. /opt/homebrew/bin/node or npx)" data-testid="mcp-command-input" />
-            <input className="input" value={argsText} onChange={(e) => setArgsText(e.target.value)} placeholder="Arguments separated by spaces (e.g. /path/server.js /path/dir)" />
+            <input className="input" value={command} onChange={(e) => setCommand(e.target.value)} placeholder={tr('commandPhStdio')} data-testid="mcp-command-input" />
+            <input className="input" value={argsText} onChange={(e) => setArgsText(e.target.value)} placeholder={tr('argsPhStdio')} />
             <div>
-              <label className="field-label">Environment variables</label>
-              <textarea className="textarea" rows={3} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder="KEY=value per line — TOKEN/KEY/SECRET values encrypted in macOS Keychain" data-testid="mcp-env-textarea" />
+              <label className="field-label">{tr('envVarsLabel')}</label>
+              <textarea className="textarea" rows={3} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder={tr('envTextPh')} data-testid="mcp-env-textarea" />
             </div>
           </>
         ) : (
           <>
             <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://127.0.0.1:… or https://mcp.example.com/mcp" />
             <div>
-              <label className="field-label">HTTP headers</label>
-              <textarea className="textarea" rows={3} value={headersText} onChange={(e) => setHeadersText(e.target.value)} placeholder="Header-Name=value per line — Authorization/Token encrypted in Keychain" data-testid="mcp-headers-textarea" />
+              <label className="field-label">{tr('httpHeadersLabel')}</label>
+              <textarea className="textarea" rows={3} value={headersText} onChange={(e) => setHeadersText(e.target.value)} placeholder={tr('headersPhHttp')} data-testid="mcp-headers-textarea" />
             </div>
           </>
         )}
         <div className="small muted">
-          {existing ? 'Sensitive values are shown masked. Enter a new value to rotate/replace; clear the value (KEY=) or delete the line to remove that secret. ' : 'TOKEN/KEY/SECRET values are encrypted in macOS Keychain. '}
-          Secret or transport changes revoke trust and reload affected live sessions; re-test and enable again afterwards. Press Delete on the card to remove the server and its stored secrets.
+          {existing ? tr('maskedSecretsHelpEdit') : tr('plainSecretNoteNew')}
+          {tr('secretChangeRevokeNote')}
         </div>
       </div>
     </Modal>

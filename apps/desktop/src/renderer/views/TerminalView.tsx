@@ -7,6 +7,7 @@ import { api } from '../api.js';
 import type { TerminalOutputEvent } from '@kimi-bot/protocol';
 import { Badge, EmptyState } from '../components/common.js';
 import { useApp } from '../store.js';
+import { bi } from '../i18n.js';
 
 interface TermTab {
   id: string;
@@ -17,6 +18,7 @@ interface TermTab {
 }
 
 export function TerminalView(): React.ReactElement {
+  const __lang = useApp().lang;
   const { projectId, project, showToast } = useApp();
   const [terms, setTerms] = useState<TermTab[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -147,7 +149,7 @@ export function TerminalView(): React.ReactElement {
     <div className="center-pane" data-testid="terminal-view">
       <div className="view-header" style={{ paddingBottom: 10 }}>
         <div>
-          <strong style={{ fontSize: 16 }}>Integrated Terminal</strong>
+          <strong style={{ fontSize: 16 }}>{bi(__lang, 'Integrated Terminal', 'ترمینال داخلی')}</strong>
           <div className="small muted">Real zsh PTY in workspace scope — keystrokes go directly to your user shell (not model-controlled).</div>
         </div>
         <button className="btn btn-primary btn-sm" disabled={!projectId} onClick={() => void createTerm()} data-testid="new-terminal-btn">
@@ -175,7 +177,7 @@ export function TerminalView(): React.ReactElement {
         {terms.length === 0 ? (
           <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <EmptyState
-              title="Open a workspace-scoped shell"
+              title={bi(__lang, 'Open a workspace-scoped shell', 'باز کردن shell محدود به پروژه')}
               body="Commands run with your macOS user permissions inside the project folder. Kimi built-in Bash commands execute through its own runtime with Always Ask permission prompts."
               action={
                 <button className="btn btn-primary" disabled={!projectId} onClick={() => void createTerm()}>

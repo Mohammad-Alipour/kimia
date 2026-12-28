@@ -1,11 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { statusLabel, statusTone } from '../api.js';
-import { api } from '../api.js';
+import { Copy, Check, X } from 'lucide-react';
+import { statusLabel, statusTone, api } from '../api.js';
+import { localizeStatus } from '../i18n.js';
+import { useApp } from '../store.js';
 
 export function StatusDot({ status }: { status: string }): React.ReactElement {
-  return <span className={`status-dot ${status}`} aria-label={statusLabel(status)} title={statusLabel(status)} />;
+  const { lang } = useApp();
+  const lbl = localizeStatus(status, lang, statusLabel(status));
+  return <span className={`status-dot ${status}`} aria-label={lbl} title={lbl} />;
 }
 
 export function Badge({ children, tone }: { children: React.ReactNode; tone?: 'ok' | 'warn' | 'danger' | 'info' | 'muted' }): React.ReactElement {
@@ -13,8 +17,11 @@ export function Badge({ children, tone }: { children: React.ReactNode; tone?: 'o
 }
 
 export function StatusBadge({ status }: { status: string }): React.ReactElement {
-  return <Badge tone={statusTone(status)}>{statusLabel(status)}</Badge>;
+  const { lang } = useApp();
+  return <Badge tone={statusTone(status)}>{localizeStatus(status, lang, statusLabel(status))}</Badge>;
 }
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
 export function Modal({
   title,
@@ -31,12 +38,30 @@ export function Modal({
   wide?: boolean;
   testId?: string;
 }): React.ReactElement {
+  const { t } = useApp();
   const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    panelRef.current?.querySelector<HTMLElement>('input, textarea, select, button')?.focus();
+    panelRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && onClose) onClose();
+      if (e.key === 'Escape' && onClose) {
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && panelRef.current) {
+        const items = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null);
+        if (items.length === 0) return;
+        const first = items[0]!;
+        const last = items[items.length - 1]!;
+        if (e.shiftKey && (document.activeElement === first || !panelRef.current.contains(document.activeElement))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -57,8 +82,8 @@ export function Modal({
         <div className="modal-header">
           <strong>{title}</strong>
           {onClose && (
-            <button className="icon-btn" onClick={onClose} aria-label="Close dialog">
-              ✕
+            <button type="button" className="icon-btn" onClick={onClose} aria-label={t('closeDialog')}>
+              <X size={15} />
             </button>
           )}
         </div>
@@ -69,8 +94,10 @@ export function Modal({
   );
 }
 
-export function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }): React.ReactElement {
+export function CopyButton({ text, label }: { text: string; label?: string }): React.ReactElement {
+  const { t } = useApp();
   const [copied, setCopied] = useState(false);
+  const baseLabel = label ?? t('copyAction');
   return (
     <button
       type="button"
@@ -86,31 +113,65 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
         }
       }}
     >
-      {copied ? 'Copied' : label}
+      {copied ? <Check size={12} /> : <Copy size={12} />}
+      {copied ? t('copiedAction') : baseLabel}
     </button>
   );
 }
 
+function extractCodeText(node: unknown): string {
+  try {
+    const arr = Array.isArray(node) ? node : [node];
+    return arr.map((c: any) => {
+      if (c == null) return '';
+      if (typeof c === 'string') return c;
+      if (typeof c === 'number') return String(c);
+      if (Array.isArray(c.props?.children) || typeof c.props?.children === 'string') return extractCodeText(c.props.children);
+      return '';
+    }).join('');
+  } catch {
+    return '';
+  }
+}
+
 export function Markdown({ content }: { content: string }): React.ReactElement {
+  const { t } = useApp();
   return (
-    <div className="md msg-content" dir="auto">
+    <div className="md msg-content">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          pre({ children }) {
-            let raw = '';
+          pre({ children }: { children?: React.ReactNode }) {
+            const raw = extractCodeText(children).replace(/\n$/, '');
+            let langLabel = '';
             try {
               const arr = Array.isArray(children) ? children : [children];
-              raw = arr.map((c: any) => (c?.props?.children ? String(c.props.children) : '')).join('');
-            } catch {
-              raw = '';
-            }
+              const first = arr[0] as { props?: { className?: string } } | undefined;
+              const m = first?.props?.className?.match(/language-([\w+-]+)/);
+              langLabel = m ? m[1]! : '';
+            } catch { langLabel = ''; }
             return (
-              <div className="code-wrap">
-                <CopyButton text={raw.replace(/\n$/, '')} />
-                <pre>{children}</pre>
+              <div className="code-wrap" dir="ltr">
+                <div className="code-bar">
+                  <span className="code-lang mono">{langLabel || 'code'}</span>
+                  <CopyButton text={raw} label={t('copyAction')} />
+                </div>
+                <pre dir="ltr">{children}</pre>
               </div>
             );
+          },
+          table({ children }: { children?: React.ReactNode }) {
+            return (
+              <div className="md-table-wrap">
+                <table>{children}</table>
+              </div>
+            );
+          },
+          p({ children }) {
+            return <p dir="auto">{children}</p>;
+          },
+          li({ children }) {
+            return <li dir="auto">{children}</li>;
           },
           a({ href, children }) {
             return (
@@ -139,9 +200,9 @@ export function Markdown({ content }: { content: string }): React.ReactElement {
 export function EmptyState({ title, body, action }: { title: string; body?: string; action?: React.ReactNode }): React.ReactElement {
   return (
     <div className="empty-state">
-      <div style={{ fontWeight: 600, fontSize: 15, color: 'var(--text)' }}>{title}</div>
+      <div className="empty-state-title">{title}</div>
       {body && (
-        <div className="small" style={{ maxWidth: 440 }}>
+        <div className="small muted empty-state-body">
           {body}
         </div>
       )}
@@ -150,10 +211,12 @@ export function EmptyState({ title, body, action }: { title: string; body?: stri
   );
 }
 
-export function LoadingLine({ label = 'Loading…' }: { label?: string }): React.ReactElement {
+export function LoadingLine({ label }: { label?: string }): React.ReactElement {
+  const { t } = useApp();
   return (
-    <div className="muted small" role="status" style={{ padding: '16px 0' }}>
-      {label}
+    <div className="muted small loading-line" role="status">
+      <span className="loading-dot" aria-hidden="true" />
+      {label ?? t('loadingAction')}
     </div>
   );
 }
@@ -161,7 +224,7 @@ export function LoadingLine({ label = 'Loading…' }: { label?: string }): React
 export function ConfirmModal({
   title,
   body,
-  confirmLabel = 'Confirm',
+  confirmLabel,
   danger,
   onConfirm,
   onCancel,
@@ -173,6 +236,7 @@ export function ConfirmModal({
   onConfirm: () => void;
   onCancel: () => void;
 }): React.ReactElement {
+  const { t } = useApp();
   return (
     <Modal
       title={title}
@@ -180,10 +244,10 @@ export function ConfirmModal({
       footer={
         <>
           <button className="btn" onClick={onCancel}>
-            Cancel
+            {t('cancelAction')}
           </button>
           <button className={`btn ${danger ? 'btn-danger' : 'btn-primary'}`} onClick={onConfirm} data-testid="confirm-modal-ok">
-            {confirmLabel}
+            {confirmLabel ?? t('confirmAction')}
           </button>
         </>
       }
