@@ -62,10 +62,14 @@ python3 - <<'PY'
 import json, subprocess
 api = 'repos/Mohammad-Alipour/kimia/environments/release/deployment-branch-policies'
 existing = json.loads(subprocess.check_output(['gh', 'api', api], text=True)).get('branch_policies', [])
-names = {b['name'] for b in existing}
-for name in ['main', 'v*']:
-    if name not in names:
-        subprocess.run(['gh', 'api', '-X', 'POST', api, '-f', f'name={name}'], check=True, stdout=subprocess.DEVNULL)
+pairs = {(b['name'], b.get('type', 'branch')) for b in existing}
+# Remove legacy branch-typed 'v*' policy if present (it only matches branches, not tags).
+for b in existing:
+    if b['name'] == 'v*' and b.get('type', 'branch') == 'branch':
+        subprocess.run(['gh', 'api', '-X', 'DELETE', f"{api}/{b['id']}"], check=True)
+for name, pol_type in [('main', 'branch'), ('v*', 'tag')]:
+    if (name, pol_type) not in pairs:
+        subprocess.run(['gh', 'api', '-X', 'POST', api, '-H', 'X-GitHub-Api-Version: 2022-11-28', '-f', f'name={name}', '-f', f'type={pol_type}'], check=True, stdout=subprocess.DEVNULL)
 print('branch policies:', sorted(names | {'main', 'v*'}))
 PY
 

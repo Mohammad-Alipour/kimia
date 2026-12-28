@@ -1,8 +1,9 @@
 cask "kimia" do
-  version "0.3.0"
   arch arm: "arm64", intel: "x64"
 
-  sha256 arm: "729b8f57bfc0cb8b16279c5758ee43ecae3896bf1a9bf1bf43ecc4cb839ba295", intel: "66e1a78264bdb01d34ec5707f0415d96d36c3058ecae4132bec46fee3f8496b1"
+  version "0.3.0"
+  sha256 arm:   "36fd0c16f684296476a24dc0e11e3864709630889c0467507e0354fda89d093a",
+         intel: "432807239ac7409bdb3fc0a56bf85029cdb8069204b6eaee8859961bf6d1c614"
 
   url "https://github.com/Mohammad-Alipour/kimia/releases/download/v#{version}/Kimia-#{version}-#{arch}.dmg"
   name "Kimia"

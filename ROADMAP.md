@@ -1,34 +1,41 @@
 # Kimia Roadmap
 
-This roadmap reflects real remaining gaps from `IMPLEMENTATION_STATUS.md` and the release-readiness review. Nothing listed under "Planned" is claimed as implemented today, and roadmap items are not release commitments.
+Language: **English** · Companion: [README.md](README.md) · [CHANGELOG.md](CHANGELOG.md)
 
-## Shipped / verified in current `0.3.0` line (local verification; public release still gated)
+This roadmap is a living planning document, **not** a delivery commitment. Items under **Planned / Not Started** are ideas and directions only — **none of them are implemented or enabled in the app today**, and Kimia never ships placeholder or disabled UI controls for them.
 
-- Real Kimi Code CLI `2.x` ACP integration (`2.11.0` verified): handshake, official login flow, streaming, permission allow/reject, cancel, resume/recovery.
-- Persistent bots, direct/group chats, `@mention` delegation, Tech Lead group coordination, tasks/DAG/worktrees and draft PR confirmation.
-- Always Ask policy enforcement (`default` and `plan` only), exact-content and active-turn approval binding, once-only digest consumption, audit log.
-- Scoped team MCP gateway with per-session bearer tokens, immediate revocation on scope disable/MCP disable, encrypted MCP secrets in Keychain via `safeStorage`, rotation/deletion, legacy and mixed plaintext+ref migration.
+## Shipped in Kimia `0.3.0` (publicly released 2026-12-28)
+
+- Real Kimi Code CLI `2.x` integration over official ACP (`2.11.0` verified): handshake, official login flow, streaming, Always Ask permission allow/reject, cancellation and recovery.
+- Persistent agents (bots), direct and group chats, `@mention` delegation, task DAGs and Git worktrees with explicit review and commit/draft-PR confirmation.
+- Scoped local MCP gateway with per-session bearer tokens and Keychain-encrypted secrets (`safeStorage`), secret rotation/deletion and legacy/mixed plaintext migration.
 - Browser workspace with agent tab leases and approval gating on `browser_click` and `browser_type` (including non-submit typing).
-- Skills staging/approval, memory FTS with confirmation states, cron routines with bounded retry/cooldown/run duration, PTY terminal.
-- Opt-in target-locked Computer Use lease and helper lifecycle (abort on Stop/Emergency Stop/expiry/replacement/permission loss). Physical native click/type still requires user TCC grants.
-- Display rebrand to **Kimia**, approved logo #03 with standard ICNS bundles, independent **App Icon Dark/Light/System** picker, custom Ed25519 + SHA-256 GitHub Releases updater with race-free maintenance gate, pre-update SQLite backup and guided install/rollback, Ad-hoc signing (no Apple Developer ID required) with separate `arm64` and `x64` DMG/ZIP packages and universal Swift helpers, English + Persian (RTL) UI language support, Homebrew Cask/tap structure with non-conflicting Homebrew-managed detection, Draft-first release CI with safe self-hosted-to-GitHub-hosted runner isolation, and pre-migration SQLite backups.
+- Skills staging and review, memory FTS with confirmation states, cron routines, integrated PTY terminal and opt-in target-locked Computer Use leases with TCC gating.
+- Custom GitHub Releases updater (`electron-updater` removed): Ed25519-signed manifest verified against a pinned public key, streaming SHA-256, anti-downgrade SemVer checks, guided install with SQLite backup, launch-health gating, Gatekeeper-pending backup retention and guarded rollback.
+- Independent `arm64` (Apple Silicon) and `x64` (Intel) Ad-hoc-signed DMG and ZIP packages, Apache-2.0 license (`LICENSE` + `NOTICE`), English (default) and Persian (RTL) UI, pure-black Dark and Light themes, independent Dark/Light/System Dock App Icon picker.
+- Public repository, public `v0.3.0` GitHub Release with signed manifest, GitHub-hosted `macos-15` CI/Release pipelines and the operational public Homebrew tap (`brew install --cask mohammad-alipour/tap/kimia`) with non-conflicting Homebrew-managed mode verified on a real Mac.
 
-## Near term — owner decisions and release prerequisites (not blockers inside code, require external authorization)
+## Near-term maintenance & stabilization (small, tested increments)
 
-1. ~~License choice~~ *(completed 2026-12-27: Apache License 2.0 applied by owner decision with `LICENSE` and `NOTICE`; Kimia brand/trademark rights retained).*
-2. **Repository visibility, branch protection and release environment protection** — after owner approval to make the repository public, apply the prepared branch protection rules, required CI checks, `release` environment required reviewers and branch restrictions and enable GitHub secret scanning / push protection per `docs/guides/public-release-runbook.md`.
-3. **Public release and Homebrew tap publication (owner authorization)** — explicitly approve merging PRs (`#2` and `#3`), making `Mohammad-Alipour/kimia` public (CI/release automatically switch to GitHub-hosted `macos-15` runners), publishing tag `v0.3.0` and its reviewed Release. Only after a public Release and a separately published public `Mohammad-Alipour/homebrew-tap` repository exist does `brew install --cask mohammad-alipour/tap/kimia` become operational.
-4. **Optional Apple Developer ID certificate (not required for release)** — only if smoother Gatekeeper first-launch and stable Team ID Keychain ACLs are desired later: add `CSC_LINK`, `CSC_KEY_PASSWORD` and App Store Connect credentials to GitHub Secrets and run Release with `use_developer_id: true` (`electron-builder.developer-id.yml` is already wired).
+1. **`0.3.1` maintenance release:** Homebrew Cask template formatting clean-up (`brew style`-clean output), repository documentation corrections following the public launch, and updated Release Notes packaging.
+2. **Real-world updater validation:** end-to-end live update checks from `0.3.0` to a public patch release (detection, download progress, signature/SHA-256 verification, guided install, restart, data preservation, offline/cancel/retry behavior and safe rollback verification). Homebrew upgrade verified with a real `0.3.0 → 0.3.1` transition once published.
+3. **Physical Intel (`x64`) runtime verification:** run and verify the Intel package on a real Intel Mac (or documented Rosetta environment) in addition to the existing structural `lipo` and `codesign` checks.
+4. **Computer Use physical validation with TCC:** run owner-authorized native click/type/scroll checks with Accessibility and Screen Recording explicitly granted on a test Mac (not auto-granted; CI never simulates success).
+5. **Tracked existing gaps (`IMPLEMENTATION_STATUS.md`):** `ENG-06` (context-usage header indicator, only if supported by negotiated ACP capabilities without fabricated numbers) and `AUT-04` (broader screen-action workflow teaching and redaction UX).
+6. **Optional Apple Developer ID (not required):** only if the owner later decides to purchase a Developer ID certificate to reduce first-launch Open Anyway friction and stabilize Keychain ACLs. Ad-hoc releases remain supported by the pipeline (`use_developer_id`).
 
-## Medium term — real functional gaps tracked in `IMPLEMENTATION_STATUS.md`
+## Planned / Not Started (roadmap only — NOT implemented)
 
-- **Computer Use physical validation with TCC:** run live native click/type/scroll tests on an owner-authorized test Mac with Accessibility and Screen Recording granted to Kimia (currently blocked on TCC in CI/local verification).
-- **`ENG-06` (context-usage header widget):** persist a clean context usage indicator in the main chat header if supported by negotiated ACP capabilities, without fabricating token counts.
-- **`AUT-04` (screen-action teaching):** expand browser workflow recording from click/input workflow replay to a more complete teaching/redaction UX.
-- **Pre-public release brand review:** confirm name clearance for `Kimia` (existing third-party AI software uses of the name are documented in `docs/guides/public-release-checklist.md`) and decide whether to rename the repository (currently intentionally kept `Mohammad-Alipour/kimia` for link and update-feed stability).
-- **Native Intel (`x64`) runtime verification on Intel hardware:** `x64` DMG/ZIP builds are built and verified structurally per architecture (`lipo`, bundle id, Ad-hoc `codesign`), and universal Swift helpers include `x86_64`. Running the `x64` app natively on an Intel Mac (or Rosetta on a test machine) is still pending real execution evidence. Windows (NSIS) and Linux packages are also future work only after real pipelines and tests exist.
+The items below are **future directions under consideration**. None of them exist in Kimia `0.3.x` code, none have user-facing switches today, and each requires a separate design proposal, threat model and explicit owner scope approval before any implementation begins.
 
-## Longer term / optional (explicitly not started)
+- **Kimia user account (optional, never required for local use):** an optional account layer for users who want cross-device identity. Local-only use without an account must remain a first-class, full-featured path; no tracking or mandatory sign-in.
+- **Secure settings synchronization across devices:** end-to-end encrypted sync of non-secret preferences and workspace layout across a user's Macs, with explicit conflict resolution, per-device opt-in and clear data residency. **Secrets are never synced in plaintext.**
+- **GitHub connection and project synchronization:** deeper GitHub integration (e.g. authenticated GitHub operations, issue/PR awareness and optional project metadata sync across machines) using official OAuth / GitHub App flows with scoped, revocable permissions — never storing GitHub tokens in plain files or syncing private repository contents to third-party servers by default.
+- **Synchronization of Skills, Plugins and MCP servers:** optional sync of skill definitions, plugin manifests and MCP server configurations (URLs, commands and non-secret settings). **MCP API keys and credentials remain local in macOS Keychain by default**; any credential sync would require explicit opt-in and end-to-end encryption with separate review.
+- **Windows and Linux support:** packaging, native helper equivalents, path/permission models and CI coverage for Windows and Linux. Today packaging and native Swift helpers target macOS only; cross-platform support is a substantial future engineering track and will only be announced when real tested pipelines exist.
+- **Additional model providers and engine options:** beyond the official Kimi Code CLI engine, supporting other officially documented ACP-compatible agents or model providers with their own official authentication and clear provider boundaries — never reverse-engineered endpoints, cookie scraping or silent API billing substitution.
 
-- **`SEC-03` — OS-level sandboxing:** real process sandbox profiles (`sandbox-exec` or stronger container/VM isolation) to harden trusted-local execution. Currently not implemented and not claimed.
-- **`REM-01`–`REM-03` — remote execution and collaboration:** optional remote runner, additional ACP-compatible model providers (with their own official auth, never cookie scraping), and team/collaboration features. Requires separate design and owner scope approval.
+## Longer-term hardening (not started)
+
+- **`SEC-03` — OS-level sandboxing for tool execution:** evaluate real sandbox profiles (`sandbox-exec` or stronger isolation) to complement the Always Ask permission model. Current execution is explicitly disclosed as **trusted local, not an OS sandbox**.
+- **Brand & legal review:** periodic review of third-party brand/asset attributions and `THIRD_PARTY_NOTICES.md` compliance on each release.
