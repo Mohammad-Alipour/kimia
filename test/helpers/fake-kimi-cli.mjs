@@ -273,6 +273,48 @@ async function handlePrompt(msg) {
     return;
   }
 
+  if ((userText.includes('RICH_MD_DEMO') || userText.includes('Summarize the 0.4.0 release verification steps'))) {
+    const md = [
+      'Here is the release verification summary for **Kimia 0.4.0**:',
+      '',
+      '| Area | Check | Status |',
+      '| --- | --- | --- |',
+      '| Unit & integration | `npm test` | 122 passing |',
+      '| Electron E2E | `npm run test:e2e` | 37 steps passing |',
+      '',
+      '### Key improvements',
+      '1. Settings live inside the main left sidebar with grouped macOS controls.',
+      '2. Plugins, Skills and MCP are unified in a dedicated page.',
+      '',
+      '```bash',
+      'npm run lint && npm run test:e2e',
+      'shasum -a 256 -c SHA256SUMS.txt --ignore-missing',
+      '```',
+      'All checks are ready for review.',
+    ].join('\n');
+    textChunks(sessionId, md, msgId);
+    respond(msg.id, { stopReason: 'end_turn' });
+    return;
+  }
+
+  if ((userText.includes('FA_MD_DEMO') || userText.includes('لطفاً وضعیت انتشار ۰.۴.۰ را خلاصه کن'))) {
+    const fa = [
+      'بله، نسخهٔ **۰.۴.۰** با چیدمان جدید آمادهٔ بررسی است. متن فارسی با فونت **Vazirmatn** کاملاً راست‌چین است و سایدبار در سمت چپ ثابت مانده است.',
+      '',
+      '- تنظیمات در ۱۰ بخش واقعی داخل همان سایدبار اصلی قرار می‌گیرند.',
+      '- پلاگین‌ها و سرورهای MCP در صفحهٔ مستقل `src/views/PluginsView.tsx` مدیریت می‌شوند.',
+      '',
+      '```bash',
+      'npm run test:e2e',
+      'npm run build',
+      '```',
+      'همهٔ بررسی‌ها آماده است.',
+    ].join('\n');
+    textChunks(sessionId, fa, msgId);
+    respond(msg.id, { stopReason: 'end_turn' });
+    return;
+  }
+
   if (userText.includes('CODE_BLOCK_DEMO')) {
     textChunks(sessionId, '```bash\nnpm run lint && npm run test:e2e\nshasum -a 256 -c SHA256SUMS.txt --ignore-missing\n```', msgId);
     respond(msg.id, { stopReason: 'end_turn' });

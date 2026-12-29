@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Search, Plus, Plug, ChevronRight, Settings2, Sun, Moon, Layers3, Activity, CircleHelp,
-  PanelLeft, Pencil, Pin, ArrowUp, ArrowDown, EyeOff, Users, Trash2, ShieldCheck, Terminal, Cpu, ListChecks, ShieldAlert, Database, Download,
+  Search, Plus, Plug, ChevronRight, Settings2, Layers3, Activity,
+  PanelLeft, Pencil, Pin, ArrowUp, ArrowDown, EyeOff, Users, Trash2, ShieldCheck, Terminal, Cpu, ListChecks, ShieldAlert, Database, Download, Palette, Languages, Bot, Info, MoreHorizontal,
 } from 'lucide-react';
 import type { Agent, Conversation, Project } from '../types.js';
 import { api } from '../api.js';
 import { Modal, ConfirmModal } from './common.js';
 import { BotAvatar } from './BotAvatar.js';
 import { useApp, type ViewKey } from '../store.js';
+import { SETTINGS_SECTION_IDS, settingsSectionLabel, type SettingsSection } from '../settings-sections.js';
+import { te } from '../locales-extra.js';
 import { useUpdateState } from '../useUpdates.js';
 
 type RosterItem =
@@ -37,7 +39,8 @@ export function MessengerSidebar(): React.ReactElement {
   const {
     project, projects, projectId, agents, conversations, activeConversationId, previews, unread,
     openConversation, openDirectWithAgent, selectProject, setAgentModal, setPanel,
-    togglePanel, panel, navigate, showToast, refreshProjects, refreshProjectData, engineStatus, securityState, refreshAppState, refreshSettings, t, lang,
+    navigate, showToast, refreshProjects, refreshProjectData, engineStatus, securityState, refreshAppState, t, lang,
+    activeView, settingsSection, setSettingsSection, openSettings, openPlugins,
   } = useApp();
 
   const [filter, setFilter] = useState('');
@@ -46,21 +49,18 @@ export function MessengerSidebar(): React.ReactElement {
   const updateState = useUpdateState();
   const openUpdatesPage = () => {
     setAccountOpen(false);
-    sessionStorage.setItem('kb.settingsTab', 'about');
-    navigate('settings');
-    window.dispatchEvent(new CustomEvent('kb:settings-tab', { detail: 'about' }));
+    openSettings('updates');
   };
   const [groupModal, setGroupModal] = useState<{ preselectAgentId?: string; edit?: Conversation | null } | null>(null);
   const [renameBot, setRenameBot] = useState<Agent | null>(null);
   const [renameConv, setRenameConv] = useState<Conversation | null>(null);
   const [deleteBot, setDeleteBot] = useState<Agent | null>(null);
-  const [aboutOpen, setAboutOpen] = useState(false);
-  const [backupOpen, setBackupOpen] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [hiddenMap, setHiddenMap] = useState<Record<string, string[]>>(() => loadJson('kb.hiddenBots.v1', {}));
   const [orderMap, setOrderMap] = useState<Record<string, string[]>>(() => loadJson('kb.rosterOrder.v1', {}));
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; item: RosterItem } | null>(null);
   const [workspaceSubmenu, setWorkspaceSubmenu] = useState(false);
+  const [settingsFilter, setSettingsFilter] = useState('');
   const accountRef = useRef<HTMLDivElement>(null);
 
   const hiddenIds: string[] = projectId ? (hiddenMap[projectId] ?? []) : [];
@@ -178,14 +178,23 @@ export function MessengerSidebar(): React.ReactElement {
     navigate(v);
   };
 
-  const handleThemeToggle = async () => {
-    const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-    await api('settingsUpdate', { patch: { theme: cur === 'dark' ? 'light' : 'dark' } });
-    await refreshSettings();
-    setAccountOpen(false);
-  };
-
   const workspaceLabel = project?.name ?? t('selectWorkspaceLabel');
+  const sectionIcons: Record<SettingsSection, React.ComponentType<{ size?: number }>> = {
+    general: Settings2,
+    appearance: Palette,
+    language: Languages,
+    providers: Cpu,
+    agents: Bot,
+    permissions: ShieldCheck,
+    memory: Database,
+    plugins: Plug,
+    updates: Download,
+    about: Info,
+  };
+  const visibleSettingsSections = SETTINGS_SECTION_IDS.filter((id) => {
+    const q = settingsFilter.trim().toLowerCase();
+    return !q || settingsSectionLabel(id, lang).toLowerCase().includes(q);
+  });
 
   return (
     <aside className="kb-sidebar" aria-label={t('sidebarAria')} data-testid="sidebar">
@@ -211,6 +220,46 @@ export function MessengerSidebar(): React.ReactElement {
         </div>
       </div>
 
+      {activeView === 'settings' ? (
+        <div className="kb-settings-nav-wrap" data-testid="settings-sidebar-nav">
+          <div className="kb-sidebar-top">
+            <label className="kb-search">
+              <Search size={14} />
+              <input
+                type="search"
+                value={settingsFilter}
+                onChange={(e) => setSettingsFilter(e.target.value)}
+                placeholder={te('setSearchPh', lang)}
+                aria-label={te('setSearchPh', lang)}
+                data-testid="settings-search-input"
+              />
+            </label>
+          </div>
+          <nav className="kb-settings-nav-list" aria-label={t('settingsTitle')}>
+            {visibleSettingsSections.map((id) => {
+              const Icon = sectionIcons[id];
+              const active = settingsSection === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={`kb-settings-nav-item ${active ? 'active' : ''}`}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => setSettingsSection(id)}
+                  data-testid={`settings-nav-${id}`}
+                >
+                  <Icon size={15} />
+                  <span className="fill" dir="auto">{settingsSectionLabel(id, lang)}</span>
+                </button>
+              );
+            })}
+            {visibleSettingsSections.length === 0 && (
+              <div className="kb-settings-no-match small muted">{te('setNoMatch', lang)}</div>
+            )}
+          </nav>
+        </div>
+      ) : (
+        <>
       <div className="kb-sidebar-top">
         <label className="kb-search">
           <Search size={15} />
@@ -232,7 +281,7 @@ export function MessengerSidebar(): React.ReactElement {
           </div>
         )}
         {items.map((it) => (
-          <div key={it.key} className="kb-entry-wrap">
+          <div key={it.key} className={`kb-entry-wrap ${isItemSelected(it) ? 'selected' : ''}`}>
             <button
               className={`kb-chat-entry ${isItemSelected(it) ? 'active' : ''}`}
               onClick={() => void chooseItem(it)}
@@ -254,6 +303,19 @@ export function MessengerSidebar(): React.ReactElement {
                 <span className="kb-entry-top">
                   <span className="kb-entry-name ellipsis" dir="auto">{it.name}</span>
                   <time dir="ltr">{formatClock(it.time, lang)}</time>
+                  <button
+                    type="button"
+                    className="kb-entry-more"
+                    aria-label={`${t('editAction')} ${it.name}`}
+                    title={t('editAction')}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setContextMenu((cur) => (cur?.item.key === it.key ? null : { x: r.right + 6, y: r.top - 4, item: it }));
+                    }}
+                  >
+                    <MoreHorizontal size={14} />
+                  </button>
                 </span>
                 <span className="kb-entry-bottom">
                   <span className="kb-preview ellipsis" dir="auto">{it.preview.replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').slice(0, 120)}</span>
@@ -278,6 +340,8 @@ export function MessengerSidebar(): React.ReactElement {
           </div>
         )}
       </div>
+        </>
+      )}
 
       <div className="kb-side-foot" ref={accountRef}>
         {updateState && (updateState.status === 'downloading' || updateState.status === 'downloaded' || (updateState.status === 'available' && updateState.latestVersion !== updateState.snoozedVersion)) && (
@@ -290,61 +354,64 @@ export function MessengerSidebar(): React.ReactElement {
             )}
           </div>
         )}
-        <button className={`kb-side-action ${panel === 'plugins' ? 'active' : ''}`} onClick={() => togglePanel('plugins')} data-testid="open-plugins-btn">
+        <button className={`kb-side-action ${activeView === 'plugins' ? 'active' : ''}`} onClick={() => openPlugins('discover')} data-testid="open-plugins-btn">
           <span className="kb-round"><Plug size={15} /></span> <span className="fill">{t('pluginsLabel')}</span>
         </button>
-        <button className="kb-account" onClick={() => setAccountOpen((v) => !v)} aria-expanded={accountOpen} data-testid="account-menu-btn">
-          <span className="kb-user-avatar">{(workspaceLabel || 'K').slice(0, 2).toUpperCase()}</span>
-          <span className="kb-col fill">
-            <b className="ellipsis">{workspaceLabel}</b>
-            <small>{engineStatus?.authState === 'authenticated' ? t('kimiConnected') : engineStatus?.authState === 'checking' ? t('checkingKimi') : t('engineSetupShort')}</small>
-          </span>
-        </button>
-
-        {accountOpen && (
-          <div className="kb-account-menu" role="menu" data-testid="account-menu">
-            <button role="menuitem" onClick={() => setWorkspaceSubmenu((v) => !v)} data-testid="switch-workspace-menu-item">
-              <Layers3 size={15} /> <span className="fill">{t('switchWorkspace')}</span> <ChevronRight size={13} />
+        {activeView !== 'settings' ? (
+          <>
+            <div className="kb-account-anchor">
+            <button className="kb-account" onClick={() => setAccountOpen((v) => !v)} aria-expanded={accountOpen} data-testid="account-menu-btn">
+              <span className="kb-user-avatar">{(workspaceLabel || 'K').slice(0, 2).toUpperCase()}</span>
+              <span className="kb-col fill">
+                <b className="ellipsis">{workspaceLabel}</b>
+                <small>{engineStatus?.authState === 'authenticated' ? t('kimiConnected') : engineStatus?.authState === 'checking' ? t('checkingKimi') : t('engineSetupShort')}</small>
+              </span>
             </button>
-            {workspaceSubmenu && (
-              <div className="kb-submenu-list">
-                {projects.map((p) => (
-                  <button key={p.id} className="kb-sub-item" data-testid="workspace-option" data-project-id={p.id} onClick={() => { selectProject(p.id); setAccountOpen(false); setWorkspaceSubmenu(false); }}>
-                    <span className="fill ellipsis">{p.name}</span> {p.id === projectId && '✓'}
+
+            {accountOpen && (
+              <div className="kb-account-menu" role="menu" data-testid="account-menu">
+                <button role="menuitem" onClick={() => setWorkspaceSubmenu((v) => !v)} data-testid="switch-workspace-menu-item">
+                  <Layers3 size={15} /> <span className="fill">{t('switchWorkspace')}</span> <ChevronRight size={13} />
+                </button>
+                {workspaceSubmenu && (
+                  <div className="kb-submenu-list">
+                    {projects.map((p) => (
+                      <button key={p.id} className="kb-sub-item" data-testid="workspace-option" data-project-id={p.id} onClick={() => { selectProject(p.id); setAccountOpen(false); setWorkspaceSubmenu(false); }}>
+                        <span className="fill ellipsis">{p.name}</span> {p.id === projectId && '✓'}
+                      </button>
+                    ))}
+                    <button className="kb-sub-item" onClick={() => { setAccountOpen(false); void addWorkspace(); }}>{t('newWorkspaceFolder')}</button>
+                  </div>
+                )}
+                <div className="kb-menu-sep" />
+                <button role="menuitem" onClick={() => navigateOverlay('tasks')} data-testid="nav-tasks"><ListChecks size={15} /> <span className="fill">{t('tasksShort')}</span></button>
+                <button role="menuitem" onClick={() => navigateOverlay('approvals')} data-testid="nav-approvals"><ShieldCheck size={15} /> <span className="fill">{t('viewApprovals')}</span></button>
+                <button role="menuitem" onClick={() => navigateOverlay('memory')} data-testid="nav-memory"><Database size={15} /> <span className="fill">{t('memoryShort')}</span></button>
+                <button role="menuitem" onClick={() => navigateOverlay('routines')} data-testid="nav-routines"><Activity size={15} /> <span className="fill">{t('allRoutines')}</span></button>
+                <div className="kb-menu-sep" />
+                <button role="menuitem" onClick={() => navigateOverlay('browser')} data-testid="nav-browser"><PanelLeft size={15} /> <span className="fill">{t('browserWorkspaceItem')}</span></button>
+                <button role="menuitem" onClick={() => navigateOverlay('terminal')} data-testid="nav-terminal"><Terminal size={15} /> <span className="fill">{t('terminalItem')}</span></button>
+                <button role="menuitem" onClick={() => navigateOverlay('cu')} data-testid="nav-cu"><Cpu size={15} /> <span className="fill">{t('computerUseNative')}</span></button>
+                <div className="kb-menu-sep" />
+                <button role="menuitem" onClick={() => { setAccountOpen(false); openSettings(); }} data-testid="open-settings-item"><Settings2 size={15} /> <span className="fill">{t('settings')}</span> <kbd className="menu-kbd mono">⌘,</kbd></button>
+                <div className="kb-menu-sep" />
+                {securityState?.emergencyStopped ? (
+                  <button role="menuitem" onClick={async () => { await api('securityResumeAfterStop'); await refreshAppState(); setAccountOpen(false); showToast(t('emergencyClearedToast')); }} data-testid="menu-resume-stop">
+                    <ShieldAlert size={15} /> <span className="fill green">{t('resumeEmergencyStopMenu')}</span>
                   </button>
-                ))}
-                <button className="kb-sub-item" onClick={() => { setAccountOpen(false); void addWorkspace(); }}>{t('newWorkspaceFolder')}</button>
+                ) : (
+                  <button role="menuitem" onClick={async () => { await api('securityEmergencyStop', { reason: 'Account menu emergency stop' }); await refreshAppState(); setAccountOpen(false); showToast(t('emergencyEngagedToast')); }} data-testid="menu-emergency-stop">
+                    <ShieldAlert size={15} /> <span className="fill red">{t('emergencyStopMenu')}</span>
+                  </button>
+                )}
               </div>
             )}
-            <div className="kb-menu-sep" />
-            <button role="menuitem" onClick={() => navigateOverlay('tasks')} data-testid="nav-tasks"><ListChecks size={15} /> <span className="fill">{t('tasksShort')}</span></button>
-            <button role="menuitem" onClick={() => navigateOverlay('approvals')} data-testid="nav-approvals"><ShieldCheck size={15} /> <span className="fill">{t('viewApprovals')}</span></button>
-            <button role="menuitem" onClick={() => navigateOverlay('memory')} data-testid="nav-memory"><Database size={15} /> <span className="fill">{t('memoryShort')}</span></button>
-            <button role="menuitem" onClick={() => navigateOverlay('routines')} data-testid="nav-routines"><Activity size={15} /> <span className="fill">{t('allRoutines')}</span></button>
-            <button role="menuitem" onClick={() => navigateOverlay('browser')} data-testid="nav-browser"><PanelLeft size={15} /> <span className="fill">{t('browserWorkspaceItem')}</span></button>
-            <button role="menuitem" onClick={() => navigateOverlay('terminal')} data-testid="nav-terminal"><Terminal size={15} /> <span className="fill">{t('terminalItem')}</span></button>
-            <button role="menuitem" onClick={() => navigateOverlay('tools')} data-testid="nav-tools"><Plug size={15} /> <span className="fill">{t('skillsMcpManagerItem')}</span></button>
-            <button role="menuitem" onClick={() => navigateOverlay('cu')} data-testid="nav-cu"><Cpu size={15} /> <span className="fill">{t('computerUseNative')}</span></button>
-            <div className="kb-menu-sep" />
-            <button role="menuitem" onClick={() => navigateOverlay('settings')} data-testid="open-settings-item"><Settings2 size={15} /> <span className="fill">{t('settings')}</span> <kbd className="menu-kbd mono">⌘,</kbd></button>
-            <button role="menuitem" onClick={() => void handleThemeToggle()} data-testid="theme-toggle-menu-item">
-              {document.documentElement.getAttribute('data-theme') === 'light' ? <Moon size={15} /> : <Sun size={15} />}
-              <span className="fill">{t('appearanceMenu')}</span>
-              <span className="dim">{document.documentElement.getAttribute('data-theme') === 'light' ? t('lightLabelShort') : t('darkLabelShort')}</span>
-            </button>
-            <button role="menuitem" onClick={() => { setAccountOpen(false); setBackupOpen(true); }}><Database size={15} /> <span className="fill">{t('backupDiagnosticsMenu')}</span></button>
-            <button role="menuitem" onClick={openUpdatesPage} data-testid="open-updates-item"><Download size={15} /> <span className="fill">{t('checkForUpdatesMenu')}</span>{updateState?.status === 'available' ? <span className="dim">{t('newTagLabel')}</span> : null}</button>
-            <button role="menuitem" onClick={() => { setAccountOpen(false); setAboutOpen(true); }}><CircleHelp size={15} /> <span className="fill">{t('aboutKimiaMenu')}</span></button>
-            <div className="kb-menu-sep" />
-            {securityState?.emergencyStopped ? (
-              <button role="menuitem" onClick={async () => { await api('securityResumeAfterStop'); await refreshAppState(); setAccountOpen(false); showToast(t('emergencyClearedToast')); }} data-testid="menu-resume-stop">
-                <ShieldAlert size={15} /> <span className="fill green">{t('resumeEmergencyStopMenu')}</span>
-              </button>
-            ) : (
-              <button role="menuitem" onClick={async () => { await api('securityEmergencyStop', { reason: 'Account menu emergency stop' }); await refreshAppState(); setAccountOpen(false); showToast(t('emergencyEngagedToast')); }} data-testid="menu-emergency-stop">
-                <ShieldAlert size={15} /> <span className="fill red">{t('emergencyStopMenu')}</span>
-              </button>
-            )}
+            </div>
+          </>
+        ) : (
+          <div className="kb-settings-foot-status">
+            <span className={`kb-status-dot ${engineStatus?.authState === 'authenticated' ? 'ok' : ''}`} />
+            <span className="small muted ellipsis">{engineStatus?.authState === 'authenticated' ? t('kimiConnected') : t('engineSetupShort')}</span>
           </div>
         )}
       </div>
@@ -416,8 +483,6 @@ export function MessengerSidebar(): React.ReactElement {
           onCancel={() => setDeleteBot(null)}
         />
       )}
-      {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} engineVersion={engineStatus?.version ?? null} />}
-      {backupOpen && <BackupModal onClose={() => setBackupOpen(false)} />}
     </aside>
   );
 
@@ -501,44 +566,6 @@ function RenameModal({ title, initial, onClose, onSave }: { title: string; initi
       <label className="field-label">{t('nameLabelField')}
         <input dir="auto" className="input" value={val} onChange={(e) => setVal(e.target.value)} maxLength={120} autoFocus onKeyDown={(e) => { if (e.key === 'Enter' && val.trim()) void onSave(val.trim()); }} />
       </label>
-    </Modal>
-  );
-}
-
-function AboutModal({ onClose, engineVersion }: { onClose: () => void; engineVersion: string | null }): React.ReactElement {
-  const { appState, t } = useApp();
-  return (
-    <Modal title={t('aboutKimiaMenu')} onClose={onClose} footer={<button className="btn btn-primary" onClick={onClose}>{t('doneLabel')}</button>}>
-      <div className="form-grid-1">
-        <div className="row" style={{ gap: 14, alignItems: 'center' }}>
-          <img src="./icons/icon-dark.png" alt="Kimia logo" width={56} height={56} style={{ borderRadius: 13 }} />
-          <div>
-            <strong style={{ fontSize: 18 }}>Kimia {appState?.version ?? ''}</strong>
-            <div className="small muted">{t('stIndependently')}</div>
-          </div>
-        </div>
-        <p className="small">{t('aboutBody1')}</p>
-        <p className="small muted">{t('aboutBody2')}</p>
-        <div className="panel-banner"><b>{t('engineLabelShort')}</b><p className="mono" dir="ltr">{engineVersion ? `Kimi Code CLI ${engineVersion}` : t('engineNotDetectedYet')}</p></div>
-      </div>
-    </Modal>
-  );
-}
-
-function BackupModal({ onClose }: { onClose: () => void }): React.ReactElement {
-  const { showToast, appState, t } = useApp();
-  const dir = String(appState?.appDataDir ?? '');
-  return (
-    <Modal title={t('backupModalTitle')} onClose={onClose} footer={<button className="btn" onClick={onClose}>{t('closeAction')}</button>}>
-      <div className="form-grid-1">
-        <div className="panel-banner"><b>{t('localDataDirLabel')}</b><p className="mono small" dir="ltr">{dir}</p></div>
-        <div className="row-wrap">
-          <button className="btn" onClick={async () => { try { const r = await api('appCreateBackup', {}); showToast(t('backupSavedToast', { file: r.path.split('/').pop() ?? '' })); } catch (e) { showToast((e as Error).message); } }}>{t('createBackup')}</button>
-          <button className="btn" onClick={async () => { try { const r = await api('appExportDiagnostics', {}); showToast(t('diagBundleToast', { file: r.path.split('/').pop() ?? '' })); } catch (e) { showToast((e as Error).message); } }}>{t('exportDiag')}</button>
-          {dir && <button className="btn" onClick={() => void api('appRevealPath', { path: dir })}>{t('revealFinder')}</button>}
-        </div>
-        <p className="small muted">{t('backupSecretsNote')}</p>
-      </div>
     </Modal>
   );
 }

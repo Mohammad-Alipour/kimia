@@ -19,7 +19,7 @@ export function SkillsMcpView(): React.ReactElement {
   );
 }
 
-function SkillsPane(): React.ReactElement {
+export function SkillsPane(): React.ReactElement {
   const { projectId, browserTabs, showToast, t: tr } = useApp();
   const [skills, setSkills] = useState<SkillInfo[]>([]);
   const [query, setQuery] = useState('');
@@ -255,7 +255,7 @@ function SkillsPane(): React.ReactElement {
   );
 }
 
-function McpPane(): React.ReactElement {
+export function McpPane(): React.ReactElement {
   const { projectId, showToast, t: tr } = useApp();
   const [servers, setServers] = useState<McpServerDef[]>([]);
   const [editOpen, setEditOpen] = useState(false);

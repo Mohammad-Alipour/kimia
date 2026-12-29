@@ -28,7 +28,7 @@ const enLabels = {
   memory: 'Memory',
   browser: 'Browser',
   terminal: 'Terminal',
-  skillsMcp: 'Skills & MCP',
+  skillsMcp: 'Plugins',
   cu: 'Computer Use',
   fullscreen: 'Toggle Full Screen',
   minimize: 'Minimize',

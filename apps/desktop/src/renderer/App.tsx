@@ -11,7 +11,7 @@ import { RoutinesView } from './views/RoutinesView.js';
 import { MemoryView } from './views/MemoryView.js';
 import { BrowserView } from './views/BrowserView.js';
 import { TerminalView } from './views/TerminalView.js';
-import { SkillsMcpView } from './views/SkillsMcpView.js';
+import { PluginsView } from './views/PluginsView.js';
 import { CuView } from './views/CuView.js';
 import { SettingsView } from './views/SettingsView.js';
 import { AgentModal } from './components/AgentModal.js';
@@ -26,6 +26,7 @@ const OVERLAY_KEYS: Record<Exclude<ViewKey, 'chat'>, StringKey> = {
   browser: 'viewBrowser',
   terminal: 'viewTerminal',
   tools: 'viewTools',
+  plugins: 'pluginsLabel',
   cu: 'viewCu',
   settings: 'settings',
 };
@@ -88,7 +89,7 @@ function Shell(): React.ReactElement {
               {activeView === 'memory' && <MemoryView />}
               {activeView === 'browser' && <BrowserView />}
               {activeView === 'terminal' && <TerminalView />}
-              {activeView === 'tools' && <SkillsMcpView />}
+              {activeView === 'plugins' && <PluginsView />}
               {activeView === 'cu' && <CuView />}
               {activeView === 'settings' && <SettingsView />}
             </div>

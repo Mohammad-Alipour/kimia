@@ -8,6 +8,7 @@ import { canonicalExisting } from '@kimi-bot/tools';
 import type { BrowserWorkspace } from './browser.js';
 import type { DockIconController } from './app-icon.js';
 import type { AppUpdateManager } from './updater.js';
+import type { KimiPluginManager } from './kimi-plugins.js';
 
 export interface MainContext {
   win: BrowserWindow;
@@ -15,6 +16,7 @@ export interface MainContext {
   browser: BrowserWorkspace;
   iconCtl: DockIconController;
   updater: AppUpdateManager;
+  plugins: KimiPluginManager;
   onRequestQuitMode: (mode: 'background' | 'quit_stop' | 'cancel') => void;
   refreshMenu?: (lang: string) => void;
 }
@@ -321,6 +323,25 @@ async function dispatch(
       return orch.mcpTest(p as never);
     case 'mcpSetEnabled':
       return orch.mcpSetEnabled(p as never);
+
+    case 'pluginsMarketplace':
+      return ctx.plugins.listMarketplace(Boolean(p.refresh));
+    case 'pluginsInstalled':
+      return ctx.plugins.listInstalled();
+    case 'pluginGetInfo':
+      return ctx.plugins.getInfo(String(p.id));
+    case 'pluginPreview':
+      return ctx.plugins.preview(String(p.id));
+    case 'pluginInstall':
+      return ctx.plugins.install({ source: p.source as string | undefined, marketplaceId: p.marketplaceId as string | undefined });
+    case 'pluginSetEnabled':
+      await ctx.plugins.setEnabled(String(p.id), Boolean(p.enabled));
+      return { ok: true };
+    case 'pluginRemove':
+      await ctx.plugins.remove(String(p.id));
+      return { ok: true };
+    case 'pluginIcon':
+      return ctx.plugins.getIcon({ pluginId: p.pluginId as string | undefined, iconUrl: p.iconUrl as string | undefined });
 
     // Browser
     case 'browserTabsList':

@@ -16,9 +16,12 @@ import type {
 } from './types.js';
 import { api } from './api.js';
 import { makeT, type LanguageCode, type TranslateFn } from './i18n.js';
+import { isSettingsSection, mapLegacySettingsTab, type SettingsSection } from './settings-sections.js';
+export type { SettingsSection } from './settings-sections.js';
+export type PluginsTab = 'discover' | 'installed' | 'skills' | 'mcp';
 
-export type ViewKey = 'chat' | 'tasks' | 'approvals' | 'routines' | 'memory' | 'browser' | 'terminal' | 'tools' | 'cu' | 'settings';
-export type DetailPanelKind = 'computer' | 'profile' | 'plugins' | null;
+export type ViewKey = 'chat' | 'tasks' | 'approvals' | 'routines' | 'memory' | 'browser' | 'terminal' | 'tools' | 'plugins' | 'cu' | 'settings';
+export type DetailPanelKind = 'computer' | 'profile' | null;
 
 interface AppContextValue {
   booted: boolean;
@@ -38,6 +41,8 @@ interface AppContextValue {
   lang: LanguageCode;
   t: TranslateFn;
   sidebarCollapsed: boolean;
+  settingsSection: SettingsSection;
+  pluginsTab: PluginsTab;
   appState: Record<string, any> | null;
   securityState: { emergencyStopped: boolean; activeRuns: number; pendingApprovals: number; isolationDisclosure: string } | null;
   activeView: ViewKey;
@@ -66,6 +71,10 @@ interface AppContextValue {
   setPanel(p: DetailPanelKind): void;
   togglePanel(p: Exclude<DetailPanelKind, null>): void;
   toggleSidebar(): void;
+  setSettingsSection(sec: SettingsSection): void;
+  setPluginsTab(tab: PluginsTab): void;
+  openSettings(sec?: SettingsSection): void;
+  openPlugins(tab?: PluginsTab): void;
   setProfileTab(t: string): void;
   refreshArtifacts(): Promise<void>;
   setInspectorOpen(open: boolean): void;
@@ -138,6 +147,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       return next;
     });
   }, []);
+  const [settingsSection, setSettingsSectionState] = useState<SettingsSection>(() => {
+    try {
+      const saved = localStorage.getItem('kb.settingsSection.v1');
+      return isSettingsSection(saved) ? saved : 'general';
+    } catch { return 'general'; }
+  });
+  const [pluginsTab, setPluginsTab] = useState<PluginsTab>('discover');
   const [appState, setAppState] = useState<Record<string, any> | null>(null);
   const [securityState, setSecurityState] = useState<AppContextValue['securityState']>(null);
   const [activeView, setActiveView] = useState<ViewKey>('chat');
@@ -334,7 +350,28 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     if (view !== 'browser') {
       void api('browserSetBounds', { x: 0, y: 0, width: 0, height: 0, visible: false }).catch(() => undefined);
     }
+    if (view === 'tools') {
+      setPluginsTab('skills');
+      setActiveView('plugins');
+      return;
+    }
     setActiveView(view);
+  }, []);
+
+  const setSettingsSection = useCallback((sec: SettingsSection) => {
+    setSettingsSectionState(sec);
+    try { localStorage.setItem('kb.settingsSection.v1', sec); } catch { /* ignore */ }
+  }, []);
+
+  const openSettings = useCallback((sec?: SettingsSection) => {
+    if (sec) setSettingsSection(sec);
+    setActiveView('settings');
+  }, [setSettingsSection]);
+
+  const openPlugins = useCallback((tab?: PluginsTab) => {
+    setPluginsTab(tab ?? 'discover');
+    void api('browserSetBounds', { x: 0, y: 0, width: 0, height: 0, visible: false }).catch(() => undefined);
+    setActiveView('plugins');
   }, []);
 
   // Initial boot
@@ -527,13 +564,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const unsubMenu = window.kimiBot.onMenu((action) => {
       setMenuAction({ action, at: Date.now() });
       if (action === 'toggle-sidebar') toggleSidebar();
-      else if (action === 'open-settings') navigate('settings');
+      else if (action === 'open-settings') openSettings();
       else if (action === 'new-bot') setAgentModal({ open: true, agent: null });
       else if (action === 'new-group') window.dispatchEvent(new CustomEvent('kb:internal-menu', { detail: 'new-group' }));
-      else if (action === 'open-about' || action === 'open-updates') {
-        sessionStorage.setItem('kb.settingsTab', 'about');
-        navigate('settings');
-      }
+      else if (action === 'open-about') openSettings('about');
+      else if (action === 'open-updates') openSettings('updates');
       else if (action === 'quick-switch') setQuickSwitchOpen(true);
       else if (action === 'nav-tasks') navigate('tasks');
       else if (action === 'nav-approvals') navigate('approvals');
@@ -541,7 +576,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       else if (action === 'nav-memory') navigate('memory');
       else if (action === 'nav-browser') navigate('browser');
       else if (action === 'nav-terminal') navigate('terminal');
-      else if (action === 'nav-tools') navigate('tools');
+      else if (action === 'nav-tools') openPlugins('discover');
       else if (action === 'nav-chat') navigate('chat');
     });
 
@@ -557,7 +592,17 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       clearInterval(interval);
       if (flushTimer.current) clearTimeout(flushTimer.current);
     };
-  }, [navigate, refreshAppState, refreshApprovals, refreshEngine, refreshTasks, reloadActiveConversation, toggleSidebar]);
+  }, [navigate, refreshAppState, refreshApprovals, refreshEngine, refreshTasks, reloadActiveConversation, toggleSidebar, openSettings, openPlugins]);
+
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      const mapped = mapLegacySettingsTab(String(detail || ''));
+      if (mapped) setSettingsSection(mapped);
+    };
+    window.addEventListener('kb:settings-tab', handler);
+    return () => window.removeEventListener('kb:settings-tab', handler);
+  }, [setSettingsSection]);
 
   // Apply theme & reduced motion on document root
   useEffect(() => {
@@ -613,6 +658,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     lang,
     t,
     sidebarCollapsed,
+    settingsSection,
+    pluginsTab,
     appState,
     securityState,
     activeView,
@@ -640,6 +687,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     setPanel,
     togglePanel,
     toggleSidebar,
+    setSettingsSection,
+    setPluginsTab,
+    openSettings,
+    openPlugins,
     setProfileTab,
     refreshArtifacts,
     setInspectorOpen,

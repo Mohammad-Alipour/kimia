@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PluginIdSchema } from './plugins.js';
 import { AppIconModeSchema, partialPatchSchema } from './schemas.js';
 import {
   AgentRoleSchema,
@@ -129,6 +130,24 @@ export const IPC_CONTRACT = {
   mcpDelete: { req: z.object({ mcpId: id }) },
   mcpTest: { req: z.object({ mcpId: id }) },
   mcpSetEnabled: { req: z.object({ mcpId: id, enabled: z.boolean(), trustConfirmed: z.boolean().default(false) }) },
+
+  // Kimi Code plugins (official local Kimi server API; writes require explicit confirmation)
+  pluginsMarketplace: { req: z.object({ refresh: z.boolean().default(false) }).optional() },
+  pluginsInstalled: { req: z.object({}).optional() },
+  pluginGetInfo: { req: z.object({ id: PluginIdSchema }) },
+  pluginPreview: { req: z.object({ id: PluginIdSchema }) },
+  pluginInstall: {
+    req: z
+      .object({
+        source: z.string().min(1).max(2048).optional(),
+        marketplaceId: PluginIdSchema.optional(),
+        confirmed: z.literal(true),
+      })
+      .refine((v) => Boolean(v.source?.trim() || v.marketplaceId), { message: 'source or marketplaceId is required' }),
+  },
+  pluginSetEnabled: { req: z.object({ id: PluginIdSchema, enabled: z.boolean() }) },
+  pluginRemove: { req: z.object({ id: PluginIdSchema, confirmed: z.literal(true) }) },
+  pluginIcon: { req: z.object({ pluginId: z.string().min(1).max(120).optional(), iconUrl: z.string().max(2048).refine((u) => u.startsWith('https://'), 'iconUrl must be https').optional() }) },
 
   // Browser
   browserTabsList: { req: z.object({ projectId: optId }).optional() },

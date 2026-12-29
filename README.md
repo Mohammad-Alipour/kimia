@@ -31,11 +31,14 @@ Interface screenshots below were captured from the real redesigned application U
 - Persian interface (LTR shell, RTL Vazirmatn prose, LTR code): `docs/media/demo-chat-fa-dark.png`
 - Light interface theme: `docs/media/demo-chat-light.png`
 - Appearance → App Icon (Dark / Light / System): `docs/media/demo-app-icon-settings.png`
-- Settings → About / Updates (redesigned Updates and shortcuts UI) and Security settings: `docs/media/demo-updates-settings.png`, `docs/media/demo-security-settings.png`
+- Plugins marketplace (Discover / Installed / Skills / MCP Servers): `docs/media/demo-plugins-discover.png` and `docs/media/demo-plugins-fa-dark.png`
+- Settings → Updates (updates live in Settings navigation on the left sidebar, like all settings sections): `docs/media/demo-updates-settings.png` and Security settings: `docs/media/demo-security-settings.png`
 
 ![Kimia dark workspace](docs/media/demo-chat-dark.png)
 
 ![Kimia Persian interface with RTL text and LTR code](docs/media/demo-chat-fa-dark.png)
+
+![Kimia Plugins Discover marketplace](docs/media/demo-plugins-discover.png)
 
 ## Current status and release availability
 

@@ -33,10 +33,13 @@ Kimia یک فضای کاری دسکتاپ محلی (local-first) برای مک �
 
 ![رابط فارسی Kimia با متن راست‌چین و کد LTR](docs/media/demo-chat-fa-dark.png)
 
+![صفحهٔ کشف پلاگین‌های Kimia](docs/media/demo-plugins-discover.png)
+
 - فضای کاری تیره، جدول و بلوک کد: `docs/media/demo-chat-dark.png`
 - رابط فارسی با ساختار ثابت و متن راست‌چین: `docs/media/demo-chat-fa-dark.png`
 - تم روشن رابط کاربری: `docs/media/demo-chat-light.png`
 - بخش Appearance → App Icon (حالت‌های Dark / Light / System): `docs/media/demo-app-icon-settings.png`
+- مارکت‌پلیس پلاگین‌ها (Discover / Installed / Skills / MCP Servers): `docs/media/demo-plugins-discover.png` و `docs/media/demo-plugins-fa-dark.png`
 - تنظیمات About / Updates و Security: `docs/media/demo-updates-settings.png` و `docs/media/demo-security-settings.png`
 
 ## وضعیت فعلی و دسترسی به Release

@@ -9,6 +9,7 @@ import { nativeMenuLabels } from './menu-i18n.js';
 import { createElectronSecretCipher, prepareSecretStorageKey } from './secrets.js';
 import { DockIconController } from './app-icon.js';
 import { AppUpdateManager } from './updater.js';
+import { KimiPluginManager } from './kimi-plugins.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..', '..');
@@ -44,6 +45,7 @@ let isQuittingExplicitly = false;
 let keepAliveInBackground = false;
 let iconCtl: DockIconController | null = null;
 let updater: AppUpdateManager | null = null;
+let pluginManager: KimiPluginManager | null = null;
 
 function iconPath(name: string): string {
   const candidates = [
@@ -393,6 +395,7 @@ if (!gotLock) {
     });
     updater.start();
     const win = await createWindow();
+    pluginManager = new KimiPluginManager({ getEnginePathOverride: () => orch?.settingsGet().enginePathOverride ?? null });
 
     registerIpcHandlers({
       win,
@@ -400,6 +403,7 @@ if (!gotLock) {
       browser: browser!,
       iconCtl,
       updater,
+      plugins: pluginManager,
       refreshMenu: (lang) => buildAppMenu(lang),
       onRequestQuitMode: (mode) => {
         if (mode === 'background') {
@@ -438,6 +442,7 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    pluginManager?.dispose();
     updater?.dispose();
     iconCtl?.stop();
   });

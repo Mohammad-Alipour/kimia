@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Copy, Check, X } from 'lucide-react';
 import { statusLabel, statusTone, api } from '../api.js';
-import { localizeStatus } from '../i18n.js';
+import { localizeStatus, bi } from '../i18n.js';
 import { useApp } from '../store.js';
 
 export function StatusDot({ status }: { status: string }): React.ReactElement {
@@ -134,31 +134,47 @@ function extractCodeText(node: unknown): string {
   }
 }
 
+function CodeBlock({ children }: { children?: React.ReactNode }): React.ReactElement {
+  const { t, lang } = useApp();
+  const [wrap, setWrap] = useState(false);
+  const raw = extractCodeText(children).replace(/\n$/, '');
+  let langLabel = '';
+  try {
+    const arr = Array.isArray(children) ? children : [children];
+    const first = arr[0] as { props?: { className?: string } } | undefined;
+    const m = first?.props?.className?.match(/language-([\w+-]+)/);
+    langLabel = m ? m[1]! : '';
+  } catch { langLabel = ''; }
+  return (
+    <div className="code-wrap" dir="ltr">
+      <div className="code-bar">
+        <span className="code-lang mono">{langLabel || 'code'}</span>
+        <div className="code-actions">
+          <button
+            type="button"
+            className={`btn btn-sm code-wrap-toggle ${wrap ? 'active' : ''}`}
+            aria-pressed={wrap}
+            title={bi(lang, 'Wrap long lines', 'شکستن خطوط بلند')}
+            onClick={() => setWrap((v) => !v)}
+          >
+            {bi(lang, 'Wrap', 'چینش خط')}
+          </button>
+          <CopyButton text={raw} label={t('copyAction')} />
+        </div>
+      </div>
+      <pre dir="ltr" className={wrap ? 'wrap-code' : undefined}>{children}</pre>
+    </div>
+  );
+}
+
 export function Markdown({ content }: { content: string }): React.ReactElement {
-  const { t } = useApp();
   return (
     <div className="md msg-content">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
           pre({ children }: { children?: React.ReactNode }) {
-            const raw = extractCodeText(children).replace(/\n$/, '');
-            let langLabel = '';
-            try {
-              const arr = Array.isArray(children) ? children : [children];
-              const first = arr[0] as { props?: { className?: string } } | undefined;
-              const m = first?.props?.className?.match(/language-([\w+-]+)/);
-              langLabel = m ? m[1]! : '';
-            } catch { langLabel = ''; }
-            return (
-              <div className="code-wrap" dir="ltr">
-                <div className="code-bar">
-                  <span className="code-lang mono">{langLabel || 'code'}</span>
-                  <CopyButton text={raw} label={t('copyAction')} />
-                </div>
-                <pre dir="ltr">{children}</pre>
-              </div>
-            );
+            return <CodeBlock>{children}</CodeBlock>;
           },
           table({ children }: { children?: React.ReactNode }) {
             return (
@@ -169,6 +185,18 @@ export function Markdown({ content }: { content: string }): React.ReactElement {
           },
           p({ children }) {
             return <p dir="auto">{children}</p>;
+          },
+          h1({ children }) {
+            return <h1 dir="auto">{children}</h1>;
+          },
+          h2({ children }) {
+            return <h2 dir="auto">{children}</h2>;
+          },
+          h3({ children }) {
+            return <h3 dir="auto">{children}</h3>;
+          },
+          h4({ children }) {
+            return <h4 dir="auto">{children}</h4>;
           },
           li({ children }) {
             return <li dir="auto">{children}</li>;

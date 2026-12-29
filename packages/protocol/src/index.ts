@@ -250,5 +250,6 @@ export class AppError extends Error {
 }
 
 export * from './ipc.js';
+export * from './plugins.js';
 
 export const MCP_SECRET_MASK = '__KB_SECRET_SET__';

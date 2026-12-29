@@ -6,7 +6,7 @@ import { Badge, EmptyState, Modal } from '../components/common.js';
 import { useApp } from '../store.js';
 import { bi } from '../i18n.js';
 
-export function MemoryView(): React.ReactElement {
+export function MemoryView({ embedded = false }: { embedded?: boolean } = {}): React.ReactElement {
   const __lang = useApp().lang;
   const { projectId, project, agents, showToast } = useApp();
   const [items, setItems] = useState<MemoryEntry[]>([]);
@@ -47,8 +47,8 @@ export function MemoryView(): React.ReactElement {
   const candidates = items.filter((i) => i.state === 'candidate').length;
 
   return (
-    <div className="center-pane" data-testid="memory-view">
-      <div className="view-header">
+    <div className={embedded ? 'kb-embedded-pane' : 'center-pane'} data-testid="memory-view">
+      {!embedded && (<div className="view-header">
         <div>
           <strong style={{ fontSize: 16 }}>{bi(__lang, 'Project Memory', 'حافظهٔ پروژه')}</strong>
           <div className="small muted">
@@ -58,6 +58,7 @@ export function MemoryView(): React.ReactElement {
         <button className="btn btn-primary btn-sm" onClick={() => setAddOpen(true)}>
           <Plus size={13} />{bi(__lang, 'Add memory', 'افزودن حافظه')}</button>
       </div>
+      )}
 
       <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)' }} className="row-wrap">
         <div className="row grow" style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 8px', minWidth: 220, maxWidth: 440 }}>

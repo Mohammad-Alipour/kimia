@@ -1,57 +1,252 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, KeyRound, Download, DatabaseBackup, Info, Cpu, ShieldAlert, Palette, ArrowDownToLine, RotateCcw, ExternalLink } from 'lucide-react';
+import { RefreshCw, KeyRound, Download, DatabaseBackup, ArrowDownToLine, RotateCcw, ExternalLink, Plus, ShieldAlert } from 'lucide-react';
 import { api, fmtDateTime } from '../api.js';
-import { Badge, Modal, StatusBadge } from '../components/common.js';
+import { Badge, ConfirmModal, Modal, StatusBadge, Markdown } from '../components/common.js';
+import { BotAvatar } from '../components/BotAvatar.js';
 import { useApp } from '../store.js';
 import { useUpdateState } from '../useUpdates.js';
-import type { AppIconMode } from '../types.js';
 import { t, bi, type LanguageCode } from '../i18n.js';
 import { te } from '../locales-extra.js';
+import { settingsSectionLabel, settingsSectionSubtitle } from '../settings-sections.js';
+import { MemoryView } from './MemoryView.js';
+import type { Agent, AppIconMode } from '../types.js';
 
-type Tab = 'engine' | 'general' | 'security' | 'data' | 'about';
+type PatchFn = (patch: Record<string, unknown>) => Promise<void>;
 
-export function SettingsView(): React.ReactElement {
-  const { settings } = useApp();
-  const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
-  const [tab, setTab] = useState<Tab>(() => {
-    const saved = sessionStorage.getItem('kb.settingsTab');
-    sessionStorage.removeItem('kb.settingsTab');
-    return saved === 'about' || saved === 'general' || saved === 'engine' || saved === 'security' || saved === 'data' ? saved : 'engine';
-  });
-  useEffect(() => {
-    const handler = (ev: Event) => {
-      const next = (ev as CustomEvent<string>).detail;
-      if (next === 'about' || next === 'general' || next === 'engine' || next === 'security' || next === 'data') setTab(next);
-    };
-    window.addEventListener('kb:settings-tab', handler);
-    return () => window.removeEventListener('kb:settings-tab', handler);
-  }, []);
+function usePatchSettings(): PatchFn {
+  const { lang, showToast } = useApp();
+  return async (patch: Record<string, unknown>) => {
+    await api('settingsUpdate', { patch });
+    const nextLang: LanguageCode = patch.language === 'fa' ? 'fa' : patch.language === 'en' ? 'en' : lang;
+    showToast(t('prefsSavedToast', nextLang));
+  };
+}
+
+function Group({ title, children, footer }: { title?: string; children: React.ReactNode; footer?: React.ReactNode }): React.ReactElement {
   return (
-    <div className="center-pane" data-testid="settings-view">
-      <div className="tabs-bar">
-        <button className={`tab-btn ${tab === 'engine' ? 'active' : ''}`} onClick={() => setTab('engine')}><Cpu size={13} className="tab-icon" />{t('tabEngine', lang)}</button>
-        <button className={`tab-btn ${tab === 'general' ? 'active' : ''}`} onClick={() => setTab('general')}><Palette size={13} className="tab-icon" />{t('tabGeneral', lang)}</button>
-        <button className={`tab-btn ${tab === 'security' ? 'active' : ''}`} onClick={() => setTab('security')}><ShieldAlert size={13} className="tab-icon" />{t('tabSecurity', lang)}</button>
-        <button className={`tab-btn ${tab === 'data' ? 'active' : ''}`} onClick={() => setTab('data')}><DatabaseBackup size={13} className="tab-icon" />{t('tabData', lang)}</button>
-        <button className={`tab-btn ${tab === 'about' ? 'active' : ''}`} onClick={() => setTab('about')}><Info size={13} className="tab-icon" />{t('tabAbout', lang)}</button>
-      </div>
-      <div className="view-body">
-        <div className="content-wrap">
-          <div className="small muted settings-subtitle-line">{t('settingsSubtitle', lang)}</div>
-          {tab === 'engine' && <EngineTab />}
-          {tab === 'general' && <GeneralTab />}
-          {tab === 'security' && <SecurityTab />}
-          {tab === 'data' && <DataTab />}
-          {tab === 'about' && <AboutTab />}
-        </div>
-      </div>
+    <div className="kb-set-group">
+      {title && <div className="kb-set-group-title">{title}</div>}
+      <div className="kb-set-card">{children}</div>
+      {footer && <div className="kb-set-group-foot">{footer}</div>}
     </div>
   );
 }
 
-function EngineTab(): React.ReactElement {
+function Row({ label, desc, children, testid }: { label: React.ReactNode; desc?: React.ReactNode; children: React.ReactNode; testid?: string }): React.ReactElement {
+  return (
+    <div className="kb-set-row" data-testid={testid}>
+      <div className="kb-set-row-text">
+        <div className="kb-set-row-label" dir="auto">{label}</div>
+        {desc && <div className="kb-set-row-desc" dir="auto">{desc}</div>}
+      </div>
+      <div className="kb-set-row-control">{children}</div>
+    </div>
+  );
+}
+
+function SwitchToggle({ checked, onChange, testid, label }: { checked: boolean; onChange: (v: boolean) => void; testid?: string; label: string }): React.ReactElement {
+  return (
+    <input
+      type="checkbox"
+      role="switch"
+      className="kb-switch-input"
+      checked={checked}
+      aria-label={label}
+      data-testid={testid}
+      onChange={(e) => onChange(e.target.checked)}
+    />
+  );
+}
+
+export function SettingsView(): React.ReactElement {
+  const { settingsSection, lang } = useApp();
+  return (
+    <div className="settings-pane" data-testid="settings-view" data-section={settingsSection}>
+      <div className="settings-section-head">
+        <h2 className="settings-section-title">{settingsSectionLabel(settingsSection, lang)}</h2>
+        <p className="settings-section-sub">{settingsSectionSubtitle(settingsSection, lang)}</p>
+      </div>
+      {settingsSection === 'general' && <GeneralSection />}
+      {settingsSection === 'appearance' && <AppearanceSection />}
+      {settingsSection === 'language' && <LanguageSection />}
+      {settingsSection === 'providers' && <ProvidersSection />}
+      {settingsSection === 'agents' && <AgentsSection />}
+      {settingsSection === 'permissions' && <PermissionsSection />}
+      {settingsSection === 'memory' && <MemorySection />}
+      {settingsSection === 'plugins' && <PluginsSettingsSection />}
+      {settingsSection === 'updates' && <div data-testid="section-updates"><UpdatesCard /></div>}
+      {settingsSection === 'about' && <AboutSection />}
+    </div>
+  );
+}
+
+function GeneralSection(): React.ReactElement {
+  const { settings, appState, showToast } = useApp();
+  const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
+  const set = usePatchSettings();
+  const [backups, setBackups] = useState<Array<{ path: string; name: string; sizeBytes: number; createdAt: string }>>([]);
+  const [restoreInfo, setRestoreInfo] = useState<{ path: string; report: Record<string, unknown> & { ok?: boolean } } | null>(null);
+  const [restoreConfirm, setRestoreConfirm] = useState(false);
+
+  const loadBackups = async () => setBackups(await api('appListBackups'));
+  useEffect(() => { void loadBackups(); }, []);
+
+  return (
+    <div data-testid="section-general">
+      <Group title={t('notificationsTitle', lang)}>
+        <Row label={t('notifyApproval', lang)} desc={te('descNotifyApproval', lang)}>
+          <SwitchToggle checked={settings.notifyOnApproval} label={t('notifyApproval', lang)} testid="notify-approval-toggle" onChange={(v) => void set({ notifyOnApproval: v })} />
+        </Row>
+        <Row label={t('notifyTaskComplete', lang)} desc={te('descNotifyTask', lang)}>
+          <SwitchToggle checked={settings.notifyOnTaskComplete} label={t('notifyTaskComplete', lang)} testid="notify-task-toggle" onChange={(v) => void set({ notifyOnTaskComplete: v })} />
+        </Row>
+      </Group>
+
+      <Group title={te('grpStartupBg', lang)} footer={bi(lang, String(appState?.sleepDisclosure ?? ''), 'اجرای پس‌زمینه فقط زمانی که مک روشن و بیدار است (یا به برق متصل است و خواب نمی‌رود) کار می‌کند. خوابیدن یا خاموش کردن سیستم، اجرای موتور محلی را متوقف می‌کند؛ روتین‌های ازدست‌رفته طبق سیاست اجرای عقب‌افتادهٔ خود اجرا می‌شوند.')}>
+        <Row label={t('backgroundTray', lang)} desc={te('descBgTray', lang)}>
+          <SwitchToggle checked={settings.backgroundModeEnabled} label={t('backgroundTray', lang)} testid="background-mode-toggle" onChange={(v) => void set({ backgroundModeEnabled: v })} />
+        </Row>
+        <Row label={t('launchAtLogin', lang)} desc={te('descLaunchLogin', lang)}>
+          <SwitchToggle checked={settings.launchAtLogin} label={t('launchAtLogin', lang)} testid="launch-at-login-toggle" onChange={(v) => void set({ launchAtLogin: v })} />
+        </Row>
+      </Group>
+
+      <Group title={t('dataLocationTitle', lang)} footer={te('dataDirPrivacyNote', lang)}>
+        <div className="kb-set-row-block">
+          <div className="pre-box" dir="ltr">{appState?.appDataDir}</div>
+          <div className="row-wrap mt-12">
+            <button className="btn btn-sm" onClick={() => void api('appRevealPath', { path: appState?.appDataDir })}>{t('revealFinder', lang)}</button>
+            <button
+              className="btn btn-sm btn-primary"
+              onClick={async () => {
+                const r = await api('appCreateBackup');
+                showToast(te('backupCreatedToast', lang, { path: r.path }));
+                await loadBackups();
+              }}
+              data-testid="create-backup-btn"
+            >
+              <DatabaseBackup size={13} /> {t('createBackup', lang)}
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={async () => {
+                const r = await api('appExportDiagnostics', { includeConversationTitles: false });
+                showToast(te('sanitizedSavedToast', lang, { path: r.path }));
+              }}
+            >
+              <Download size={13} /> {t('exportDiag', lang)}
+            </button>
+          </div>
+        </div>
+      </Group>
+
+      <Group title={t('backupsRestoreTitle', lang)}>
+        <div className="kb-set-row-block">
+          {backups.length === 0 && <div className="small muted">{te('noBackupsYet', lang)}</div>}
+          <div className="kb-backup-list">
+            {backups.map((b) => (
+              <div key={b.path} className="kb-backup-row">
+                <div className="truncate mono small grow" dir="ltr">{b.name} ({Math.round(b.sizeBytes / 1024)} KB)</div>
+                <button className="btn btn-sm" onClick={async () => setRestoreInfo({ path: b.path, report: await api('appDryRunRestore', { backupPath: b.path }) })}>{te('dryRunRestoreBtn', lang)}</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Group>
+
+      {restoreInfo && (
+        <Modal
+          title={te('restoreDryRunTitle', lang)}
+          onClose={() => setRestoreInfo(null)}
+          wide
+          footer={
+            <>
+              <button className="btn" onClick={() => setRestoreInfo(null)}>{t('closeAction', lang)}</button>
+              <button className="btn btn-danger" disabled={!restoreInfo.report.ok} onClick={() => setRestoreConfirm(true)}>{te('restoreRestartBtn', lang)}</button>
+            </>
+          }
+        >
+          <pre className="pre-box" dir="ltr">{JSON.stringify(restoreInfo.report, null, 2)}</pre>
+        </Modal>
+      )}
+      {restoreInfo && restoreConfirm && (
+        <ConfirmModal
+          title={te('restoreDryRunTitle', lang)}
+          body={te('restoringRestartToast', lang)}
+          confirmLabel={te('restoreRestartBtn', lang)}
+          danger
+          onCancel={() => setRestoreConfirm(false)}
+          onConfirm={async () => {
+            await api('appRestoreBackup', { backupPath: restoreInfo.path, confirmed: true });
+            setRestoreConfirm(false);
+            setRestoreInfo(null);
+            showToast(te('restoringRestartToast', lang));
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function AppearanceSection(): React.ReactElement {
+  const { settings } = useApp();
+  const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
+  const set = usePatchSettings();
+  const { refreshSettings } = useApp();
+  return (
+    <div data-testid="section-appearance">
+      <Group title={te('grpInterface', lang)}>
+        <Row label={t('interfaceTheme', lang)} desc={te('descTheme', lang)}>
+          <select className="select kb-control-select" value={settings.theme} onChange={(e) => void set({ theme: e.target.value })} data-testid="theme-select">
+            <option value="system">{t('themeSystem', lang)}</option>
+            <option value="dark">{t('themeDark', lang)}</option>
+            <option value="light">{t('themeLight', lang)}</option>
+          </select>
+        </Row>
+        <Row label={t('reducedMotion', lang)} desc={te('descReducedMotion', lang)}>
+          <select className="select kb-control-select" value={settings.reducedMotion ? 'yes' : 'no'} onChange={(e) => void set({ reducedMotion: e.target.value === 'yes' })} data-testid="reduced-motion-select">
+            <option value="no">{t('off', lang)}</option>
+            <option value="yes">{t('on', lang)}</option>
+          </select>
+        </Row>
+      </Group>
+
+      <Group>
+        <div className="kb-set-row-block">
+          <AppIconPicker onSaved={() => void refreshSettings()} />
+        </div>
+      </Group>
+    </div>
+  );
+}
+
+function LanguageSection(): React.ReactElement {
+  const { settings } = useApp();
+  const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
+  const set = usePatchSettings();
+  return (
+    <div data-testid="section-language">
+      <Group title={t('languageLabel', lang)} footer={te('languageNoteInstant', lang)}>
+        <Row label={t('languageLabel', lang)} desc={te('descLanguage', lang)}>
+          <select className="select kb-control-select" value={settings.language} onChange={(e) => void set({ language: e.target.value })} data-testid="language-select">
+            <option value="en">English</option>
+            <option value="fa">فارسی</option>
+          </select>
+        </Row>
+      </Group>
+
+      <Group title={te('grpTypePreview', lang)}>
+        <div className="kb-set-row-block kb-type-preview">
+          <Markdown content={lang === 'fa' ? `${te('languagePreviewSample', 'fa')}\n\n\`\`\`bash\nnpm run lint && npm run test:e2e\n\`\`\`` : `${te('languagePreviewSample', 'fa')}\n\n\`\`\`bash\nnpm run lint && npm run test:e2e\n\`\`\``} />
+        </div>
+      </Group>
+    </div>
+  );
+}
+
+function ProvidersSection(): React.ReactElement {
   const lang = useLang();
-  const { engineStatus, settings, setLoginModalOpen, refreshEngine, showToast } = useApp();
+  const { settings, engineStatus, setLoginModalOpen, refreshEngine, showToast } = useApp();
   const [overrideInput, setOverrideInput] = useState(settings.enginePathOverride ?? '');
   const [probing, setProbing] = useState(false);
 
@@ -70,318 +265,226 @@ function EngineTab(): React.ReactElement {
     }
   };
 
-  const updatePref = async (patch: Record<string, unknown>) => {
-    await api('settingsUpdate', { patch });
-  };
-
   return (
-    <div className="form-grid-1">
-      <div className="card" data-testid="engine-status-card">
-        <div className="row space-between row-wrap">
-          <div className="card-title">{t('engineTitle', lang)}</div>
-          <div className="row">
-            <StatusBadge status={engineStatus?.authState ?? 'unknown'} />
-            {engineStatus?.detected && <Badge tone="ok">{engineStatus.version}</Badge>}
+    <div data-testid="section-providers">
+      <Group title={t('engineTitle', lang)} footer={te('providerOnlyKimiNote', lang)}>
+        <div className="kb-set-row-block" data-testid="engine-status-card">
+          <div className="row space-between row-wrap">
+            <div className="row small muted"><span>Kimi Code CLI</span></div>
+            <div className="row">
+              <StatusBadge status={engineStatus?.authState ?? 'unknown'} />
+              {engineStatus?.detected && <Badge tone="ok">{engineStatus.version}</Badge>}
+            </div>
           </div>
-        </div>
-        <div className="pre-box mt-8" dir="ltr">
-          Binary: {engineStatus?.path ?? te('cliNotFoundText', lang)}
-          {'\n'}Arch: {engineStatus?.arch ?? '—'}
-          {'\n'}Source: {engineStatus?.source ?? '—'} · Protocol version: {engineStatus?.protocolVersion ?? '—'}
-          {'\n'}Auth detail: {engineStatus?.authDetail ?? engineStatus?.error ?? 'unknown'}
-        </div>
-
-        {engineStatus && engineStatus.availableModels.length > 0 && (
-          <div className="small muted mt-8" dir="auto">
-            {te('negotiatedModelsLabel', lang, { count: engineStatus.availableModels.length })} <span dir="ltr">{engineStatus.availableModels.map((m) => m.name).join(', ')}</span>
+          <div className="pre-box mt-12" dir="ltr">
+            Binary: {engineStatus?.path ?? te('cliNotFoundText', lang)}
+            {'\n'}Arch: {engineStatus?.arch ?? '—'}
+            {'\n'}Source: {engineStatus?.source ?? '—'} · Protocol version: {engineStatus?.protocolVersion ?? '—'}
+            {'\n'}Auth detail: {engineStatus?.authDetail ?? engineStatus?.error ?? 'unknown'}
           </div>
-        )}
-
-        <div className="row-wrap mt-12">
-          <button className="btn btn-sm btn-primary" onClick={() => setLoginModalOpen(true)} data-testid="settings-signin-btn">
-            <KeyRound size={12} /> {t('signInKimi', lang)}
-          </button>
-          <button className="btn btn-sm" disabled={probing} onClick={() => void probe()}>
-            <RefreshCw size={12} /> {probing ? te('probingLabel', lang) : t('reprobe', lang)}
-          </button>
-          <button className="btn btn-sm" onClick={async () => { await api('engineSelectBinary'); await refreshEngine(); }}>
-            {t('chooseBinary', lang)}
-          </button>
-          <button className="btn btn-sm btn-ghost" onClick={() => void api('engineOpenInstallGuide')}>
-            {te('officialInstallGuideBtn', lang)}
-          </button>
-        </div>
-
-        <div className="row mt-12">
-          <input className="input mono" value={overrideInput} onChange={(e) => setOverrideInput(e.target.value)} placeholder="/Users/you/.kimi-code/bin/kimi" style={{ direction: 'ltr' }} />
-          <button className="btn btn-sm" onClick={() => void probe(overrideInput.trim() || null)}>{t('applyPath', lang)}</button>
-          {settings.enginePathOverride && (
-            <button className="btn btn-sm btn-ghost" onClick={() => { setOverrideInput(''); void probe(null); }}>
-              {t('autoDetect', lang)}
-            </button>
+          {engineStatus && engineStatus.availableModels.length > 0 && (
+            <div className="small muted mt-8" dir="auto">
+              {te('negotiatedModelsLabel', lang, { count: engineStatus.availableModels.length })} <span dir="ltr">{engineStatus.availableModels.map((m) => m.name).join(', ')}</span>
+            </div>
           )}
+          <div className="row-wrap mt-12">
+            <button className="btn btn-sm btn-primary" onClick={() => setLoginModalOpen(true)} data-testid="settings-signin-btn">
+              <KeyRound size={12} /> {t('signInKimi', lang)}
+            </button>
+            <button className="btn btn-sm" disabled={probing} onClick={() => void probe()}>
+              <RefreshCw size={12} /> {probing ? te('probingLabel', lang) : t('reprobe', lang)}
+            </button>
+            <button className="btn btn-sm" onClick={async () => { await api('engineSelectBinary'); await refreshEngine(); }}>
+              {t('chooseBinary', lang)}
+            </button>
+            <button className="btn btn-sm" onClick={() => void api('engineOpenInstallGuide')}>
+              {te('officialInstallGuideBtn', lang)}
+            </button>
+          </div>
+          <div className="row mt-12">
+            <input className="input mono grow" value={overrideInput} onChange={(e) => setOverrideInput(e.target.value)} placeholder="/Users/you/.kimi-code/bin/kimi" style={{ direction: 'ltr' }} />
+            <button className="btn btn-sm" onClick={() => void probe(overrideInput.trim() || null)}>{t('applyPath', lang)}</button>
+            {settings.enginePathOverride && (
+              <button className="btn btn-sm btn-ghost" onClick={() => { setOverrideInput(''); void probe(null); }}>{t('autoDetect', lang)}</button>
+            )}
+          </div>
         </div>
-      </div>
+      </Group>
 
-      <div className="card">
-        <div className="card-title">{te('officialInstallOnlyTitle', lang)}</div>
-        <p className="small muted">{te('officialInstallHelp', lang)}</p>
-        <div className="row">
-          <pre className="pre-box grow" dir="ltr">{engineStatus?.officialInstallCommand ?? 'curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash'}</pre>
+      <Group title={te('officialInstallOnlyTitle', lang)}>
+        <div className="kb-set-row-block">
+          <p className="small muted">{te('officialInstallHelp', lang)}</p>
+          <pre className="pre-box mt-8" dir="ltr">{engineStatus?.officialInstallCommand ?? 'curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash'}</pre>
         </div>
-      </div>
-
-      <div className="card">
-        <div className="card-title">{te('execDefaultsTitle', lang)}</div>
-        <div className="form-grid mt-8">
-          <div>
-            <label className="field-label">{te('defaultModelLabel', lang)}</label>
-            <select className="select" value={settings.defaultModel ?? ''} onChange={(e) => void updatePref({ defaultModel: e.target.value || null })}>
-              <option value="">{te('cliSessionDefaultOpt', lang)}</option>
-              {(engineStatus?.availableModels ?? []).map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.name} ({m.value})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="field-label">{te('defaultThinkingLabel', lang)}</label>
-            <select className="select" value={settings.defaultThinking ?? ''} onChange={(e) => void updatePref({ defaultThinking: e.target.value || null })}>
-              <option value="">{te('cliSessionDefaultOpt', lang)}</option>
-              {(engineStatus?.availableThinking ?? []).map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="field-label">{te('concurrencyLimitLabel', lang)}</label>
-            <select className="select" value={settings.concurrencyLimit} onChange={(e) => void updatePref({ concurrencyLimit: Number(e.target.value) })}>
-              {[1, 2, 3, 4].map((n) => (
-                <option key={n} value={n}>{te('parallelRunsOpt', lang, { n })}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="field-label">{te('defaultPermModeLabel', lang)}</label>
-            <select className="select" value={settings.defaultPermissionMode} onChange={(e) => void updatePref({ defaultPermissionMode: e.target.value })}>
-              <option value="default">{te('defaultAlwaysAskOpt', lang)}</option>
-              <option value="plan">{te('planReadOnlyOpt', lang)}</option>
-            </select>
-          </div>
-        </div>
-      </div>
+      </Group>
     </div>
   );
 }
 
-function GeneralTab(): React.ReactElement {
-  const { settings, appState, showToast, refreshSettings } = useApp();
-  const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
-  const set = async (patch: Record<string, unknown>) => {
-    await api('settingsUpdate', { patch });
-    const nextLang: LanguageCode = patch.language === 'fa' ? 'fa' : patch.language === 'en' ? 'en' : lang;
-    showToast(t('prefsSavedToast', nextLang));
-  };
-  return (
-    <div className="form-grid-1">
-      <div className="card" data-testid="appearance-card">
-        <div className="card-title">{t('appearance', lang)}</div>
-        <div className="form-grid mt-8">
-          <div>
-            <label className="field-label">{t('interfaceTheme', lang)}</label>
-            <select className="select" value={settings.theme} onChange={(e) => void set({ theme: e.target.value })} data-testid="theme-select">
-              <option value="system">{t('themeSystem', lang)}</option>
-              <option value="dark">{t('themeDark', lang)}</option>
-              <option value="light">{t('themeLight', lang)}</option>
-            </select>
-          </div>
-          <div>
-            <label className="field-label">{t('reducedMotion', lang)}</label>
-            <select className="select" value={settings.reducedMotion ? 'yes' : 'no'} onChange={(e) => void set({ reducedMotion: e.target.value === 'yes' })}>
-              <option value="no">{t('off', lang)}</option>
-              <option value="yes">{t('on', lang)}</option>
-            </select>
-          </div>
-          <div>
-            <label className="field-label">{t('languageLabel', lang)}</label>
-            <select className="select" value={settings.language} onChange={(e) => void set({ language: e.target.value })} data-testid="language-select">
-              <option value="en">English</option>
-              <option value="fa">فارسی</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="mt-16" style={{ borderTop: '1px solid var(--line)', paddingTop: 14 }}>
-          <AppIconPicker onSaved={() => void refreshSettings()} />
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="card-title">{t('backgroundTitle', lang)}</div>
-        <label className="check-row mt-8">
-          <input type="checkbox" checked={settings.backgroundModeEnabled} onChange={(e) => void set({ backgroundModeEnabled: e.target.checked })} data-testid="background-mode-toggle" />
-          {t('backgroundTray', lang)}
-        </label>
-        <label className="check-row">
-          <input type="checkbox" checked={settings.launchAtLogin} onChange={(e) => void set({ launchAtLogin: e.target.checked })} />
-          {t('launchAtLogin', lang)}
-        </label>
-        <div className="small muted mt-8 sleep-disclosure-note">{bi(lang, String(appState?.sleepDisclosure ?? ''), 'اجرای پس‌زمینه فقط زمانی که مک روشن و بیدار است (یا به برق متصل است و خواب نمی‌رود) کار می‌کند. خوابیدن یا خاموش کردن سیستم، اجرای موتور محلی را متوقف می‌کند؛ روتین‌های ازدست‌رفته طبق سیاست اجرای عقب‌افتادهٔ خود اجرا می‌شوند.')}</div>
-      </div>
-
-      <div className="card">
-        <div className="card-title">{t('notificationsTitle', lang)}</div>
-        <label className="check-row mt-8">
-          <input type="checkbox" checked={settings.notifyOnApproval} onChange={(e) => void set({ notifyOnApproval: e.target.checked })} />
-          {t('notifyApproval', lang)}
-        </label>
-        <label className="check-row">
-          <input type="checkbox" checked={settings.notifyOnTaskComplete} onChange={(e) => void set({ notifyOnTaskComplete: e.target.checked })} />
-          {t('notifyTaskComplete', lang)}
-        </label>
-      </div>
-    </div>
-  );
-}
-
-function SecurityTab(): React.ReactElement {
+function AgentsSection(): React.ReactElement {
+  const { settings, engineStatus, agents, setAgentModal } = useApp();
   const lang = useLang();
-  const { securityState, appState } = useApp();
-  const [audit, setAudit] = useState<any[]>([]);
+  const set = usePatchSettings();
+  const visibleAgents = agents.filter((a: Agent) => !a.archivedAt);
+
+  return (
+    <div data-testid="section-agents">
+      <Group title={te('execDefaultsTitle', lang)}>
+        <Row label={te('defaultModelLabel', lang)} desc={te('descDefaultModel', lang)}>
+          <select className="select kb-control-select" value={settings.defaultModel ?? ''} onChange={(e) => void set({ defaultModel: e.target.value || null })} data-testid="default-model-select">
+            <option value="">{te('cliSessionDefaultOpt', lang)}</option>
+            {(engineStatus?.availableModels ?? []).map((m) => <option key={m.value} value={m.value}>{m.name} ({m.value})</option>)}
+          </select>
+        </Row>
+        <Row label={te('defaultThinkingLabel', lang)} desc={te('descDefaultThinking', lang)}>
+          <select className="select kb-control-select" value={settings.defaultThinking ?? ''} onChange={(e) => void set({ defaultThinking: e.target.value || null })} data-testid="default-thinking-select">
+            <option value="">{te('cliSessionDefaultOpt', lang)}</option>
+            {(engineStatus?.availableThinking ?? []).map((th) => <option key={th.value} value={th.value}>{th.name}</option>)}
+          </select>
+        </Row>
+        <Row label={te('concurrencyLimitLabel', lang)} desc={te('descConcurrency', lang)}>
+          <select className="select kb-control-select" value={settings.concurrencyLimit} onChange={(e) => void set({ concurrencyLimit: Number(e.target.value) })} data-testid="concurrency-select">
+            {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{te('parallelRunsOpt', lang, { n })}</option>)}
+          </select>
+        </Row>
+      </Group>
+
+      <Group title={te('grpWsAgents', lang)}>
+        <div className="kb-set-row-block">
+          <div className="row space-between mb-8">
+            <span className="small muted">{te('pluginsCountFmt', lang, { count: visibleAgents.length })}</span>
+            <button className="btn btn-sm btn-primary" onClick={() => setAgentModal({ open: true, agent: null })} data-testid="settings-new-agent-btn"><Plus size={13} /> {t('newBot', lang)}</button>
+          </div>
+          <div className="kb-agent-mini-list">
+            {visibleAgents.map((a) => (
+              <div key={a.id} className="kb-agent-mini-row">
+                <BotAvatar agent={a} size={28} showPresence />
+                <div className="fill">
+                  <b dir="auto">{a.name}</b>
+                  <small className="dim block" dir="ltr">{a.role}{a.status ? ` · ${a.status}` : ''}</small>
+                </div>
+                <button className="btn btn-sm" onClick={() => setAgentModal({ open: true, agent: a })}>{t('editAction', lang)}</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Group>
+    </div>
+  );
+}
+
+function PermissionsSection(): React.ReactElement {
+  const lang = useLang();
+  const { settings, securityState, appState, refreshAppState } = useApp();
+  const set = usePatchSettings();
+  const [audit, setAudit] = useState<Array<{ id: string; actionClass: string; target: string; outcome: string; createdAt: string }>>([]);
+
   useEffect(() => {
     void api('auditList', { limit: 100 }).then(setAudit);
     const unsub = window.kimiBot.onStream((ev) => {
-      if (ev.kind === 'audit_event') setAudit((prev) => [ev.data as any, ...prev].slice(0, 100));
+      if (ev.kind === 'audit_event') setAudit((prev) => [ev.data as (typeof audit)[number], ...prev].slice(0, 100));
     });
     return unsub;
   }, []);
 
   return (
-    <div className="form-grid-1">
-      <div className="card">
-        <div className="card-title">{t('securityModeTitle', lang)}</div>
-        <p className="small muted" dir="auto">{securityState?.isolationDisclosure}</p>
-        <div className="small">
-          {te('defaultPolicyRowLabel', lang)} <Badge tone="ok">{te('alwaysAskModeBadge', lang)}</Badge> <Badge>{te('planAllowedBadge', lang)}</Badge> <Badge tone="danger">{te('autoYoloBlockedBadge', lang)}</Badge>
+    <div data-testid="section-permissions">
+      <Group title={te('grpPermPolicy', lang)} footer={securityState?.isolationDisclosure}>
+        <Row label={te('defaultPermModeLabel', lang)} desc={te('descPermMode', lang)}>
+          <select className="select kb-control-select" value={settings.defaultPermissionMode} onChange={(e) => void set({ defaultPermissionMode: e.target.value })} data-testid="default-permission-select">
+            <option value="default">{te('defaultAlwaysAskOpt', lang)}</option>
+            <option value="plan">{te('planReadOnlyOpt', lang)}</option>
+          </select>
+        </Row>
+        <div className="kb-set-row-block">
+          <div className="row-wrap">
+            <Badge tone="ok">{te('alwaysAskModeBadge', lang)}</Badge>
+            <Badge>{te('planAllowedBadge', lang)}</Badge>
+            <Badge tone="danger">{te('autoYoloBlockedBadge', lang)}</Badge>
+          </div>
         </div>
-        <div className="small muted mt-8">
-          {te('emergencyShortLabel', lang)} <strong>{securityState?.emergencyStopped ? te('emergencyActiveUpper', lang) : te('emergencyInactiveLower', lang)}</strong> · {te('activeRunsCountLabel', lang, { count: appState?.activeRuns ?? 0 })}
-        </div>
-        {securityState?.emergencyStopped && (
-          <button className="btn btn-primary mt-8" onClick={async () => { await api('securityResumeAfterStop'); }}>{t('resumeWorkspace', lang)}</button>
-        )}
-      </div>
+      </Group>
 
-      <div className="card">
-        <div className="card-title">{t('auditLogTitle', lang)}</div>
-        <div style={{ maxHeight: 340, overflowY: 'auto' }} className="mt-8">
+      <Group title={te('grpEmergencyControl', lang)}>
+        <Row label={te('emergencyShortLabel', lang)} desc={`${te('emergencyShortLabel', lang)}: ${securityState?.emergencyStopped ? te('emergencyActiveUpper', lang) : te('emergencyInactiveLower', lang)} · ${te('activeRunsCountLabel', lang, { count: appState?.activeRuns ?? securityState?.activeRuns ?? 0 })}`}>
+          {securityState?.emergencyStopped ? (
+            <button className="btn btn-sm btn-primary" onClick={async () => { await api('securityResumeAfterStop'); await refreshAppState(); }}>{t('resumeWorkspace', lang)}</button>
+          ) : (
+            <button className="btn btn-sm btn-danger" onClick={async () => { await api('securityEmergencyStop', { reason: 'Settings permissions emergency stop' }); await refreshAppState(); }} data-testid="settings-emergency-stop-btn">
+              <ShieldAlert size={13} /> {t('emergencyStopMenu', lang)}
+            </button>
+          )}
+        </Row>
+      </Group>
+
+      <Group title={te('grpAuditLog', lang)}>
+        <div className="kb-set-row-block kb-audit-list">
           {audit.map((a) => (
-            <div key={a.id} className="small row space-between" style={{ padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
-              <span dir="ltr">
-                <strong>{a.actionClass}</strong> · {a.target}
-              </span>
-              <span className="muted mono" dir="ltr">
-                {a.outcome} · {new Date(a.createdAt).toLocaleTimeString()}
-              </span>
+            <div key={a.id} className="kb-audit-row">
+              <span className="truncate small" dir="ltr"><strong>{a.actionClass}</strong> · {a.target}</span>
+              <span className="muted mono small" dir="ltr">{a.outcome} · {new Date(a.createdAt).toLocaleTimeString()}</span>
             </div>
           ))}
           {audit.length === 0 && <div className="small muted">{te('noAuditYet', lang)}</div>}
         </div>
-      </div>
+      </Group>
     </div>
   );
 }
 
-function DataTab(): React.ReactElement {
-  const lang = useLang();
-  const { appState, showToast } = useApp();
-  const [backups, setBackups] = useState<Array<{ path: string; name: string; sizeBytes: number; createdAt: string }>>([]);
-  const [restoreInfo, setRestoreInfo] = useState<{ path: string; report: any } | null>(null);
+function MemorySection(): React.ReactElement {
+  return (
+    <div data-testid="section-memory">
+      <MemoryView embedded />
+    </div>
+  );
+}
 
-  const loadBackups = async () => setBackups(await api('appListBackups'));
-  useEffect(() => { void loadBackups(); }, []);
+function PluginsSettingsSection(): React.ReactElement {
+  const { projectId, openPlugins } = useApp();
+  const lang = useLang();
+  const [mcpTotal, setMcpTotal] = useState<number | null>(null);
+  const [skillTotal, setSkillTotal] = useState<number | null>(null);
+  const [pluginState, setPluginState] = useState<{ total: number; enabled: number } | null>(null);
+  const [pluginError, setPluginError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void api('mcpList', { projectId }).then((l: unknown[]) => setMcpTotal(l.length)).catch(() => undefined);
+    void api('skillsList', { projectId }).then((l: unknown[]) => setSkillTotal(l.length)).catch(() => undefined);
+    void api('pluginsInstalled')
+      .then((l: Array<{ enabled: boolean }>) => setPluginState({ total: l.length, enabled: l.filter((x) => x.enabled).length }))
+      .catch((e: Error) => setPluginError(e.message));
+  }, [projectId]);
 
   return (
-    <div className="form-grid-1">
-      <div className="card">
-        <div className="card-title">{t('dataLocationTitle', lang)}</div>
-        <div className="pre-box mt-8" dir="ltr">{appState?.appDataDir}</div>
-        <div className="row-wrap mt-8">
-          <button className="btn btn-sm" onClick={() => void api('appRevealPath', { path: appState?.appDataDir })}>
-            {t('revealFinder', lang)}
-          </button>
-          <button
-            className="btn btn-sm btn-primary"
-            onClick={async () => {
-              const r = await api('appCreateBackup');
-              showToast(te('backupCreatedToast', lang, { path: r.path }));
-              await loadBackups();
-            }}
-            data-testid="create-backup-btn"
-          >
-            <DatabaseBackup size={13} /> {t('createBackup', lang)}
-          </button>
-          <button
-            className="btn btn-sm"
-            onClick={async () => {
-              const r = await api('appExportDiagnostics', { includeConversationTitles: false });
-              showToast(te('sanitizedSavedToast', lang, { path: r.path }));
-            }}
-          >
-            <Download size={13} /> {t('exportDiag', lang)}
-          </button>
-        </div>
-        <div className="small muted mt-8">{te('dataDirPrivacyNote', lang)}</div>
-      </div>
-
-      <div className="card">
-        <div className="card-title">{t('backupsRestoreTitle', lang)}</div>
-        {backups.length === 0 && <div className="small muted mt-8">{te('noBackupsYet', lang)}</div>}
-        {backups.map((b) => (
-          <div key={b.path} className="row space-between small mt-8">
-            <div className="grow truncate mono" dir="ltr">{b.name} ({Math.round(b.sizeBytes / 1024)} KB)</div>
-            <button
-              className="btn btn-sm"
-              onClick={async () => {
-                const report = await api('appDryRunRestore', { backupPath: b.path });
-                setRestoreInfo({ path: b.path, report });
-              }}
-            >
-              {te('dryRunRestoreBtn', lang)}
-            </button>
+    <div data-testid="section-plugins">
+      <Group title={te('grpExtOverview', lang)} footer={te('plgManageMcpNote', lang)}>
+        <Row label={te('kimiPluginsRow', lang)}>
+          <div className="row" style={{ gap: 8 }}>
+            {pluginState && <Badge tone="ok">{te('pluginsEnabledFmt', lang, { count: pluginState.enabled })}</Badge>}
+            <span className="small muted mono">{pluginState ? pluginState.total : pluginError ? '!' : '…'}</span>
           </div>
-        ))}
-      </div>
-
-      {restoreInfo && (
-        <Modal
-          title={te('restoreDryRunTitle', lang)}
-          onClose={() => setRestoreInfo(null)}
-          wide
-          footer={
-            <>
-              <button className="btn" onClick={() => setRestoreInfo(null)}>
-                {t('closeAction', lang)}
-              </button>
-              <button
-                className="btn btn-danger"
-                disabled={!restoreInfo.report.ok}
-                onClick={async () => {
-                  await api('appRestoreBackup', { backupPath: restoreInfo.path, confirmed: true });
-                  showToast(te('restoringRestartToast', lang));
-                }}
-              >
-                {te('restoreRestartBtn', lang)}
-              </button>
-            </>
-          }
-        >
-          <pre className="pre-box" dir="ltr">{JSON.stringify(restoreInfo.report, null, 2)}</pre>
-        </Modal>
-      )}
+        </Row>
+        <Row label={te('mcpConfiguredRow', lang)}>
+          <span className="small muted mono">{mcpTotal ?? '—'}</span>
+        </Row>
+        <Row label={te('skillsAvailableRow', lang)}>
+          <span className="small muted mono">{skillTotal ?? '—'}</span>
+        </Row>
+        {pluginError && (
+          <div className="kb-set-row-block">
+            <div className="small red" role="alert" dir="auto">{pluginError}</div>
+          </div>
+        )}
+        <div className="kb-set-row-block">
+          <div className="row-wrap">
+            <button className="btn btn-sm btn-primary" onClick={() => openPlugins('discover')} data-testid="settings-open-plugins-discover">{te('plgDiscover', lang)}</button>
+            <button className="btn btn-sm" onClick={() => openPlugins('installed')} data-testid="settings-open-plugins-installed">{te('plgInstalledTab', lang)}</button>
+            <button className="btn btn-sm" onClick={() => openPlugins('skills')}>{t('skillsTabLabel', lang)}</button>
+            <button className="btn btn-sm" onClick={() => openPlugins('mcp')}>{t('mcpServersTabLabel', lang)}</button>
+          </div>
+        </div>
+      </Group>
     </div>
   );
 }
@@ -476,17 +579,17 @@ function UpdatesCard(): React.ReactElement {
           <Badge tone={update?.canGuidedInstall ? 'ok' : 'warn'} data-testid="updates-mode-badge">{installModeLabel}</Badge>
         </div>
       </div>
-      <div className="small muted mt-8">
+      <div className="small muted mt-8" dir="auto">
         {t('currentVersionLabel', lang)}: <strong className="mono" data-testid="updates-current-version">{update?.currentVersion ?? appState?.version ?? '—'}</strong>
         {' · '}{t('lastCheckedLabel', lang)}: {update?.lastCheckedAt ? fmtDateTime(update.lastCheckedAt) : t('notCheckedYet', lang)}
       </div>
 
       <label className="check-row mt-12">
-        <input type="checkbox" checked={settings.autoCheckUpdates} onChange={(e) => void setPref({ autoCheckUpdates: e.target.checked })} data-testid="auto-check-updates-toggle" />
+        <input type="checkbox" className="kb-switch-input" role="switch" checked={settings.autoCheckUpdates} onChange={(e) => void setPref({ autoCheckUpdates: e.target.checked })} data-testid="auto-check-updates-toggle" />
         {t('updatesAutoCheck', lang)}
       </label>
       <label className="check-row">
-        <input type="checkbox" checked={settings.autoDownloadUpdates} onChange={(e) => void setPref({ autoDownloadUpdates: e.target.checked })} data-testid="auto-download-updates-toggle" />
+        <input type="checkbox" className="kb-switch-input" role="switch" checked={settings.autoDownloadUpdates} onChange={(e) => void setPref({ autoDownloadUpdates: e.target.checked })} data-testid="auto-download-updates-toggle" />
         {t('updatesAutoDownload', lang)}
       </label>
       <div className="row mt-8 update-channel-row" style={{ gap: 12, alignItems: 'center' }}>
@@ -520,16 +623,16 @@ function UpdatesCard(): React.ReactElement {
         {(status === 'downloading' || status === 'preparing') && (
           <div className="mt-8" data-testid="updates-progress-wrap">
             <div className="kb-update-track"><div className="kb-update-fill" style={{ width: `${progress ?? 0}%` }} /></div>
-            <div className="small muted mt-4 mono" data-testid="updates-percent">{progress ?? 0}% · {fmtBytes(update?.transferredBytes)} / {fmtBytes(update?.totalBytes ?? update?.downloadSizeBytes)}</div>
+            <div className="small muted mt-4 mono" dir="ltr" data-testid="updates-percent">{progress ?? 0}% · {fmtBytes(update?.transferredBytes)} / {fmtBytes(update?.totalBytes ?? update?.downloadSizeBytes)}</div>
           </div>
         )}
         {update?.releaseNotes && (status === 'available' || status === 'downloading' || status === 'preparing' || status === 'downloaded') && (
           <>
             <div className="small muted mt-8" style={{ fontWeight: 600 }}>{t('releaseNotesLabel', lang)}</div>
-            <div className="pre-box small mt-4" style={{ whiteSpace: 'pre-wrap', maxHeight: 180, overflowY: 'auto' }} data-testid="updates-release-notes">{update.releaseNotes}</div>
+            <div className="pre-box small mt-4" style={{ whiteSpace: 'pre-wrap', maxHeight: 180, overflowY: 'auto' }} dir="ltr" data-testid="updates-release-notes">{update.releaseNotes}</div>
           </>
         )}
-        {feedback && <p className="small mt-8" data-testid="updates-install-feedback">{feedback}</p>}
+        {feedback && <p className="small mt-8" data-testid="updates-install-feedback" dir="auto">{feedback}</p>}
       </div>
 
       {update?.isHomebrewInstall && (
@@ -565,14 +668,10 @@ function UpdatesCard(): React.ReactElement {
           </button>
         )}
         {(status === 'available' && !update?.isHomebrewInstall) && (
-          <button className="btn btn-sm btn-ghost" onClick={() => void api('updatesSnooze')} data-testid="updates-later-btn">
-            {t('btnLater', lang)}
-          </button>
+          <button className="btn btn-sm btn-ghost" onClick={() => void api('updatesSnooze')} data-testid="updates-later-btn">{t('btnLater', lang)}</button>
         )}
         {status === 'downloading' && (
-          <button className="btn btn-sm" onClick={() => void run(() => api('updatesCancelDownload'))} data-testid="updates-cancel-btn">
-            {t('btnCancel', lang)}
-          </button>
+          <button className="btn btn-sm" onClick={() => void run(() => api('updatesCancelDownload'))} data-testid="updates-cancel-btn">{t('btnCancel', lang)}</button>
         )}
         {status === 'error' && (
           <button className="btn btn-sm" disabled={busy} onClick={() => void run(() => update?.latestVersion ? api('updatesDownload') : api('updatesCheck', { manual: true }))} data-testid="updates-retry-btn">
@@ -616,11 +715,11 @@ function statusTitle(status: string, lang: LanguageCode): string {
   }
 }
 
-function AboutTab(): React.ReactElement {
-  const { appState, settings } = useApp();
-  const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
+function AboutSection(): React.ReactElement {
+  const { appState, engineStatus } = useApp();
+  const lang = useLang();
   return (
-    <div className="form-grid-1">
+    <div data-testid="section-about" className="form-grid-1">
       <div className="card">
         <div className="row" style={{ gap: 14, alignItems: 'center' }}>
           <img src="./icons/icon-dark.png" alt="Kimia logo" width={52} height={52} style={{ borderRadius: 12 }} data-testid="about-logo" />
@@ -638,11 +737,13 @@ function AboutTab(): React.ReactElement {
         </p>
         <div className="small muted mt-8 third-party-note">
           <div>{te('thirdPartyNoticeLabel', lang)}</div>
-          <div dir="ltr" className="ltr-block mt-4">Kimi Code CLI (MIT, Moonshot AI), Electron (MIT), ACP TypeScript SDK (Apache-2.0, Zed Industries), Model Context Protocol SDK (MIT), React (MIT), Vite (MIT), zod (MIT), croner (MIT), semver (ISC), yauzl (MIT), lucide-react (ISC), xterm.js (MIT).</div>
+          <div dir="ltr" className="ltr-block mt-4">Kimi Code CLI (MIT, Moonshot AI), Electron (MIT), ACP TypeScript SDK (Apache-2.0, Zed Industries), Model Context Protocol SDK (MIT), React (MIT), Vite (MIT), zod (MIT), croner (MIT), semver (ISC), yauzl (MIT), lucide-react (ISC), xterm.js (MIT), Vazirmatn (SIL OFL 1.1).</div>
           <div className="mt-4">{bi(lang, 'Kimi Code CLI remains a separate installed engine. No OpenBot PolyForm Noncommercial code or assets were used. App icon design #03 is original project artwork.', 'Kimi Code CLI یک موتور مستقلِ نصب‌شده است. هیچ کد یا دارایی با مجوز OpenBot PolyForm Noncommercial استفاده نشده و طرح آیکون شمارهٔ ۰۳ اثر اختصاصی این پروژه است.')}</div>
         </div>
+        {engineStatus?.version && (
+          <div className="small muted mt-8" dir="ltr">Engine: Kimi Code CLI {engineStatus.version}</div>
+        )}
       </div>
-      <UpdatesCard />
       <div className="card">
         <div className="card-title">{t('keyboardShortcuts', lang)}</div>
         <div className="mt-8 small">
@@ -650,12 +751,13 @@ function AboutTab(): React.ReactElement {
             ['⌘K', te('shortcutQuickSwitchLabel', lang)],
             ['⌘N', te('shortcutNewBotLabel', lang)],
             ['⌘,', t('settingsTitle', lang)],
+            ['⌘B', bi(lang, 'Toggle sidebar', 'باز یا بسته کردن نوار کناری')],
             ['⌘Enter / Enter', te('shortcutSendLabel', lang)],
             ['Esc', te('shortcutDismissLabel', lang)],
           ].map(([k, d]) => (
-            <div key={k} className="row space-between shortcut-row" style={{ padding: '4px 0' }}>
+            <div key={k} className="row space-between shortcut-row" style={{ padding: '6px 0' }}>
               <span>{d}</span>
-              <span className="kbd">{k}</span>
+              <span className="kbd" dir="ltr">{k}</span>
             </div>
           ))}
         </div>

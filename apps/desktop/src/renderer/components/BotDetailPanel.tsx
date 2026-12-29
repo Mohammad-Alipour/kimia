@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   X, Settings2, ChevronsRight, Clock3, Maximize2, Plus, ShieldCheck, Layers3, ChevronRight, BookOpen,
-  PenTool, Pin, Archive, Monitor, ExternalLink, Plug, Sparkles, GitBranch, FolderOpen,
+  PenTool, Pin, Archive, Monitor, ExternalLink, GitBranch,
 } from 'lucide-react';
 import type { Agent, BrowserTabInfo, MemoryEntry, McpServerDef, SkillInfo } from '../types.js';
 import { api, fmtDateTime, statusLabel } from '../api.js';
@@ -12,7 +12,7 @@ import { useApp } from '../store.js';
 import { bi } from '../i18n.js';
 
 export function BotDetailPanel(): React.ReactElement | null {
-  const { panel, project, agents, conversations, activeConversationId, navigate } = useApp();
+  const { panel, project, agents, conversations, activeConversationId } = useApp();
   if (!panel || !project) return null;
 
   const activeConv = conversations.find((c) => c.id === activeConversationId) ?? null;
@@ -21,7 +21,6 @@ export function BotDetailPanel(): React.ReactElement | null {
     ? (agents.find((a) => a.id === (activeConv.primaryAgentId ?? activeConv.agentIds[0])) ?? agents[0] ?? null)
     : !isGroup ? (agents[0] ?? null) : null;
 
-  if (panel === 'plugins') return <PluginsPanel projectId={project.id} onOpenManager={() => navigate('tools')} />;
 
   if (panel === 'computer') {
     if (isGroup) return <GroupProfilePanel convId={activeConv!.id} />;
@@ -50,7 +49,7 @@ function PanelTopBar({ title, right, onClose }: { title: string; right?: React.R
 
 function ComputerPanel({ bot, projectId }: { bot: Agent; projectId: string }): React.ReactElement {
   const __lang = useApp().lang;
-  const { setPanel, navigate, showToast, browserTabs, securityState } = useApp();
+  const { setPanel, showToast, browserTabs, securityState, navigate } = useApp();
   const [selectedTabId, setSelectedTabId] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [viewMode, setViewMode] = useState<'snapshot' | 'live'>('snapshot');
@@ -217,7 +216,7 @@ function safeHost(u: string): string {
 
 export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
   const __lang = useApp().lang;
-  const { setPanel, setProfileTab, profileTab, setAgentModal, showToast, refreshProjectData, activeConversationId, project } = useApp();
+  const { setPanel, setProfileTab, profileTab, setAgentModal, showToast, refreshProjectData, activeConversationId, project, openPlugins } = useApp();
   const tabs = ['Overview', 'Memory', 'Routines', 'Files'];
   const [memoryItems, setMemoryItems] = useState<MemoryEntry[]>([]);
   const [policyOpen, setPolicyOpen] = useState(false);
@@ -277,7 +276,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
                 <span className="fill"><b>{bi(__lang, 'Approval policy', 'سیاست تأیید')}</b><small>{bot.modePref === 'plan' ? 'Plan mode (read-only planning)' : 'Ask before acting (Default mode)'}</small></span>
                 <ChevronRight size={14} />
               </button>
-              <button className="kb-line-item" onClick={() => setPanel('plugins')} data-testid="connected-tools-row-btn">
+              <button className="kb-line-item" onClick={() => { setPanel(null); openPlugins('mcp'); }} data-testid="connected-tools-row-btn">
                 <span className="ic"><Layers3 size={15} /></span>
                 <span className="fill"><b>{bi(__lang, 'Connected tools & plugins', 'ابزارها و افزونه\u200cهای متصل')}</b><small>{mcp.filter((m) => m.enabled).length} MCP enabled · {skills.filter((s) => s.enabledScopes.length > 0).length} skills active</small></span>
                 <ChevronRight size={14} />
@@ -545,87 +544,6 @@ function RoutineFormModal({ agentId, onClose }: { agentId: string; onClose: () =
         {previewErr ? <div className="small red">{previewErr}</div> : <div className="small muted">Next runs: {preview.map((p) => fmtDateTime(p)).join(' · ') || '…'}</div>}
       </div>
     </Modal>
-  );
-}
-
-// ---------------------------------------------------------------- Plugins panel
-
-function PluginsPanel({ projectId, onOpenManager }: { projectId: string; onOpenManager: () => void }): React.ReactElement {
-  const __lang = useApp().lang;
-  const { setPanel, showToast, refreshProjectData } = useApp();
-  const [mcps, setMcps] = useState<McpServerDef[]>([]);
-  const [skills, setSkills] = useState<SkillInfo[]>([]);
-
-  const load = async () => {
-    setMcps(await api('mcpList', { projectId }));
-    setSkills(await api('skillsList', { projectId }));
-  };
-
-  useEffect(() => { void load(); }, [projectId]);
-
-  return (
-    <aside className="kb-detail-panel" aria-label="Plugins and connections" data-testid="plugins-panel">
-      <PanelTopBar title={bi(__lang, 'Plugins', 'افزونه‌ها')} onClose={() => setPanel(null)} />
-      <div className="kb-panel-body">
-        <section className="kb-panel-section">
-          <h2>{bi(__lang, 'MCP servers', 'سرورهای MCP')}</h2>
-          {mcps.length === 0 && <p className="small dim" style={{ marginBottom: 8 }}>No MCP servers configured yet. Add a local stdio or HTTP server to extend your bots with tools.</p>}
-          {mcps.map((m) => (
-            <div key={m.id} className="kb-line-item">
-              <span className="ic"><Plug size={14} /></span>
-              <div className="fill">
-                <b>{m.name}</b>
-                <small>{m.enabled ? 'Enabled' : m.trusted ? 'Disabled' : m.lastStatus === 'ok' ? 'Tested · untrusted' : statusLabel(m.lastStatus)} · {m.tools.length} tools</small>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                className="kb-switch"
-                aria-checked={m.enabled}
-                aria-label={`Enable MCP ${m.name}`}
-                onClick={async () => {
-                  try {
-                    await api('mcpSetEnabled', { mcpId: m.id, enabled: !m.enabled, trustConfirmed: !m.enabled });
-                    await load();
-                    showToast(m.enabled ? `${m.name} disabled (sessions reloaded)` : `${m.name} enabled`);
-                  } catch (e) {
-                    showToast(`${(e as Error).message} — use Manage to test & approve first`);
-                  }
-                }}
-              />
-            </div>
-          ))}
-        </section>
-        <section className="kb-panel-section">
-          <h2>{bi(__lang, 'Skills', 'اسکیل\u200cها')}</h2>
-          {skills.length === 0 && <p className="small dim" style={{ marginBottom: 8 }}>No skills installed yet. Import SKILL.md files or write your own with review before enabling.</p>}
-          {skills.slice(0, 12).map((s) => {
-            const enabledHere = s.enabledScopes.includes(`project:${projectId}`) || s.enabledScopes.includes('user-native');
-            return (
-              <div key={s.id} className="kb-line-item">
-                <span className="ic"><Sparkles size={14} /></span>
-                <div className="fill"><b>{s.name}</b><small>{s.reviewState === 'staged' ? 'Staged — review required' : s.scope} · {enabledHere ? 'Active here' : 'Not active here'}</small></div>
-                {s.reviewState !== 'staged' && (
-                  <button type="button" role="switch" className="kb-switch" aria-checked={enabledHere} aria-label={`Enable skill ${s.name}`} onClick={async () => {
-                    try {
-                      await api('skillSetEnabled', { skillId: s.id, scope: 'project', projectId, enabled: !enabledHere });
-                      await load();
-                      await refreshProjectData();
-                    } catch (e) { showToast((e as Error).message); }
-                  }} />
-                )}
-              </div>
-            );
-          })}
-        </section>
-        <div style={{ padding: 14, textAlign: 'center' }}>
-          <button className="btn btn-soft btn-sm" onClick={onOpenManager} data-testid="manage-plugins-full-btn"><FolderOpen size={13} />{bi(__lang, 'Add / test / review in full manager', 'افزودن / تست / بازبینی در مدیریت کامل')}</button>
-        </div>
-        <div style={{ padding: '0 14px 14px', fontSize: 11, color: 'var(--text-dim)', lineHeight: 1.5 }}>
-          Secrets in MCP env/headers are stored encrypted via macOS Keychain and never returned to this panel in plaintext.
-        </div>
-      </div>
-    </aside>
   );
 }
 

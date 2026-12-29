@@ -14,6 +14,22 @@ const evidenceDir = path.join(root, 'docs/validation/evidence');
 fs.mkdirSync(evidenceDir, { recursive: true });
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-e2e-data-'));
+const fakePluginServer = path.join(root, 'test/helpers/fake-plugin-kimi-server.mjs');
+const pluginFixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-e2e-plg-'));
+const pluginIconDir = path.join(pluginFixtureDir, 'existing-root');
+fs.mkdirSync(pluginIconDir, { recursive: true });
+fs.writeFileSync(path.join(pluginIconDir, 'icon.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+const pluginStorePath = path.join(pluginFixtureDir, 'store.json');
+fs.writeFileSync(pluginStorePath, JSON.stringify({
+  market: [
+    { id: 'alpha-connector', classification: 'official', tier: 'official', display_name: 'Alpha Connector', short_description: 'Connect Alpha workspaces', description: 'Connect and query Alpha workspaces safely.', long_description: 'Full Alpha connector description with scoped MCP tools.', keywords: ['alpha', 'workspace'], version: '2.0.0', icon_url: null, sha256sum: 'a'.repeat(64), distribution: { category: 'official' }, billing: 'free', details: { skills: [{ name: 'alpha-query', display_name: 'Alpha Query', description: 'Query Alpha records' }], mcp_servers: [{ name: 'alpha-mcp', display_name: 'Alpha MCP', description: 'Alpha tools', enabled: true, transport: 'stdio', command: 'node', args: ['srv.js'], env_keys: ['ALPHA_TOKEN'] }] } },
+    { id: 'beta-workflow', classification: 'third_party', tier: 'curated', display_name: 'Beta Workflow', short_description: 'Curated beta workflows', description: 'Curated beta workflow pack', long_description: 'Curated beta workflow pack details.', keywords: ['beta'], version: '1.3.0', icon_url: null, sha256sum: 'b'.repeat(64), distribution: { category: 'third_party' }, billing: 'free', details: { skills: [{ name: 'beta-plan', description: 'Plan beta' }], mcp_servers: [] } },
+    { id: 'gamma-cli', classification: 'official', tier: 'official', display_name: 'Gamma CLI', short_description: 'Gamma command tools', description: 'Gamma tools description', long_description: 'Gamma CLI long description', keywords: ['gamma', 'cli'], version: '0.9.0', icon_url: null, sha256sum: 'c'.repeat(64), distribution: { category: 'official' }, billing: 'free', details: { skills: [], mcp_servers: [] } },
+  ],
+  installed: [
+    { id: 'existing-plugin', display_name: 'Existing Plugin', short_description: 'Already installed fixture', description: 'Existing plugin description', long_description: 'Existing plugin full description', version: '1.0.0', enabled: true, state: 'ok', skill_count: 1, mcp_server_count: 1, enabled_mcp_server_count: 1, hook_count: 2, command_count: 0, has_errors: false, source: 'zip-url', origin: 'marketplace', catalog_id: 'existing-plugin', installed_at: new Date().toISOString(), original_source: 'https://example.invalid/existing.zip', root: pluginIconDir, skills: [{ name: 'existing-skill', description: 'Existing skill description' }], mcp_servers: [{ name: 'existing-mcp', enabled: true, transport: 'http', url: 'https://mcp.existing.example/mcp', args: [], env_keys: [] }], diagnostics: [] },
+  ],
+}, null, 2));
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-e2e-ws-'));
 const run = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
 run(workspace, ['init', '-b', 'main']);
@@ -171,6 +187,8 @@ async function launchApp() {
       ...process.env,
       KIMI_BOT_DATA_DIR: dataDir,
       KIMI_BOT_KIMI_PATH: fakeCli,
+      KIMI_BOT_PLUGINS_KIMI_PATH: fakePluginServer,
+      KIMI_BOT_PLUGIN_TEST_STORE: pluginStorePath,
       KIMI_BOT_DISABLE_SINGLE_INSTANCE: '1',
       KIMI_BOT_TEST_UPDATER: '1',
       KIMI_TEST_RELEASE_FEED_URL: `http://127.0.0.1:${port}/test-feed`,
@@ -245,6 +263,26 @@ async function openAccountNav(testId, overlayId) {
   await page.click('[data-testid="account-menu-btn"]');
   await page.locator(`[data-testid="${testId}"]`).click();
   await page.waitForSelector(`[data-testid="${overlayId}"]`, { timeout: 8000 });
+}
+
+async function openPluginsTab(tabTestId) {
+  await closeOverlays();
+  await page.click('[data-testid="open-plugins-btn"]');
+  await page.waitForSelector('[data-testid="overlay-plugins"]', { timeout: 8000 });
+  await page.click(`[data-testid="${tabTestId}"]`);
+  await page.waitForTimeout(250);
+}
+
+async function openSettingsNav(secId) {
+  const nav = page.locator('[data-testid="settings-sidebar-nav"]');
+  if (!(await nav.isVisible().catch(() => false))) {
+    await closeOverlays();
+    await page.click('[data-testid="account-menu-btn"]');
+    await page.click('[data-testid="open-settings-item"]');
+    await page.waitForSelector('[data-testid="settings-sidebar-nav"]');
+  }
+  await page.click(`[data-testid="settings-nav-${secId}"]`);
+  await page.waitForTimeout(280);
 }
 
 let projectId = '';
@@ -527,7 +565,7 @@ try {
   });
 
   await step('16 Skills staging -> approve -> enable symlink -> disable removes owned link', async () => {
-    await openAccountNav('nav-tools', 'overlay-tools');
+    await openPluginsTab('plugins-tab-skills');
     await page.click('button:has-text("Author skill")');
     const inputs = page.locator('.modal-panel input.input');
     await inputs.nth(0).fill('E2E Review Skill');
@@ -562,8 +600,7 @@ try {
     }
     assert(secretMaskedOrRefused, 'MCP secret must be Keychain-encrypted/masked or refused without plaintext storage');
 
-    await openAccountNav('nav-tools', 'overlay-tools');
-    await page.click('.tab-btn:has-text("MCP Servers")');
+    await openPluginsTab('plugins-tab-mcp');
     await page.click('button:has-text("Add MCP server")');
     const inputs = page.locator('.modal-panel input.input');
     await inputs.nth(0).fill('Fixture Math MCP');
@@ -702,8 +739,7 @@ try {
   });
 
   await step('23 MCP key rotate and delete via real Edit modal UI with mask display and no duplicate servers', async () => {
-    await openAccountNav('nav-tools', 'overlay-tools');
-    await page.click('.tab-btn:has-text("MCP Servers")');
+    await openPluginsTab('plugins-tab-mcp');
     await page.waitForSelector('[data-testid="mcp-card-Fixture Math MCP"]');
 
     const openEdit = async () => {
@@ -835,8 +871,7 @@ try {
 
   await step('28 App Icon picker applies Dark/Light/System Dock icon independently of UI theme, follows OS theme in System mode and persists across real restart', async () => {
     await closeOverlays();
-    await openAccountNav('open-settings-item', 'overlay-settings');
-    await page.click('.tab-btn:has-text("General")');
+    await openSettingsNav('appearance');
     await page.waitForSelector('[data-testid="app-icon-picker"]');
     assert((await page.locator('[data-testid="theme-select"]').inputValue()) === 'dark', 'UI theme starts dark');
 
@@ -878,10 +913,10 @@ try {
 
   await step('29 Custom updater rejects untrusted/wrong-key Ed25519 signatures before parsing notes, handles missing manifest and offline errors and blocks install when not ready', async () => {
     await closeOverlays();
-    await openAccountNav('open-settings-item', 'overlay-settings');
-    await page.click('.tab-btn:has-text("About")');
+    await openSettingsNav('about');
+    assert((await page.locator('[data-testid="about-product-name"]').innerText()).includes('Kimia'), 'About section shows Kimia brand');
+    await openSettingsNav('updates');
     await page.waitForSelector('[data-testid="updates-card"]');
-    assert((await page.locator('[data-testid="about-product-name"]').innerText()).includes('Kimia'), 'About tab shows Kimia brand');
 
     feedScenario = 'bad-signature';
     await page.click('[data-testid="updates-check-btn"]');
@@ -911,9 +946,9 @@ try {
 
   await step('30 Persian language with LTR shell layout preserved (sidebar on left, no overflow) in Dark and Light themes plus English restoration', async () => {
     await closeOverlays();
-    await openAccountNav('open-settings-item', 'overlay-settings');
+    await openSettingsNav('updates');
     await invoke('settingsUpdate', { patch: { language: 'fa', theme: 'dark' } });
-    await page.click('.tab-btn:has-text("درباره و آپدیت")');
+    await page.click('[data-testid="settings-nav-updates"]');
     await page.waitForTimeout(400);
     const darkRtl = await page.evaluate(() => ({ dir: document.documentElement.getAttribute('dir'), lang: document.documentElement.getAttribute('lang') }));
     assert(darkRtl.dir === 'ltr' && darkRtl.lang === 'fa', `Persian language active with LTR shell layout preserved (owner preference): ${JSON.stringify(darkRtl)}`);
@@ -974,8 +1009,7 @@ try {
 
   await step('32 Full Persian localization, Vazirmatn font loaded, LTR shell preserved, instant switch without reload and native menu localization', async () => {
     await closeOverlays();
-    await openAccountNav('open-settings-item', 'overlay-settings');
-    await page.locator('[data-testid="settings-view"] .tab-btn').nth(1).click();
+    await openSettingsNav('language');
     await page.selectOption('[data-testid="language-select"]', 'fa');
     await page.waitForTimeout(700);
 
@@ -987,7 +1021,7 @@ try {
         lang: document.documentElement.getAttribute('lang'),
         font: bodyStyle.fontFamily,
         vazirmatnLoaded: document.fonts.check('13px Vazirmatn'),
-        searchPlaceholder: document.querySelector('[data-testid="sidebar-search"]')?.getAttribute('placeholder'),
+        searchPlaceholder: document.querySelector('[data-testid="settings-search-input"]')?.getAttribute('placeholder'),
         overlayTitle: document.querySelector('[data-testid="overlay-settings"] .kb-overlay-title')?.textContent,
         innerHeaderCount: document.querySelectorAll('[data-testid="settings-view"] .view-header').length,
       };
@@ -996,7 +1030,7 @@ try {
     const posFa = await page.evaluate(() => ({ side: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left ?? -1, main: document.querySelector('.kb-main')?.getBoundingClientRect().left ?? -1 }));
     assert(posFa.side === 0 && posFa.side < posFa.main, `sidebar stays on left side in Persian: ${JSON.stringify(posFa)}`);
     assert(faState.font.includes('Vazirmatn') && faState.vazirmatnLoaded, `Vazirmatn font applied and loaded: ${faState.font}`);
-    assert(faState.searchPlaceholder === 'جستجو', `sidebar search localized to Persian: ${faState.searchPlaceholder}`);
+    assert(faState.searchPlaceholder === 'جستجو در تنظیمات', `settings sidebar search localized to Persian: ${faState.searchPlaceholder}`);
     assert(faState.overlayTitle === 'تنظیمات', `overlay title localized once: ${faState.overlayTitle}`);
     assert(faState.innerHeaderCount === 0, 'duplicate inner settings header removed');
 
@@ -1010,6 +1044,8 @@ try {
     await page.waitForTimeout(600);
     const chromeText = await page.locator('body').innerText();
     assert(chromeText.includes('افزونه‌ها') || chromeText.includes('آمادهٔ اولین پیام شما'), 'sidebar chrome labels translated to Persian');
+    const chatSearchPhFa = await page.locator('[data-testid="sidebar-search"]').getAttribute('placeholder').catch(() => null);
+    assert(chatSearchPhFa === 'جستجو', `chat sidebar search placeholder Persian: ${chatSearchPhFa}`);
     const codeDirs = await page.evaluate(() => Array.from(document.querySelectorAll('.kb-bubble pre, .pre-box')).slice(0, 5).map((el) => ({ dir: getComputedStyle(el).direction })));
     assert(codeDirs.every((c) => c.dir === 'ltr'), `code/pre blocks forced LTR in RTL: ${JSON.stringify(codeDirs)}`);
     if (await page.locator('[data-testid="composer-input"]').count()) {
@@ -1074,8 +1110,7 @@ try {
     assert(persistedFa.dir === 'ltr' && persistedFa.ph === 'جستجو', `Persian labels persist after reload while shell stays LTR: ${JSON.stringify(persistedFa)}`);
 
     // Restore English for clean defaults
-    await openAccountNav('open-settings-item', 'overlay-settings');
-    await page.locator('[data-testid="settings-view"] .tab-btn').nth(1).click();
+    await openSettingsNav('language');
     await page.selectOption('[data-testid="language-select"]', 'en');
     await page.waitForTimeout(500);
     const nativeMenuEn = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map((i) => i.label));
@@ -1119,9 +1154,8 @@ try {
       }
     }
 
-    await openAccountNav('open-settings-item', 'overlay-settings');
-    await page.locator('[data-testid="settings-view"] .tab-btn').nth(1).click();
-    const rmSelect = page.locator('[data-testid="theme-select"]').locator('..').locator('..').locator('select').nth(1);
+    await openSettingsNav('appearance');
+    const rmSelect = page.locator('[data-testid="reduced-motion-select"]');
     if (await rmSelect.count()) {
       await rmSelect.selectOption('yes');
       await page.waitForTimeout(200);
@@ -1132,12 +1166,178 @@ try {
     await closeOverlays();
   });
 
+  await step('34 Settings live inside the main left sidebar (10 real sections, search filter, no inner tabs, New Agent design preserved)', async () => {
+    await closeOverlays();
+    await page.click('[data-testid="account-menu-btn"]');
+    await page.click('[data-testid="open-settings-item"]');
+    await page.waitForSelector('[data-testid="settings-sidebar-nav"]');
+
+    const geo = await page.evaluate(() => ({
+      sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left,
+      innerTabs: document.querySelectorAll('[data-testid="settings-view"] .tabs-bar').length,
+      rosterInSettings: document.querySelectorAll('[data-testid="settings-sidebar-nav"] [data-testid="roster-entry"]').length,
+      navCount: document.querySelectorAll('[data-testid="settings-sidebar-nav"] .kb-settings-nav-item').length,
+    }));
+    assert(geo.sideLeft === 0, `settings navigation is inside leftmost sidebar: ${JSON.stringify(geo)}`);
+    assert(geo.innerTabs === 0, 'settings have no horizontal inner tab bar');
+    assert(geo.rosterInSettings === 0 && geo.navCount === 10, `sidebar switches to 10 settings sections without extra sidebar: ${JSON.stringify(geo)}`);
+
+    for (const sec of ['general', 'appearance', 'language', 'providers', 'agents', 'permissions', 'memory', 'plugins', 'updates', 'about']) {
+      await page.click(`[data-testid="settings-nav-${sec}"]`);
+      await page.waitForTimeout(200);
+      const attr = await page.locator('[data-testid="settings-view"]').getAttribute('data-section');
+      assert(attr === sec && (await page.locator(`[data-testid="section-${sec}"]`).isVisible()), `settings section ${sec} renders real content`);
+    }
+
+    await page.fill('[data-testid="settings-search-input"]', 'Updates');
+    await page.waitForTimeout(150);
+    assert((await page.locator('[data-testid="settings-nav-updates"]').count()) === 1 && (await page.locator('[data-testid="settings-nav-general"]').count()) === 0, 'settings search filters categories');
+    await page.fill('[data-testid="settings-search-input"]', '');
+    await page.click('[data-testid="close-workspace-overlay-btn"]');
+    await page.waitForTimeout(300);
+    assert(await page.locator('[data-testid="roster-entry"]').first().isVisible(), 'back from settings restores agent roster');
+
+    // New Agent button design and behavior preserved
+    assert(await page.locator('[data-testid="new-agent-btn"]').isVisible(), 'New Agent header button preserved');
+    await page.click('[data-testid="new-agent-btn"]');
+    await page.waitForSelector('[data-testid="create-bot-menu-btn"]');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+
+    // Per-agent hover action menu button opens the real context menu
+    const firstEntry = page.locator('.kb-entry-wrap').first();
+    await firstEntry.hover();
+    await firstEntry.locator('.kb-entry-more').click({ force: true });
+    await page.waitForSelector('[data-testid="roster-context-menu"]');
+    await page.keyboard.press('Escape');
+    await closeOverlays();
+  });
+
+  await step('35 Standalone Plugins page: official-server-backed Discover, filters, pinned install, toggle, details, error & remove, Skills/MCP tabs', async () => {
+    await openPluginsTab('plugins-tab-discover');
+    await page.waitForSelector('[data-testid="plugin-card-alpha-connector"]', { timeout: 20000 });
+    assert((await page.locator('[data-testid="plugins-tab-discover"]').getAttribute('aria-selected')) === 'true', 'Discover tab default active');
+
+    // Category filter and search
+    await page.click('[data-testid="plugins-filter-curated"]');
+    assert(await page.locator('[data-testid="plugin-card-beta-workflow"]').isVisible(), 'curated filter shows curated entry');
+    assert((await page.locator('[data-testid="plugin-card-alpha-connector"]').count()) === 0, 'curated filter hides official entry');
+    await page.click('[data-testid="plugins-filter-all"]');
+    await page.fill('[data-testid="plugins-search-input"]', 'zzz-no-such-plugin');
+    await page.waitForTimeout(150);
+    assert((await page.locator('.kb-plugin-card').count()) === 0, 'search with no match shows 0 cards');
+    await page.fill('[data-testid="plugins-search-input"]', 'Alpha');
+    await page.waitForTimeout(150);
+    assert((await page.locator('.kb-plugin-card').count()) === 1, 'search narrows to matching card');
+    await page.fill('[data-testid="plugins-search-input"]', '');
+
+    // Pinned install with confirmation modal and SHA-256 shown
+    await page.click('[data-testid="plugin-install-alpha-connector"]');
+    await page.waitForSelector('[data-testid="plugin-install-modal"]');
+    assert((await page.locator('[data-testid="plugin-install-modal"]').innerText()).includes('a'.repeat(64)), 'install confirmation shows full pinned SHA-256');
+    await page.click('[data-testid="plugin-confirm-install-btn"]');
+    await page.waitForSelector('[data-testid="plugin-install-modal"]', { state: 'detached' });
+    await openPluginsTab('plugins-tab-installed');
+    await page.waitForSelector('[data-testid="installed-plugin-alpha-connector"]');
+    assert(await page.locator('[data-testid="installed-plugin-existing-plugin"] img.kb-plugin-icon-img').count() === 1, 'installed plugin local icon rendered from safe data URL');
+
+    // Toggle enabled state via real switch
+    await page.click('[data-testid="plugin-toggle-alpha-connector"]');
+    await page.waitForFunction(() => true);
+    let list = await invoke('pluginsInstalled');
+    for (let i = 0; i < 20 && list.find((x) => x.id === 'alpha-connector')?.enabled !== false; i++) {
+      await page.waitForTimeout(200);
+      list = await invoke('pluginsInstalled');
+    }
+    assert(list.find((x) => x.id === 'alpha-connector')?.enabled === false, 'toggle disabled plugin on backend server');
+
+    // Details modal with capabilities
+    await page.click('[data-testid="plugin-details-alpha-connector"]');
+    await page.waitForSelector('[data-testid="plugin-details-body"]');
+    const detailText = await page.locator('[data-testid="plugin-details-body"]').innerText();
+    assert(detailText.includes('alpha-query') && detailText.includes('ALPHA_TOKEN'), `details lists plugin skills and env key names: ${detailText.slice(0, 200)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
+
+    // Custom install error surfaces inside modal and does not close or fake success
+    await page.click('[data-testid="plugin-custom-install-btn"]');
+    await page.fill('[data-testid="plugin-custom-source-input"]', '/tmp/fail-install');
+    await page.click('[data-testid="plugin-confirm-install-btn"]');
+    await page.waitForSelector('[data-testid="plugin-install-error"]');
+    assert((await page.locator('[data-testid="plugin-install-error"]').innerText()).includes('network unreachable'), 'server install error shown verbatim in modal');
+    await page.locator('[data-testid="plugin-install-modal"] button:has-text("Cancel")').click();
+    await page.waitForTimeout(200);
+
+    // Remove with confirmation
+    await page.click('[data-testid="plugin-remove-alpha-connector"]');
+    await page.waitForSelector('[data-testid="plugin-remove-modal"]');
+    await page.click('[data-testid="plugin-confirm-remove-btn"]');
+    await page.waitForSelector('[data-testid="plugin-remove-modal"]', { state: 'detached' });
+    list = await invoke('pluginsInstalled');
+    assert(!list.some((x) => x.id === 'alpha-connector'), 'plugin removed from backend');
+
+    // Unconfirmed IPC install blocked by schema
+    let unconfirmedRejected = false;
+    try { await invoke('pluginInstall', { marketplaceId: 'beta-workflow' }); } catch (e) { unconfirmedRejected = /Invalid IPC payload/i.test(String(e?.message || e)); }
+    assert(unconfirmedRejected, 'IPC schema rejects install without confirmed:true');
+
+    // Skills and MCP tabs inside Plugins page
+    await openPluginsTab('plugins-tab-skills');
+    assert(await page.locator('[data-testid="plugins-skills-pane"]').isVisible(), 'Skills manageable inside Plugins page');
+    await page.click('[data-testid="plugins-tab-mcp"]');
+    assert(await page.locator('[data-testid="plugins-mcp-pane"]').isVisible(), 'MCP manageable inside Plugins page');
+    await closeOverlays();
+  });
+
+  await step('36 Plugins page in Persian keeps LTR sidebar and RTL Persian chrome, code Wrap toggle keeps LTR left', async () => {
+    await openSettingsNav('language');
+    await page.selectOption('[data-testid="language-select"]', 'fa');
+    await page.waitForTimeout(500);
+    await closeOverlays();
+    await page.click('[data-testid="open-plugins-btn"]');
+    await page.waitForSelector('[data-testid="plugins-tab-discover"]');
+    await page.waitForTimeout(300);
+    const faPlg = await page.evaluate(() => ({
+      dir: document.documentElement.getAttribute('dir'),
+      lang: document.documentElement.getAttribute('lang'),
+      sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left,
+      discoverLabel: document.querySelector('[data-testid="plugins-tab-discover"]')?.textContent,
+      overflow: document.documentElement.scrollWidth > window.innerWidth + 2,
+    }));
+    assert(faPlg.dir === 'ltr' && faPlg.lang === 'fa' && faPlg.sideLeft === 0, `Persian Plugins page keeps LTR shell with left sidebar: ${JSON.stringify(faPlg)}`);
+    assert(faPlg.discoverLabel === 'کشف' && !faPlg.overflow, `Persian plugin labels and no horizontal overflow: ${JSON.stringify(faPlg)}`);
+
+    // Restore English
+    await openSettingsNav('language');
+    await page.selectOption('[data-testid="language-select"]', 'en');
+    await page.waitForTimeout(400);
+    await closeOverlays();
+
+    // Wrap toggle in code bar keeps LTR left-aligned
+    await page.locator('[data-testid="roster-entry"]').first().click().catch(() => undefined);
+    await page.waitForTimeout(500);
+    const wrapBtn = page.locator('.code-wrap-toggle').first();
+    if (await wrapBtn.count()) {
+      await wrapBtn.click();
+      await page.waitForTimeout(150);
+      const wrapped = await wrapBtn.evaluate((b) => {
+        const pre = b.closest('.code-wrap').querySelector('pre');
+        const cs = getComputedStyle(pre);
+        return { ws: cs.whiteSpace, dir: cs.direction, align: cs.textAlign };
+      });
+      assert(wrapped.ws === 'pre-wrap' && wrapped.dir === 'ltr' && wrapped.align === 'left', `wrapped code stays LTR left: ${JSON.stringify(wrapped)}`);
+      await wrapBtn.click();
+    }
+    await closeOverlays();
+  });
+
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));
   record('Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
 } catch (err) {
   record('E2E fatal harness error', 'FAIL', (err && err.stack ? err.stack : String(err)).slice(0, 600));
 } finally {
   try { if (app) await app.close(); } catch {}
+  try { fs.rmSync(pluginFixtureDir, { recursive: true, force: true }); } catch {}
   server.close();
 }
 
