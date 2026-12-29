@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Orchestrator } from '@kimi-bot/core';
 import { BrowserWorkspace } from './browser.js';
 import { registerIpcHandlers } from './ipc.js';
+import { VoiceDictationManager } from './voice-dictation.js';
 import { nativeMenuLabels } from './menu-i18n.js';
 import { createElectronSecretCipher, prepareSecretStorageKey } from './secrets.js';
 import { DockIconController } from './app-icon.js';
@@ -46,6 +47,7 @@ let keepAliveInBackground = false;
 let iconCtl: DockIconController | null = null;
 let updater: AppUpdateManager | null = null;
 let pluginManager: KimiPluginManager | null = null;
+let voice: VoiceDictationManager | null = null;
 
 function iconPath(name: string): string {
   const candidates = [
@@ -262,6 +264,7 @@ async function handleQuitRequest(forceQuit = false): Promise<void> {
 
 async function cleanupAndQuit(): Promise<void> {
   updater?.dispose();
+  voice?.dispose();
   iconCtl?.stop();
   try {
     browser?.disposeAll();
@@ -397,8 +400,10 @@ if (!gotLock) {
     const win = await createWindow();
     pluginManager = new KimiPluginManager({ getEnginePathOverride: () => orch?.settingsGet().enginePathOverride ?? null });
 
+    voice = new VoiceDictationManager({ helperPath: process.env.KIMI_BOT_SPEECH_HELPER_PATH || path.join(nDir, 'kb-speech'), emit: (snap) => sendToRenderer('kb:voice', snap) });
     registerIpcHandlers({
       win,
+      voice,
       orch: orch!,
       browser: browser!,
       iconCtl,
@@ -442,6 +447,7 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    voice?.dispose();
     pluginManager?.dispose();
     updater?.dispose();
     iconCtl?.stop();

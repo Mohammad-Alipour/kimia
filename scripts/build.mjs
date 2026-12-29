@@ -38,7 +38,7 @@ if (fs.existsSync(path.join(electronPkgDir, 'install.js')) && !fs.existsSync(ele
 }
 
 // Build native Swift PTY and Computer Use helpers when missing (source is in native/).
-if (!fs.existsSync(path.join(root, 'resources/native/kb-pty')) || !fs.existsSync(path.join(root, 'resources/native/kb-cu-helper'))) {
+if (!fs.existsSync(path.join(root, 'resources/native/kb-pty')) || !fs.existsSync(path.join(root, 'resources/native/kb-cu-helper')) || !fs.existsSync(path.join(root, 'resources/native/kb-speech'))) {
   try {
     execFileSync('bash', [path.join(root, 'scripts/build-cu-helper.sh')], { stdio: 'inherit' });
   } catch (err) {

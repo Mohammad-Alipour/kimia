@@ -17,6 +17,7 @@ extraResources:
     filter:
       - kb-pty
       - kb-cu-helper
+      - kb-speech
   - from: dist/gateway/gateway.mjs
     to: gateway.mjs
   - from: THIRD_PARTY_NOTICES.md
@@ -47,6 +48,9 @@ mac:
   icon: resources/icon.icns
   identity: null
   hardenedRuntime: false
+  extendInfo:
+    NSMicrophoneUsageDescription: Kimia uses the microphone for voice dictation and voice mode in the message composer.
+    NSSpeechRecognitionUsageDescription: Kimia uses on-device speech recognition to convert your speech to text in the message composer.
   gatekeeperAssess: false
   notarize: false
 dmg:

@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, ArrowUp, Square, Paperclip, AtSign, Monitor, MoreHorizontal, ChevronRight, ChevronDown,
-  ListChecks, Wrench, FolderPlus, ShieldAlert, Pin, Pencil, Users, GitBranch, Download, Archive, Trash2, PanelRightClose, PanelLeft, Copy,
+  ListChecks, Wrench, FolderPlus, ShieldAlert, Pin, Pencil, Users, GitBranch, Download, Archive, Trash2, PanelRightClose, PanelLeft, Copy, Mic,
 } from 'lucide-react';
-import type { Activity, Agent, Artifact, Message, SessionConfigOption } from '@kimi-bot/protocol';
+import type { Activity, Agent, Artifact, Message, SessionConfigOption, VoiceSnapshot } from '@kimi-bot/protocol';
 import { api, fmtTime } from '../api.js';
 import { Markdown, Modal, StatusBadge, ConfirmModal } from './common.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { BotAvatar } from './BotAvatar.js';
+import { userBubbleColorsForAgent } from '../avatar.js';
 import { GitWorktreePanel } from './Inspector.js';
 import { useApp } from '../store.js';
 import type { TranslateFn } from '../i18n.js';
@@ -34,6 +35,12 @@ export function ChatView(): React.ReactElement {
   }, [conversation, agents, isGroup]);
 
   const titleText = isGroup ? conversation?.title ?? t('groupFallbackTitle') : primaryBot?.name ?? conversation?.title ?? t('chatFallbackTitle');
+  const chatBubbleVars = useMemo(() => {
+    if (isGroup) return undefined;
+    const c = userBubbleColorsForAgent(primaryBot);
+    if (!c) return undefined;
+    return { '--bubble-user': c.bg, '--bubble-user-fg': c.fg } as React.CSSProperties;
+  }, [isGroup, primaryBot?.id, primaryBot?.avatarSeed, primaryBot?.role]);
 
   const [text, setText] = useState(() => loadDraft(activeConversationId));
   const [attachments, setAttachments] = useState<Artifact[]>([]);
@@ -57,6 +64,49 @@ export function ChatView(): React.ReactElement {
   const composingRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [voiceSnap, setVoiceSnap] = useState<VoiceSnapshot>({ phase: 'idle', mode: 'dictate', sessionText: '', level: 0, error: null, cancelled: false });
+  const voiceSessionRef = useRef<{ active: boolean; baseText: string }>({ active: false, baseText: '' });
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+
+  const mergeVoiceText = (base: string, addition: string): string => {
+    if (!addition.trim()) return base;
+    return base.trim() ? `${base.trimEnd()} ${addition}` : addition;
+  };
+
+  useEffect(() => {
+    const off = window.kimiBot.onVoice((snap) => {
+      setVoiceSnap(snap);
+      const sess = voiceSessionRef.current;
+      if (snap.phase === 'starting' || snap.phase === 'listening' || snap.phase === 'stopping') {
+        if (sess.active && snap.sessionText.trim()) setText(mergeVoiceText(sess.baseText, snap.sessionText));
+      } else if (snap.phase === 'idle') {
+        if (sess.active) {
+          if (snap.cancelled) setText(sess.baseText);
+          else setText(mergeVoiceText(sess.baseText, snap.sessionText));
+          voiceSessionRef.current = { active: false, baseText: '' };
+        }
+      } else if (snap.phase === 'error') {
+        if (sess.active) {
+          setText(sess.baseText);
+          voiceSessionRef.current = { active: false, baseText: '' };
+        }
+        if (snap.error) showToastRef.current(snap.error);
+      }
+    });
+    return () => off();
+  }, []);
+
+  const voiceActive = voiceSnap.phase === 'starting' || voiceSnap.phase === 'listening' || voiceSnap.phase === 'stopping';
+  const voiceActiveRef = useRef(voiceActive);
+  voiceActiveRef.current = voiceActive;
+
+  useEffect(() => () => {
+    if (voiceSessionRef.current.active) {
+      voiceSessionRef.current.active = false;
+      void api('voiceCancel').catch(() => undefined);
+    }
+  }, []);
   const scrollPosByConv = useRef(new Map<string, number>());
   const prevConvIdRef = useRef<string | null>(null);
   const orderMapRef = useRef(new Map<string, number>());
@@ -76,6 +126,10 @@ export function ChatView(): React.ReactElement {
 
   // Switch conversation: save outgoing draft/attachments/scroll and restore incoming ones.
   useEffect(() => {
+    if (voiceSessionRef.current.active) {
+      voiceSessionRef.current.active = false;
+      void api('voiceCancel').catch(() => undefined);
+    }
     const prevId = prevConvIdRef.current;
     if (prevId && prevId !== activeConversationId) {
       saveDraft(prevId, text);
@@ -106,7 +160,7 @@ export function ChatView(): React.ReactElement {
     const ta = textareaRef.current;
     if (!ta) return;
     ta.style.height = 'auto';
-    ta.style.height = `${Math.min(122, Math.max(31, ta.scrollHeight))}px`;
+    ta.style.height = `${Math.min(132, Math.max(28, ta.scrollHeight))}px`;
   }, [text]);
 
   useEffect(() => {
@@ -151,6 +205,10 @@ export function ChatView(): React.ReactElement {
   const emergencyStopped = Boolean(securityState?.emergencyStopped);
 
   const send = useCallback(async () => {
+    if (voiceSessionRef.current.active || voiceActiveRef.current) {
+      voiceSessionRef.current.active = false;
+      void api('voiceCancel').catch(() => undefined);
+    }
     const trimmed = text.trim();
     if ((!trimmed && attachments.length === 0) || !activeConversationId || !project) return;
     const clientRequestId = `req-${crypto.randomUUID()}`;
@@ -180,6 +238,24 @@ export function ChatView(): React.ReactElement {
       showToast(`Send failed: ${(err as Error).message}`);
     }
   }, [activeConversationId, attachments, project, selectedMentions, sendAsTask, showToast, text]);
+
+  const startVoice = async (mode: 'dictate' | 'voice') => {
+    if (voiceActive) {
+      if (mode === 'dictate' || voiceSnap.mode === mode) {
+        try { await api('voiceStop'); } catch (err) { showToast((err as Error).message); }
+        return;
+      }
+      voiceSessionRef.current.active = false;
+      await api('voiceCancel').catch(() => undefined);
+    }
+    voiceSessionRef.current = { active: true, baseText: text };
+    try {
+      await api('voiceStart', { mode, locale: 'en-US' });
+    } catch (err) {
+      voiceSessionRef.current = { active: false, baseText: '' };
+      showToast((err as Error).message);
+    }
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionFilter !== null && e.key === 'Escape') { setMentionFilter(null); return; }
@@ -282,7 +358,7 @@ export function ChatView(): React.ReactElement {
   );
 
   return (
-    <div className="kb-chat-column" data-testid="chat-view">
+    <div className="kb-chat-column" data-testid="chat-view" style={chatBubbleVars}>
       <header className="kb-chat-head">
         <button className={`kb-icon-btn kb-side-toggle-in-head ${sidebarCollapsed ? 'active' : ''}`} onClick={toggleSidebar} aria-label={sidebarCollapsed ? t('sidebarCollapsedLabel') : t('sidebarExpandedLabel')} aria-expanded={!sidebarCollapsed} title={`${t('toggleSidebarAction')} (⌘B)`} data-testid="sidebar-toggle-btn">
           <PanelLeft size={17} />
@@ -431,7 +507,27 @@ export function ChatView(): React.ReactElement {
                   ))}
                 </div>
               )}
-              <div className="kb-composer">
+              {voiceSnap.phase !== 'idle' && (
+                <div className={`kb-voice-bar ${voiceSnap.phase === 'error' ? 'error' : ''}`} role="status" data-testid="voice-live-bar">
+                  <span className={`kb-voice-dot ${voiceSnap.phase === 'listening' ? 'live' : ''}`} />
+                  <span className="kb-voice-status-label">
+                    {voiceSnap.phase === 'starting' ? t('voiceStartingLabel') : voiceSnap.phase === 'stopping' ? t('voiceStoppingLabel') : voiceSnap.phase === 'error' ? t('voiceStartingLabel') : t('voiceListeningLabel')}
+                  </span>
+                  <span className="kb-voice-meter" aria-hidden="true">
+                    {Array.from({ length: 10 }).map((_, idx) => <i key={idx} className={voiceSnap.level * 10 > idx ? 'on' : ''} />)}
+                  </span>
+                  <span className="kb-voice-preview ellipsis" dir="auto">{voiceSnap.sessionText || (voiceSnap.phase === 'error' ? (voiceSnap.error || '') : t('voiceEmptyHint'))}</span>
+                  {voiceSnap.phase === 'error' ? (
+                    <button type="button" className="kb-voice-bar-btn" onClick={() => setVoiceSnap((prev) => ({ ...prev, phase: 'idle', error: null }))} data-testid="voice-dismiss-error-btn">{t('voiceDoneBtn')}</button>
+                  ) : (
+                    <>
+                      <button type="button" className="kb-voice-bar-btn" onClick={() => void api('voiceCancel').catch(() => undefined)} data-testid="voice-cancel-btn">{t('voiceCancelBtn')}</button>
+                      <button type="button" className="btn btn-primary kb-voice-bar-done" onClick={() => void api('voiceStop').catch(() => undefined)} disabled={voiceSnap.phase === 'stopping'} data-testid="voice-stop-btn">{t('voiceDoneBtn')}</button>
+                    </>
+                  )}
+                </div>
+              )}
+              <div className={`kb-composer ${(text.includes('\n') || text.length > 58) ? 'multiline' : ''}`}>
                 <div style={{ position: 'relative', flexShrink: 0 }}>
                   <button className="kb-plus-circle" onClick={() => setPlusMenuOpen((v) => !v)} aria-label={t('attachFileItem')} data-testid="composer-plus-btn">
                     <Plus size={17} />
@@ -469,17 +565,32 @@ export function ChatView(): React.ReactElement {
                   dir="auto"
                   data-testid="composer-input"
                 />
-                {isBusy && (text.trim() || attachments.length > 0) ? (
+                {voiceActive ? (
+                  <button className="kb-voice-recording-btn" onClick={() => void api('voiceStop').catch((err) => showToast((err as Error).message))} aria-label={t('voiceStoppingLabel')} title={t('voiceStoppingLabel')} disabled={voiceSnap.phase === 'stopping'} data-testid="composer-voice-stop-circle">
+                    <Square size={10} fill="currentColor" />
+                  </button>
+                ) : isBusy && (text.trim() || attachments.length > 0) ? (
                   <>
-                    <button className="kb-icon-btn kb-inline-stop" onClick={() => void api('conversationCancel', { conversationId: conversation.id, agentId: isGroup ? undefined : primaryBot?.id })} aria-label={t('stopTurnAria')} data-testid="stop-turn-btn">
-                      <Square size={15} />
+                    <button className="kb-composer-icon-btn kb-busy-stop-btn" onClick={() => void api('conversationCancel', { conversationId: conversation.id, agentId: isGroup ? undefined : primaryBot?.id })} aria-label={t('stopTurnAria')} title={t('stopTurnAria')} data-testid="stop-turn-btn">
+                      <Square size={11} fill="currentColor" />
                     </button>
-                    <button className="kb-send" disabled={!engineReady} onClick={() => void send()} aria-label={t('sendMessageAria')} data-testid="send-btn"><ArrowUp size={17} /></button>
+                    <button className="kb-send" disabled={!engineReady} onClick={() => void send()} aria-label={t('sendMessageAria')} data-testid="send-btn"><ArrowUp size={16} /></button>
                   </>
                 ) : isBusy ? (
-                  <button className="kb-send stop" onClick={() => void api('conversationCancel', { conversationId: conversation.id, agentId: isGroup ? undefined : primaryBot?.id })} aria-label={t('stopAgentAria')} title={t('stopAgentTitle')} data-testid="stop-turn-btn"><Square size={12} fill="currentColor" /></button>
+                  <button className="kb-send stop" onClick={() => void api('conversationCancel', { conversationId: conversation.id, agentId: isGroup ? undefined : primaryBot?.id })} aria-label={t('stopAgentAria')} title={t('stopAgentTitle')} data-testid="stop-turn-btn"><Square size={11} fill="currentColor" /></button>
+                ) : (text.trim() || attachments.length > 0) ? (
+                  <button className="kb-send" disabled={!engineReady} onClick={() => void send()} aria-label="Send message" data-testid="send-btn"><ArrowUp size={16} /></button>
                 ) : (
-                  <button className="kb-send" disabled={(!text.trim() && attachments.length === 0) || !engineReady} onClick={() => void send()} aria-label="Send message" data-testid="send-btn"><ArrowUp size={17} /></button>
+                  <div className="kb-composer-right-idle">
+                    <button className="kb-composer-icon-btn" onClick={() => void startVoice('dictate')} aria-label={t('voiceInputAction')} title={t('voiceInputAction')} data-testid="composer-mic-btn">
+                      <Mic size={15} />
+                    </button>
+                    <button className="kb-voice-btn" onClick={() => void startVoice('voice')} aria-label={t('voiceModeAction')} title={t('voiceModeAction')} data-testid="composer-voice-mode-btn">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                        <path d="M4 10v4M8 6.5v11M12 3v18M16 7v10M20 10v4" />
+                      </svg>
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

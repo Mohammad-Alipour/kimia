@@ -2870,11 +2870,6 @@ input[type='checkbox'].kb-switch-input:checked::after {
   border-inline-end: 0.5px solid var(--line-light);
 }
 .kb-rail-sidebar { border-inline-end: 0.5px solid var(--line-light); }
-.kb-window-head {
-  height: 52px;
-  padding: 12px 12px 4px 78px;
-  gap: 8px;
-}
 .kb-brand-label { font-size: 12px; font-weight: 500; color: var(--dim); letter-spacing: 0; }
 .kb-window-head .kb-icon-btn {
   width: 32px;
@@ -3046,7 +3041,7 @@ input[type='checkbox'].kb-switch-input:checked::after {
 }
 .kb-bubble.user {
   background: var(--bubble-user);
-  color: #ffffff;
+  color: var(--bubble-user-fg, #ffffff);
   border: 0;
   border-radius: 19px;
   padding: 10px 15px;
@@ -3280,3 +3275,270 @@ input[type='checkbox'].kb-switch-input:checked::after {
   opacity: 1;
 }
 .kb-send.stop:disabled { opacity: 1; }
+
+/* Fix sidebar window head: brand label in normal flow on left, + New button cleanly on the right (clear of traffic lights) */
+
+/* Exact Grok sidebar top row: traffic lights left with clean space, two 36px circular buttons on right (Search, +) */
+.kb-window-head .kb-window-circle-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  flex: none;
+  transition: background-color .14s ease;
+}
+.kb-window-head .kb-window-circle-btn:hover { background: var(--surface-3); }
+.kb-window-head .kb-window-circle-btn.active { background: #2a2a2a; }
+[data-theme='light'] .kb-window-head .kb-window-circle-btn.active { background: #e6e6e6; }
+
+/* Row actions keep stable geometry (opacity toggle, not display:none) so list re-sorts never drop click targets */
+.kb-entry-actions-inline {
+  display: flex !important;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.kb-entry-wrap:hover .kb-entry-actions-inline,
+.kb-entry-wrap:focus-within .kb-entry-actions-inline {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+
+/* ==========================================================================
+   Canonical sidebar top & Grok 1.16.0 pixel-measured Message Composer
+   ========================================================================== */
+.kb-window-head {
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 0 12px;
+  -webkit-app-region: drag;
+  position: relative;
+}
+.kb-window-head .kb-window-circle-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 140ms ease;
+}
+.kb-window-head .kb-window-circle-btn:hover { background: var(--surface-3); }
+.kb-window-head .kb-window-circle-btn.active { background: #2a2a2a; }
+[data-theme='light'] .kb-window-head .kb-window-circle-btn.active { background: #e6e6e6; }
+
+/* Compact 8px gap from circle bottom (y=40) to search box top (y=48) */
+.kb-sidebar-top { padding: 4px 12px 4px; }
+
+/* Composer placement: centered 780px max width, 16px bottom offset like Grok */
+.kb-compose-wrap {
+  padding: 8px 24px 16px;
+  flex: none;
+  background: var(--base);
+  position: relative;
+}
+.kb-compose-inner {
+  max-width: 780px;
+  width: 100%;
+  min-width: 0;
+  margin: 0 auto;
+  position: relative;
+}
+.kb-composer {
+  min-height: 46px;
+  height: auto;
+  padding: 9px 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 24px;
+  background: var(--surface);
+  border: 0;
+  box-shadow: 0 0 0 0.5px rgba(245, 245, 245, 0.12), 0 2px 8px rgba(0, 0, 0, 0.24);
+  transition: box-shadow 150ms ease, background-color 150ms ease;
+}
+.kb-composer:focus-within {
+  background: var(--surface);
+  border-color: transparent;
+  box-shadow: 0 0 0 0.5px rgba(245, 245, 245, 0.22), 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+[data-theme='light'] .kb-composer {
+  background: #ffffff;
+  box-shadow: 0 0 0 0.5px rgba(28, 28, 28, 0.12), 0 2px 8px rgba(28, 28, 28, 0.04);
+}
+[data-theme='light'] .kb-composer:focus-within {
+  background: #ffffff;
+  box-shadow: 0 0 0 0.5px rgba(28, 28, 28, 0.22), 0 2px 8px rgba(28, 28, 28, 0.06);
+}
+.kb-composer.multiline { align-items: center; }
+
+/* Left + attachment circle: 28x28 rgba(245,245,245,0.08) (measured Grok Composer actions) */
+.kb-plus-circle {
+  height: 28px;
+  width: 28px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  color: rgba(245, 245, 245, 0.6);
+  background: rgba(245, 245, 245, 0.08);
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.kb-plus-circle:hover { background: rgba(245, 245, 245, 0.15); color: var(--text); }
+[data-theme='light'] .kb-plus-circle { background: rgba(28, 28, 28, 0.06); color: rgba(28, 28, 28, 0.62); }
+[data-theme='light'] .kb-plus-circle:hover { background: rgba(28, 28, 28, 0.11); color: var(--text); }
+
+.kb-composer textarea {
+  font-size: 15px;
+  line-height: 22px;
+  padding: 3px 0;
+  min-height: 28px;
+  max-height: 132px;
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  border: 0;
+  background: transparent;
+  outline: none;
+  color: var(--text);
+  align-self: center;
+}
+.kb-composer textarea::placeholder { color: rgba(245, 245, 245, 0.38); }
+.kb-composer textarea:placeholder-shown { direction: ltr !important; text-align: left !important; }
+[data-theme='light'] .kb-composer textarea::placeholder { color: rgba(28, 28, 28, 0.42); }
+
+.kb-composer-right-idle { display: flex; align-items: center; gap: 8px; flex: none; direction: ltr; }
+
+/* Mic circle: measured Grok Start voice input (28x28, rgba(245,245,245,0.08)) */
+.kb-composer-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(245, 245, 245, 0.08);
+  color: rgba(245, 245, 245, 0.62);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  flex: none;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.kb-composer-icon-btn:hover { background: rgba(245, 245, 245, 0.15); color: var(--text); }
+[data-theme='light'] .kb-composer-icon-btn { background: rgba(28, 28, 28, 0.06); color: rgba(28, 28, 28, 0.62); }
+[data-theme='light'] .kb-composer-icon-btn:hover { background: rgba(28, 28, 28, 0.11); color: var(--text); }
+
+/* Voice mode circle: measured Grok Start voice chat (28x28 white circle, dark waveform; inverted in light) */
+.kb-voice-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 0;
+  background: #f5f5f5;
+  color: #161616;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  flex: none;
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+.kb-voice-btn:hover { background: #ffffff; }
+.kb-voice-btn:active { transform: scale(0.94); }
+[data-theme='light'] .kb-voice-btn { background: #1c1c1c; color: #ffffff; }
+[data-theme='light'] .kb-voice-btn:hover { background: #363636; }
+
+.kb-send {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-fg);
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 140ms ease, transform 120ms ease, opacity 140ms ease;
+}
+.kb-send:hover:not(:disabled) { background: var(--accent-hover); }
+.kb-send:active:not(:disabled) { transform: scale(0.94); }
+.kb-send:disabled { opacity: 0.4; cursor: not-allowed; }
+.kb-send.stop { background: var(--accent); color: var(--accent-fg); }
+
+.kb-voice-recording-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 0;
+  background: #1372da;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  flex: none;
+  cursor: pointer;
+}
+.kb-voice-recording-btn:disabled { opacity: 0.6; }
+
+/* Live voice activity bar (real level meter & session transcript) */
+.kb-voice-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px 7px 12px;
+  margin-bottom: 8px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 0 0 0.5px var(--ring-color);
+  font-size: 12px;
+  color: var(--text);
+  direction: ltr;
+}
+.kb-voice-bar.error { box-shadow: 0 0 0 0.5px rgba(254, 50, 65, 0.4); }
+.kb-voice-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); flex: none; }
+.kb-voice-dot.live { background: #1372da; animation: kb-blink 1.4s ease-in-out infinite; }
+.kb-voice-status-label { font-size: 12px; font-weight: 500; flex: none; color: var(--text); white-space: nowrap; }
+.kb-voice-meter { display: inline-flex; align-items: center; gap: 2px; height: 14px; flex: none; }
+.kb-voice-meter i { display: block; width: 2.5px; height: 6px; border-radius: 2px; background: rgba(128, 128, 128, 0.25); transition: height 90ms ease, background-color 90ms ease; }
+.kb-voice-meter i.on { height: 13px; background: #1372da; }
+.kb-voice-preview { flex: 1; min-width: 40px; font-size: 12px; color: var(--muted); }
+.kb-voice-bar-btn {
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 9999px;
+  cursor: pointer;
+  flex: none;
+}
+.kb-voice-bar-btn:hover { background: var(--active); color: var(--text); }
+.kb-voice-bar-done { min-height: 26px; height: 26px; font-size: 12px; padding-inline: 12px; flex: none; }
+.kb-busy-stop-btn { color: var(--text); }
+
+@media (max-width: 1100px) {
+  .kb-compose-wrap { padding: 8px 18px 14px; }
+}
+
+.kb-compose-inner, .kb-composer, .kb-composer *, .kb-voice-bar, .kb-voice-bar * { box-sizing: border-box; }

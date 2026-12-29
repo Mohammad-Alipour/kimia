@@ -40,7 +40,7 @@ try {
   for (const stale of ['app-update.yml', 'latest-mac.yml']) {
     if (fs.existsSync(path.join(app, 'Contents', 'Resources', stale))) throw new Error(`Stale updater metadata file found in bundle: ${stale}`);
   }
-  for (const helper of ['kb-pty', 'kb-cu-helper']) {
+  for (const helper of ['kb-pty', 'kb-cu-helper', 'kb-speech']) {
     const hp = path.join(app, 'Contents', 'Resources', 'native', helper);
     if (!fs.existsSync(hp)) throw new Error(`Missing native helper ${helper}`);
     const ha = execFileSync('lipo', ['-archs', hp], { encoding: 'utf8' }).trim();

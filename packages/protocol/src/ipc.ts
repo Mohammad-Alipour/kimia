@@ -44,6 +44,12 @@ export const IPC_CONTRACT = {
   updatesCopyHomebrewCommand: { req: z.object({}).optional() },
   updatesDismissNotice: { req: z.object({}).optional() },
 
+  // Native macOS speech-to-text (dictation & voice mode)
+  voiceGetStatus: { req: z.object({ locale: z.string().max(32).optional() }).optional() },
+  voiceStart: { req: z.object({ mode: z.enum(['dictate', 'voice']), locale: z.string().max(32).optional() }) },
+  voiceStop: { req: z.object({}).optional() },
+  voiceCancel: { req: z.object({}).optional() },
+
   // Projects & repositories & git
   projectsList: { req: z.object({ includeArchived: z.boolean().optional() }).optional() },
   projectCreate: { req: z.object({ name: z.string().min(1).max(160).optional(), path: z.string().optional(), description: z.string().optional(), rules: z.string().optional(), policy: partialPatchSchema(ProjectPolicySchema).optional() }) },

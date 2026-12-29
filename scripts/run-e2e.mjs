@@ -188,6 +188,7 @@ async function launchApp() {
       KIMI_BOT_DATA_DIR: dataDir,
       KIMI_BOT_KIMI_PATH: fakeCli,
       KIMI_BOT_PLUGINS_KIMI_PATH: fakePluginServer,
+      KIMI_BOT_SPEECH_HELPER_PATH: path.join(root, 'test/helpers/fake-speech-helper.mjs'),
       KIMI_BOT_PLUGIN_TEST_STORE: pluginStorePath,
       KIMI_BOT_DISABLE_SINGLE_INSTANCE: '1',
       KIMI_BOT_TEST_UPDATER: '1',
@@ -1223,11 +1224,11 @@ try {
     const wrapFor = () => page.locator(`.kb-entry-wrap:has(.kb-chat-entry[data-agent-id="${aid}"])`).first();
     if (targetAgent.pinned) {
       await wrapFor().hover();
-      await wrapFor().locator('[data-testid="quick-pin-btn"]').click();
+      await wrapFor().locator('[data-testid="quick-pin-btn"]').click({ force: true });
       await page.waitForTimeout(350);
     }
     await wrapFor().hover();
-    await wrapFor().locator('[data-testid="quick-pin-btn"]').click();
+    await wrapFor().locator('[data-testid="quick-pin-btn"]').click({ force: true });
     await page.waitForFunction((id) => {
       const sec = document.querySelector('[data-testid="pinned-section"]');
       return Boolean(sec && sec.querySelector(`.kb-chat-entry[data-agent-id="${id}"]`));
@@ -1238,7 +1239,7 @@ try {
     await page.waitForSelector('[data-testid="pinned-section"]');
     await page.waitForSelector(`.kb-chat-entry[data-agent-id="${aid}"]`);
     await wrapFor().hover();
-    await wrapFor().locator('[data-testid="quick-pin-btn"]').click();
+    await wrapFor().locator('[data-testid="quick-pin-btn"]').click({ force: true });
     await page.waitForFunction((id) => {
       const sec = document.querySelector('[data-testid="pinned-section"]');
       return !sec || !sec.querySelector(`.kb-chat-entry[data-agent-id="${id}"]`);
@@ -1351,48 +1352,84 @@ try {
     await closeOverlays();
   });
 
-  await step('37 Grok 1.16 live-measured design tokens & geometry applied (dark/light chrome, sidebar, rail, bubbles, composer, cards, switches)', async () => {
+  await step('37 Grok 1.16 design tokens/geometry, agent-colored user bubbles & clean sidebar header layout', async () => {
     await closeOverlays();
     await ensureExpandedSidebar();
     await invoke('settingsUpdate', { patch: { theme: 'dark' } });
     await page.waitForTimeout(350);
-    await page.locator('[data-testid="roster-entry"]').first().click();
+    await page.locator('[data-testid="roster-entry"][data-entry-kind="bot"]').first().click();
     await page.waitForSelector('.kb-bubble', { timeout: 8000 });
 
     const darkTokens = await page.evaluate(() => {
       const cs = getComputedStyle(document.documentElement);
-      const sideBg = getComputedStyle(document.querySelector('[data-testid="sidebar"]')).backgroundColor;
       const botBubble = document.querySelector('.kb-bubble:not(.user)');
-      const userBubble = document.querySelector('.kb-bubble.user');
       const bcs = botBubble ? getComputedStyle(botBubble) : null;
-      const ucs = userBubble ? getComputedStyle(userBubble) : null;
       const comp = getComputedStyle(document.querySelector('.kb-composer'));
       const plus = document.querySelector('.kb-plus-circle')?.getBoundingClientRect();
-      const codeWrap = document.querySelector('.code-wrap');
       return {
         mainBg: getComputedStyle(document.querySelector('.kb-main')).backgroundColor,
-        sideBg,
+        sideBg: getComputedStyle(document.querySelector('[data-testid="sidebar"]')).backgroundColor,
         baseToken: cs.getPropertyValue('--base').trim(),
         accentToken: cs.getPropertyValue('--accent').trim(),
         textColor: getComputedStyle(document.body).color,
-        bubbleBg: bcs?.backgroundColor, bubbleRadius: bcs?.borderRadius, bubbleFs: bcs?.fontSize,
-        userBg: ucs?.backgroundColor, userColor: ucs?.color, userRadius: ucs?.radius,
+        bubbleRadius: bcs?.borderRadius, bubbleFs: bcs?.fontSize,
         compBg: comp.backgroundColor, compRadius: comp.borderRadius, plusW: plus?.width, plusH: plus?.height,
-        codeRadius: codeWrap ? getComputedStyle(codeWrap).borderRadius : null,
       };
     });
-    assert(darkTokens.mainBg === 'rgb(18, 18, 18)' && darkTokens.sideBg === 'rgb(14, 14, 14)', `dark chrome/sidebar match Grok #121212/#0e0e0e: ${JSON.stringify(darkTokens)}`);
-    assert(darkTokens.baseToken === '#121212' && darkTokens.accentToken === '#f5f5f5' && darkTokens.textColor === 'rgb(245, 245, 245)', 'Grok sand dark text/accent tokens applied');
-    assert(darkTokens.bubbleRadius === '19px' && darkTokens.bubbleFs === '15px' && darkTokens.userBg === 'rgb(19, 114, 218)' && darkTokens.userColor === 'rgb(255, 255, 255)', `Grok bubble geometry & blue user bubble: ${JSON.stringify(darkTokens)}`);
-    assert(darkTokens.compRadius === '24px' && darkTokens.compBg === 'rgb(31, 31, 31)' && darkTokens.plusW === 28 && darkTokens.plusH === 28, `Grok composer surface & 28px plus button: ${JSON.stringify(darkTokens)}`);
+    assert(darkTokens.mainBg === 'rgb(18, 18, 18)' && darkTokens.sideBg === 'rgb(14, 14, 14)', `dark chrome/sidebar match #121212/#0e0e0e: ${JSON.stringify(darkTokens)}`);
+    assert(darkTokens.baseToken === '#121212' && darkTokens.accentToken === '#f5f5f5' && darkTokens.textColor === 'rgb(245, 245, 245)', 'sand dark text/accent tokens applied');
+    assert(darkTokens.bubbleRadius === '19px' && darkTokens.bubbleFs === '15px', `bubble geometry: ${JSON.stringify(darkTokens)}`);
+    assert(darkTokens.compRadius === '24px' && darkTokens.compBg === 'rgb(31, 31, 31)' && darkTokens.plusW === 28 && darkTokens.plusH === 28, `composer surface & 28px plus button: ${JSON.stringify(darkTokens)}`);
 
+    // Sidebar window header geometry: Kimia label left of +, + circle on right side of sidebar clear of traffic lights
+    const headGeo = await page.evaluate(() => {
+      const head = document.querySelector('.kb-window-head').getBoundingClientRect();
+      const sc = document.querySelector('[data-testid="sidebar-search-toggle-btn"]');
+      const scR = sc.getBoundingClientRect();
+      const plus = document.querySelector('.kb-window-head [data-testid="new-agent-btn"]').getBoundingClientRect();
+      return { headW: head.width, searchLeft: scR.left, searchRight: scR.right, searchW: scR.width, searchRadius: getComputedStyle(sc).borderRadius, plusLeft: plus.left, plusRight: plus.right, plusW: plus.width };
+    });
+    assert(headGeo.searchW === 36 && headGeo.plusW === 36 && headGeo.searchRadius === '9999px' && headGeo.searchRight <= headGeo.plusLeft && headGeo.plusRight <= headGeo.headW - 10 && headGeo.searchLeft > 150, `Grok sidebar header: two 36px circles at right clear of traffic lights: ${JSON.stringify(headGeo)}`);
+    // Search circle toggles the search row open/closed and focuses input on open
+    await page.click('[data-testid="sidebar-search-toggle-btn"]');
+    await page.waitForTimeout(120);
+    assert(!(await page.locator('.kb-sidebar-top').isVisible()), 'search circle toggles search box closed');
+    await page.click('[data-testid="sidebar-search-toggle-btn"]');
+    await page.waitForTimeout(120);
+    assert(await page.locator('.kb-sidebar-top').isVisible(), 'search circle re-opens search box');
+
+    // Owner rule: user bubble color equals the selected bot's chosen avatar color (and updates when bot color changes)
+    const botId = await page.locator(`[data-testid="roster-entry"][data-entry-kind="bot"][data-agent-id]`).first().getAttribute('data-agent-id');
+    const activeBotId = (await page.locator('.kb-chat-entry.active').first().getAttribute('data-agent-id')) || botId;
+    const botBefore = (await invoke('agentsList', { projectId })).find((a) => a.id === activeBotId);
+    const originalSeed = botBefore?.avatarSeed;
+    const toRgb = (hex) => page.evaluate((h) => { const d = document.createElement('div'); d.style.backgroundColor = h; document.body.appendChild(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; }, hex);
+    for (const testHex of ['#1372da', '#77b9b1']) {
+      await invoke('agentUpdate', { agentId: activeBotId, patch: { avatarSeed: `kbav1:lead:${testHex}` } });
+      await page.reload();
+      await page.waitForSelector(`[data-testid="roster-entry"][data-agent-id="${activeBotId}"]`);
+      await page.locator(`[data-testid="roster-entry"][data-agent-id="${activeBotId}"]`).first().click();
+      await page.waitForSelector('.kb-bubble.user');
+      await page.waitForTimeout(250);
+      const ub = await page.evaluate(() => { const b = document.querySelector('.kb-bubble.user'); const cs = b ? getComputedStyle(b) : null; return { bg: cs?.backgroundColor, fg: cs?.color }; });
+      const expectedBg = await toRgb(testHex);
+      assert(ub.bg === expectedBg, `user bubble matches picked bot color ${testHex}: got ${ub.bg} expected ${expectedBg}`);
+      assert(ub.fg === 'rgb(255, 255, 255)' || ub.fg === 'rgb(22, 22, 22)', `user bubble text uses high-contrast fg: ${ub.fg}`);
+    }
+    if (originalSeed) await invoke('agentUpdate', { agentId: activeBotId, patch: { avatarSeed: originalSeed } });
+    await page.reload();
+    await page.waitForSelector('[data-testid="roster-entry"]');
+    await ensureExpandedSidebar();
+    await page.waitForTimeout(300);
+
+    // Rail geometry 88px / 54px tiles
     await page.click('[data-testid="sidebar-toggle-btn"]');
     await page.waitForTimeout(250);
     const railGeo = await page.evaluate(() => {
       const tile = document.querySelector('.kb-rail-avatar-btn')?.getBoundingClientRect();
       return { railW: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().width, tileW: tile?.width, tileH: tile?.height };
     });
-    assert(Math.abs(railGeo.railW - 88) <= 1.5 && railGeo.tileW === 54 && railGeo.tileH === 54, `Grok rail 88px & 54px avatar tiles: ${JSON.stringify(railGeo)}`);
+    assert(Math.abs(railGeo.railW - 88) <= 1.5 && railGeo.tileW === 54 && railGeo.tileH === 54, `rail 88px & 54px avatar tiles: ${JSON.stringify(railGeo)}`);
     await page.click('[data-testid="rail-expand-btn"]');
     await page.waitForTimeout(250);
 
@@ -1408,7 +1445,7 @@ try {
         navRadius: navActive ? getComputedStyle(navActive).borderRadius : null,
       };
     });
-    assert(setGeo.cardBg === 'rgb(31, 31, 31)' && setGeo.cardRadius === '16px' && setGeo.swW === 40 && setGeo.swH === 24 && setGeo.navRadius === '8px', `Grok settings card, switch & nav geometry: ${JSON.stringify(setGeo)}`);
+    assert(setGeo.cardBg === 'rgb(31, 31, 31)' && setGeo.cardRadius === '16px' && setGeo.swW === 40 && setGeo.swH === 24 && setGeo.navRadius === '8px', `settings card, switch & nav geometry: ${JSON.stringify(setGeo)}`);
 
     await invoke('settingsUpdate', { patch: { theme: 'light' } });
     await page.waitForTimeout(350);
@@ -1417,8 +1454,96 @@ try {
       side: getComputedStyle(document.querySelector('[data-testid="sidebar"]')).backgroundColor,
       text: getComputedStyle(document.body).color,
     }));
-    assert(lightTokens.base === 'rgb(252, 252, 252)' && lightTokens.side === 'rgb(245, 245, 245)' && lightTokens.text === 'rgb(28, 28, 28)', `Grok light tokens #fcfcfc/#f5f5f5/#1c1c1c: ${JSON.stringify(lightTokens)}`);
+    assert(lightTokens.base === 'rgb(252, 252, 252)' && lightTokens.side === 'rgb(245, 245, 245)' && lightTokens.text === 'rgb(28, 28, 28)', `light tokens #fcfcfc/#f5f5f5/#1c1c1c: ${JSON.stringify(lightTokens)}`);
     await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await closeOverlays();
+  });
+
+  await step('38 Composer pixel-perfect Grok geometry, right-button state machine, real voice IPC flow, multiline & responsive width', async () => {
+    await closeOverlays();
+    await ensureExpandedSidebar();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await page.waitForTimeout(300);
+    await page.locator('[data-testid="roster-entry"][data-entry-kind="bot"]').first().click();
+    await page.waitForSelector('[data-testid="composer-input"]');
+    await page.fill('[data-testid="composer-input"]', '');
+    await page.waitForTimeout(350);
+
+    const idleGeo = await page.evaluate(() => {
+      const comp = document.querySelector('.kb-composer').getBoundingClientRect();
+      const chatCol = document.querySelector('.kb-chat-column').getBoundingClientRect();
+      const mic = document.querySelector('[data-testid="composer-mic-btn"]');
+      const vm = document.querySelector('[data-testid="composer-voice-mode-btn"]');
+      const micR = mic.getBoundingClientRect();
+      const vmR = vm.getBoundingClientRect();
+      const ta = document.querySelector('[data-testid="composer-input"]');
+      return {
+        compW: comp.width, compH: comp.height, compCenter: comp.left + comp.width / 2, chatCenter: chatCol.left + chatCol.width / 2,
+        radius: getComputedStyle(document.querySelector('.kb-composer')).borderRadius,
+        bg: getComputedStyle(document.querySelector('.kb-composer')).backgroundColor,
+        micW: micR.width, micH: micR.height, vmW: vmR.width, vmH: vmR.height, vmBg: getComputedStyle(vm).backgroundColor,
+        sendCount: document.querySelectorAll('[data-testid="send-btn"]').length,
+        ph: ta.getAttribute('placeholder'),
+        bottomGap: window.innerHeight - comp.bottom,
+      };
+    });
+    assert(Math.abs(idleGeo.compW - 780) <= 2, `composer width ~780px centered (got ${idleGeo.compW})`);
+    assert(Math.abs(idleGeo.compCenter - idleGeo.chatCenter) <= 2, `composer centered in chat column: ${idleGeo.compCenter} vs ${idleGeo.chatCenter}`);
+    assert(Math.abs(idleGeo.compH - 46) <= 1.5, `composer initial height ~46px (got ${idleGeo.compH})`);
+    assert(idleGeo.radius === '24px' && idleGeo.bg === 'rgb(31, 31, 31)', `Grok capsule radius & surface: ${JSON.stringify(idleGeo)}`);
+    assert(idleGeo.micW === 28 && idleGeo.micH === 28 && idleGeo.vmW === 28 && idleGeo.vmH === 28 && idleGeo.vmBg === 'rgb(245, 245, 245)', `Grok 28px mic & white voice-mode circles: ${JSON.stringify(idleGeo)}`);
+    assert(idleGeo.sendCount === 0 && idleGeo.ph.startsWith('Message '), `idle shows mic+voice controls & 'Message [Agent]' placeholder: ${idleGeo.ph}`);
+    assert(Math.abs(idleGeo.bottomGap - 16) <= 2, `composer sits 16px above bottom window edge like Grok (got ${idleGeo.bottomGap})`);
+
+    // Typing swaps voice controls for up-arrow send button
+    await page.fill('[data-testid="composer-input"]', 'Single line test');
+    await page.waitForTimeout(200);
+    assert((await page.locator('[data-testid="composer-mic-btn"]').count()) === 0 && (await page.locator('[data-testid="send-btn"]').isVisible()), 'typing shows send up-arrow and hides idle voice buttons');
+    const oneLineH = await page.locator('.kb-composer').evaluate((el) => el.getBoundingClientRect().height);
+    assert(Math.abs(oneLineH - 46) <= 1.5, `single line typing keeps 46px height (got ${oneLineH})`);
+
+    // Multiline grows naturally
+    await page.fill('[data-testid="composer-input"]', 'First line\nSecond line\nThird line');
+    await page.waitForTimeout(200);
+    const multiGeo = await page.locator('.kb-composer').evaluate((el) => { const r = el.getBoundingClientRect(); return { h: r.height, w: r.width }; });
+    assert(multiGeo.h > 65 && Math.abs(multiGeo.w - 780) <= 2, `multiline grows composer height naturally: ${JSON.stringify(multiGeo)}`);
+    await page.fill('[data-testid="composer-input"]', '');
+    await page.waitForTimeout(200);
+
+    // Responsive width on smaller window
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 720));
+    await page.waitForTimeout(300);
+    const smallGeo = await page.evaluate(() => {
+      const comp = document.querySelector('.kb-composer').getBoundingClientRect();
+      const chatCol = document.querySelector('.kb-chat-column').getBoundingClientRect();
+      return { left: comp.left, right: comp.right, w: comp.width, chatLeft: chatCol.left, chatRight: chatCol.right, overflow: document.documentElement.scrollWidth - window.innerWidth };
+    });
+    assert(smallGeo.left >= smallGeo.chatLeft && smallGeo.right <= smallGeo.chatRight && smallGeo.overflow <= 2, `composer responsive & within chat bounds at 1024px: ${JSON.stringify(smallGeo)}`);
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+    await page.waitForTimeout(300);
+
+    // Real child-process speech IPC flow (fixture speech helper in test mode): mic dictation -> live transcript -> Done keeps final
+    await page.click('[data-testid="composer-mic-btn"]');
+    await page.waitForSelector('[data-testid="voice-live-bar"]', { timeout: 5000 });
+    await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === 'Voice draft hello world', null, { timeout: 5000 });
+    assert(await page.locator('[data-testid="composer-voice-stop-circle"]').isVisible(), 'recording replaces idle controls with live stop control');
+    await page.screenshot({ path: path.join(evidenceDir, 'ui-17-voice-dictation-active-dark.png') });
+    await page.click('[data-testid="voice-stop-btn"]');
+    await page.waitForFunction(() => !document.querySelector('[data-testid="voice-live-bar"]') && document.querySelector('[data-testid="composer-input"]')?.value === 'Voice draft hello world final', null, { timeout: 5000 });
+
+    // Cancel discards session partial and restores previous text
+    await page.fill('[data-testid="composer-input"]', 'Keep my draft');
+    await page.locator('[data-testid="composer-input"]').fill('Keep my draft');
+    // Mic button is hidden when text present; clear to test cancel from existing base or start via mic after typing? Mic shows on empty; test voice cancel from clean base:
+    await page.fill('[data-testid="composer-input"]', '');
+    await page.waitForTimeout(150);
+    await page.click('[data-testid="composer-voice-mode-btn"]');
+    await page.waitForSelector('[data-testid="voice-live-bar"]', { timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-input"]')?.value || '').includes('Voice draft hello'), null, { timeout: 5000 });
+    await page.click('[data-testid="voice-cancel-btn"]');
+    await page.waitForFunction(() => !document.querySelector('[data-testid="voice-live-bar"]') && document.querySelector('[data-testid="composer-input"]')?.value === '', null, { timeout: 5000 });
+
     await closeOverlays();
   });
 

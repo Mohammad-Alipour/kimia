@@ -1,5 +1,29 @@
 # Implementation status — Kimi Bot
 
+## 2026-12-29 (follow-up) — Pixel-perfect Grok Composer with real native Speech dictation, agent-colored bubbles & sidebar header fixes (PR #18, NOT merged, NOT released)
+
+- **Owner rules:** English-only UI; Persian content RTL right-aligned (`dir="auto"` + Vazirmatn); code LTR left-aligned; PR #18 unmerged; `0.4.0` not published; Bundle ID, data paths, Keychain service names, Release/Updater/Homebrew settings untouched.
+- **Grok Composer (`780px` centered capsule, pixel-measured & verified in real Electron):**
+  - `max-width: 780px` centered in chat column (`abs(centerDiff) <= 2px` verified), initial height `46px` (±1.5px verified), `24px` capsule radius, measured dark `#1f1f1f` / light `#ffffff` fill with `0.5px` ring shadow, bottom gap `16px` (verified), `box-sizing: border-box` scoped to composer.
+  - Right controls: idle shows `28px` grey mic circle + `28px` white (`#f5f5f5` dark / `#1c1c1c` light) waveform Voice Mode circle (`8px` gap); typing/attachment shows `28px` up-arrow send (`send-btn`); busy shows circular Stop (`stop-turn-btn`); multiline grows naturally; existing `+` menu (`attach-btn`, mentions, `sendAsTask`) preserved. Placeholder `Message [Agent Name]`, LTR when empty, Persian input RTL.
+- **Real native voice implementation (verified on this Mac's real hardware):**
+  - Built universal `native/kb-speech.swift` (`Speech` + `AVAudioEngine`, embedded Info.plist usage strings, on-device `SFSpeechRecognizer` when supported, JSON Lines stdio protocol, real RMS level metering, blocking POSIX stdin thread fixing transient `availableData` false-EOF bug, 5-min cap).
+  - **Real Apple Speech file transcription verified:** `say`-generated 16kHz PCM WAV transcribed on-device via `transcribe-file` into `"Hello Kimia release verification test 123"` (8 segments, exit 0).
+  - **Real live microphone test verified:** speaker→microphone live dictation streamed partials (`"Hello"` → `"Hello Kimia release verification test"`) and returned final `done` transcript `"Hello Kimia release verification test"` after `stop`/`endAudio` (exit 0). System output volume temporarily raised from `13` to `55` during test and **restored to `13`**.
+  - **macOS TCC findings:** Speech requires `NSSpeechRecognitionUsageDescription` in the **responsible parent app's Info.plist** (otherwise SIGABRT `__TCC_CRASHING_DUE_TO_PRIVACY_VIOLATION__`). Added both mic & speech usage strings to `electron-builder.yml` / `electron-builder.developer-id.yml` `mac.extendInfo` and verified they exist inside built `Kimia.app/Contents/Info.plist`. For local dev `node_modules` Electron on this Mac, the key was added locally and Electron ad-hoc re-signed.
+  - **macOS Persian speech limitation:** `SFSpeechRecognizer.supportedLocales()` on this Mac (macOS 27.2.1) does **not** include `fa-IR` (includes `ar-SA`, `en-US`, etc.). Helper validates `localeSupported` truthfully instead of silently falling back to another language; UI passes verified `en-US` dictation locale. Persian text typed or pasted into composer still renders RTL properly.
+  - **Packaged verification:** `npm run dist` (arm64 ad-hoc, `--publish never`) built `release/Kimia-0.4.0-arm64.{dmg,zip}`; `npm run verify:dist` (`verify-dmg.sh` into `~/Applications` + LaunchServices launch) PASS, `verify-package-arch.mjs --arch arm64` PASS (all 3 helpers `kb-pty`, `kb-cu-helper`, `kb-speech` arm64 slices + codesign strict + bundle id). No release/tag/Homebrew changes.
+- **Other owner-requested fixes in this stage:**
+  - User bubble takes exact bot avatar color (`userBubbleColorsForAgent` via `decodeAvatarSeed` hex, `--bubble-user` + high-contrast `--bubble-user-fg`); group chats keep default accent.
+  - Sidebar top row: `36px` circular `Search` and `+` buttons on the right aligned vertically with traffic lights (`height: 44px`), `Search` circle toggles rectangular search box (`8px` clean gap below header); removed `Kimia` label overlap and fixed `+` crowding next to traffic lights.
+  - Stable row hover actions via `opacity` instead of `display: none` so list re-sorts never drop click targets.
+- **Local tests run on this Mac:**
+  - `npm run lint` PASS, `npm run typecheck` PASS, `npm run secret:scan` PASS (246 files).
+  - `npm test` — **23 files / 127 tests passed** (adds `avatar-contrast.test.ts` and `voice-dictation.test.ts`).
+  - `KIMI_BOT_NO_LIVE_PROVIDER=1 npm run test:e2e` — **PASS=39 FAIL=0** (steps 01–38 + zero page errors; step 38 covers composer pixel geometry, button state machine, multiline, responsive and child-process voice IPC flow).
+  - Real Electron gallery re-captured (`pageErrors = 0`) with composer state gallery and Grok side-by-side comparison in `Kimia-v0.4-Grok-Style-UI-Review.zip`.
+
+
 ## 2026-12-29 — v0.4.0 Grok 1.16.0 live-measured palette & rail alignment (PR #18, pending owner review — NOT merged, NOT released)
 
 - **Owner rules applied:** English-only UI (`html lang="en" dir="ltr"`, native menus English, no language selector); Persian content text RTL right-aligned via `dir="auto"` + Vazirmatn; code blocks/commands always LTR left-aligned with non-overlapping `Wrap`/`Copy` bar; PR #18 (`https://github.com/Mohammad-Alipour/kimia/pull/18`) kept open unmerged; `0.4.0` not released; Release/Updater/Homebrew/Bundle ID/data paths/Keychain untouched.

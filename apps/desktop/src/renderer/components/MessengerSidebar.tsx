@@ -44,6 +44,7 @@ export function MessengerSidebar(): React.ReactElement {
   } = useApp();
 
   const [filter, setFilter] = useState('');
+  const [searchOpen, setSearchOpen] = useState(true);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const updateState = useUpdateState();
@@ -78,9 +79,14 @@ export function MessengerSidebar(): React.ReactElement {
       if (detail === 'new-group') setGroupModal({});
       if (detail === 'new-bot') setAgentModal({ open: true, agent: null });
     };
+    const onFocusSearch = () => {
+      setSearchOpen(true);
+      setTimeout(() => document.querySelector<HTMLInputElement>('[data-testid="sidebar-search"]')?.focus(), 80);
+    };
     window.addEventListener('keydown', onKey);
     window.addEventListener('kb:internal-menu', onMenu);
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('kb:internal-menu', onMenu); };
+    window.addEventListener('kb:focus-sidebar-search', onFocusSearch);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('kb:internal-menu', onMenu); window.removeEventListener('kb:focus-sidebar-search', onFocusSearch); };
   }, [setAgentModal]);
 
   useEffect(() => {
@@ -273,15 +279,31 @@ export function MessengerSidebar(): React.ReactElement {
   return (
     <aside className="kb-sidebar" aria-label={t('sidebarAria')} data-testid="sidebar">
       <div className="kb-window-head">
-        <span className="kb-brand-label">Kimia</span>
+        <button
+          className={`kb-window-circle-btn ${searchOpen ? 'active' : ''}`}
+          onClick={() => {
+            if (!searchOpen) {
+              setSearchOpen(true);
+              setTimeout(() => document.querySelector<HTMLInputElement>('[data-testid="sidebar-search"]')?.focus(), 50);
+            } else {
+              setSearchOpen(false);
+            }
+          }}
+          aria-label={t('searchAction')}
+          title={t('searchAction')}
+          aria-expanded={searchOpen}
+          data-testid="sidebar-search-toggle-btn"
+        >
+          <Search size={18} />
+        </button>
         <div style={{ position: 'relative', WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-          <button className="kb-icon-btn" onClick={() => setNewMenuOpen((v) => !v)} aria-label={t('newBotOrGroup')} title={t('newBotOrGroup')} data-testid="new-agent-btn">
-            <Plus size={19} />
+          <button className="kb-window-circle-btn" onClick={() => setNewMenuOpen((v) => !v)} aria-label={t('newBotOrGroup')} title={t('newBotOrGroup')} data-testid="new-agent-btn">
+            <Plus size={20} />
           </button>
           {newMenuOpen && (
             <>
               <div className="kb-pop-backdrop" onClick={() => setNewMenuOpen(false)} />
-              <div className="kb-menu-pop" role="menu" style={{ left: 0, right: 'auto', minWidth: 200 }}>
+              <div className="kb-menu-pop" role="menu" style={{ left: 'auto', right: 0, minWidth: 200 }}>
                 <button role="menuitem" onClick={() => { setNewMenuOpen(false); setAgentModal({ open: true, agent: null }); }} data-testid="create-bot-menu-btn">
                   <BotAvatar size={20} seed="new" showPresence={false} /> <span className="fill">{t('newBot')}</span>
                 </button>
@@ -334,10 +356,10 @@ export function MessengerSidebar(): React.ReactElement {
         </div>
       ) : (
         <>
-      <div className="kb-sidebar-top">
+      <div className="kb-sidebar-top" style={{ display: searchOpen ? 'block' : 'none' }}>
         <label className="kb-search">
           <Search size={16} />
-          <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('searchAction')} aria-label={t('searchConversationsAria')} data-testid="sidebar-search" />
+          <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setSearchOpen(false); setFilter(''); } }} placeholder={t('searchAction')} aria-label={t('searchConversationsAria')} data-testid="sidebar-search" />
         </label>
       </div>
 
@@ -694,7 +716,7 @@ function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
           className="kb-rail-icon-btn"
           onClick={() => {
             toggleSidebar();
-            setTimeout(() => { document.querySelector<HTMLInputElement>('[data-testid="sidebar-search"]')?.focus(); }, 120);
+            setTimeout(() => { window.dispatchEvent(new Event('kb:focus-sidebar-search')); }, 150);
           }}
           title={t('searchAction')}
           aria-label={t('searchAction')}

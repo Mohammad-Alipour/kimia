@@ -9,6 +9,7 @@ import type { BrowserWorkspace } from './browser.js';
 import type { DockIconController } from './app-icon.js';
 import type { AppUpdateManager } from './updater.js';
 import type { KimiPluginManager } from './kimi-plugins.js';
+import type { VoiceDictationManager } from './voice-dictation.js';
 
 export interface MainContext {
   win: BrowserWindow;
@@ -17,6 +18,7 @@ export interface MainContext {
   iconCtl: DockIconController;
   updater: AppUpdateManager;
   plugins: KimiPluginManager;
+  voice: VoiceDictationManager;
   onRequestQuitMode: (mode: 'background' | 'quit_stop' | 'cancel') => void;
   refreshMenu?: (lang: string) => void;
 }
@@ -70,6 +72,17 @@ async function dispatch(
 ): Promise<unknown> {
   const { win } = ctx;
   switch (channel) {
+    case 'voiceGetStatus':
+      return ctx.voice.getStatus(p.locale ? String(p.locale) : undefined);
+    case 'voiceStart':
+      return ctx.voice.start(p.mode as 'dictate' | 'voice', p.locale ? String(p.locale) : undefined);
+    case 'voiceStop':
+      await ctx.voice.stop();
+      return { ok: true };
+    case 'voiceCancel':
+      await ctx.voice.cancel();
+      return { ok: true };
+
     // Engine & settings
     case 'engineGetStatus':
       return orch.engineGetStatus();
