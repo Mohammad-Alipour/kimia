@@ -265,8 +265,17 @@ async function openAccountNav(testId, overlayId) {
   await page.waitForSelector(`[data-testid="${overlayId}"]`, { timeout: 8000 });
 }
 
+async function ensureExpandedSidebar() {
+  const cls = (await page.locator('.kb-app').getAttribute('class').catch(() => '')) || '';
+  if (cls.includes('sidebar-collapsed')) {
+    await page.click('[data-testid="rail-expand-btn"]').catch(() => undefined);
+    await page.waitForTimeout(250);
+  }
+}
+
 async function openPluginsTab(tabTestId) {
   await closeOverlays();
+  await ensureExpandedSidebar();
   await page.click('[data-testid="open-plugins-btn"]');
   await page.waitForSelector('[data-testid="overlay-plugins"]', { timeout: 8000 });
   await page.click(`[data-testid="${tabTestId}"]`);
@@ -274,6 +283,7 @@ async function openPluginsTab(tabTestId) {
 }
 
 async function openSettingsNav(secId) {
+  await ensureExpandedSidebar();
   const nav = page.locator('[data-testid="settings-sidebar-nav"]');
   if (!(await nav.isVisible().catch(() => false))) {
     await closeOverlays();
@@ -292,7 +302,7 @@ let leadConvId = '';
 try {
   await launchApp();
 
-  await step('01 Onboarding, pure-black dark default theme and fixture engine auto-detect', async () => {
+  await step('01 Onboarding, Grok #121212 dark default theme and fixture engine auto-detect', async () => {
     await page.waitForSelector('text=Add a local workspace to meet your teammates', { timeout: 15000 });
     const theme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
     assert(theme === 'dark', `default theme must be dark, got ${theme}`);
@@ -694,7 +704,7 @@ try {
     await page.waitForTimeout(500);
     await page.screenshot({ path: path.join(evidenceDir, 'ui-07-light-1440.png') });
     const lightBg = await page.evaluate(() => getComputedStyle(document.querySelector('.kb-main')).backgroundColor);
-    assert(lightBg === 'rgb(255, 255, 255)', `light main bg white, got ${lightBg}`);
+    assert(lightBg === 'rgb(252, 252, 252)', `light main bg matches Grok #fcfcfc chrome, got ${lightBg}`);
 
     await invoke('settingsUpdate', { patch: { theme: 'dark' } });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 720));
@@ -707,7 +717,7 @@ try {
     }));
     assert(layout.overflow <= 2, `no horizontal overflow at 1024 (got ${layout.overflow})`);
     assert(layout.composerBottom <= layout.innerH + 1, 'composer visible within 720px height');
-    assert(layout.mainBg === 'rgb(0, 0, 0)', `dark main bg pure black #000, got ${layout.mainBg}`);
+    assert(layout.mainBg === 'rgb(18, 18, 18)', `dark main bg matches Grok #121212 chrome, got ${layout.mainBg}`);
     await page.screenshot({ path: path.join(evidenceDir, 'ui-08-dark-1024.png') });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
     await invoke('settingsUpdate', { patch: { theme: 'dark' } });
@@ -977,17 +987,35 @@ try {
     await closeOverlays();
   });
 
-  await step('31 Sidebar collapse and expand via header toggle, native menu command and persistence', async () => {
+  await step('31 Sidebar collapse shows Grok-style icon/avatar rail (not full hide), rail expand/search/plugins work and persists', async () => {
     await closeOverlays();
     await page.waitForSelector('[data-testid="sidebar-toggle-btn"]');
-    if (await page.locator('[data-testid="sidebar"]').isVisible().catch(() => false)) {
+    if ((await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed')) {
       await page.click('[data-testid="sidebar-toggle-btn"]');
-      await page.waitForTimeout(150);
+      await page.waitForTimeout(200);
     }
-    assert((await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed'), 'app has sidebar-collapsed class after toggle');
-    assert(!(await page.locator('[data-testid="sidebar"]').isVisible()), 'sidebar hidden when collapsed');
+    // Ensure sidebar starts expanded
+    if (!(await page.locator('[data-testid="bot-roster"]').count())) {
+      await page.click('[data-testid="sidebar-toggle-btn"]');
+      await page.waitForTimeout(200);
+    }
 
-    // Reopen via native View menu item click (exercises buildAppMenu Toggle Sidebar action)
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForTimeout(200);
+    assert((await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed'), 'app has sidebar-collapsed class after toggle');
+    assert(await page.locator('[data-testid="sidebar-rail"]').isVisible(), 'Grok-style rail visible when sidebar collapsed');
+    assert((await page.locator('[data-testid="bot-roster"]').count()) === 0, 'full roster hidden in rail mode');
+    assert((await page.locator('[data-testid="sidebar-rail-avatar"]').count()) >= 1, 'rail shows agent avatars');
+    const railBox = await page.locator('[data-testid="sidebar"]').boundingBox();
+    assert(railBox && Math.abs(railBox.width - 88) <= 1.5 && railBox.x === 0, `rail stays 88px wide on left like Grok: ${JSON.stringify(railBox)}`);
+
+    // Rail New Agent + opens real New Agent menu
+    await page.click('[data-testid="new-agent-btn"]');
+    await page.waitForSelector('[data-testid="create-bot-menu-btn"]');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+
+    // Rail expand button via native menu Toggle Sidebar expands full sidebar
     await app.evaluate(({ Menu }) => {
       const menu = Menu.getApplicationMenu();
       for (const top of menu.items) {
@@ -997,23 +1025,31 @@ try {
         }
       }
     });
-    await page.waitForTimeout(250);
-    assert(await page.locator('[data-testid="sidebar"]').isVisible(), 'sidebar visible after native menu Toggle Sidebar command');
-    assert(!(await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed'), 'collapsed class removed via native menu');
+    await page.waitForTimeout(300);
+    assert(!(await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed') && (await page.locator('[data-testid="bot-roster"]').isVisible()), 'native Toggle Sidebar expands full sidebar from rail');
 
-    // Collapse and reload -> persisted in localStorage; then expand back cleanly
+    // Collapse again and test rail search expands + focuses search input, then persistence of rail across reload
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForTimeout(200);
+    await page.click('[data-testid="rail-search-btn"]');
+    await page.waitForTimeout(300);
+    assert(!(await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed'), 'rail search expands sidebar');
+    const searchFocused = await page.evaluate(() => document.activeElement === document.querySelector('[data-testid="sidebar-search"]'));
+    assert(searchFocused, 'rail search focuses sidebar search input');
+
     await page.click('[data-testid="sidebar-toggle-btn"]');
     await page.reload();
     await page.waitForSelector('[data-testid="app-shell"]');
-    await page.waitForTimeout(600);
-    assert(!(await page.locator('[data-testid="sidebar"]').isVisible()), 'sidebar collapsed state persisted across reload');
-    await page.click('[data-testid="sidebar-toggle-btn"]');
-    await page.waitForTimeout(200);
-    assert(await page.locator('[data-testid="sidebar"]').isVisible(), 'sidebar re-expanded after persistence check');
+    await page.waitForTimeout(700);
+    assert((await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed') && (await page.locator('[data-testid="sidebar-rail"]').isVisible()), 'collapsed rail persists across reload');
+    await page.click('[data-testid="rail-expand-btn"]');
+    await page.waitForTimeout(250);
+    assert(!(await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed') && (await page.locator('[data-testid="bot-roster"]').isVisible()), 'rail expand button restores full sidebar');
   });
 
   await step('32 Persian content stays RTL right-aligned in English UI (chat bubbles, composer input, code LTR non-overlapping, Vazirmatn font)', async () => {
     await closeOverlays();
+    await ensureExpandedSidebar();
     await page.locator('[data-testid="roster-entry"]').first().click();
     await page.waitForSelector('[data-testid="composer-input"]');
     await page.waitForTimeout(400);
@@ -1092,6 +1128,7 @@ try {
 
   await step('33 Modal keyboard focus trap, message copy action and reduced-motion setting', async () => {
     await closeOverlays();
+    await ensureExpandedSidebar();
     await page.locator('[data-testid="roster-entry"]').first().click();
     await page.waitForSelector('[data-testid="chat-more-btn"]');
     await page.click('[data-testid="chat-more-btn"]');
@@ -1133,6 +1170,7 @@ try {
 
   await step('34 Settings live inside the main left sidebar (9 real English sections, search filter, no inner tabs, New Agent design preserved)', async () => {
     await closeOverlays();
+    await ensureExpandedSidebar();
     await page.click('[data-testid="account-menu-btn"]');
     await page.click('[data-testid="open-settings-item"]');
     await page.waitForSelector('[data-testid="settings-sidebar-nav"]');
@@ -1175,6 +1213,38 @@ try {
     await firstEntry.locator('.kb-entry-more').click({ force: true });
     await page.waitForSelector('[data-testid="roster-context-menu"]');
     await page.keyboard.press('Escape');
+    // Quick pin button pins a specific unpinned agent into Pinned section, persists after reload, then unpin restores
+    await closeOverlays();
+    await ensureExpandedSidebar();
+    const targetAgent = (await invoke('agentsList', { projectId })).find((a) => !a.archivedAt && !a.pinned)
+      || (await invoke('agentsList', { projectId })).find((a) => !a.archivedAt);
+    assert(Boolean(targetAgent), 'found an agent to test quick pin');
+    const aid = targetAgent.id;
+    const wrapFor = () => page.locator(`.kb-entry-wrap:has(.kb-chat-entry[data-agent-id="${aid}"])`).first();
+    if (targetAgent.pinned) {
+      await wrapFor().hover();
+      await wrapFor().locator('[data-testid="quick-pin-btn"]').click();
+      await page.waitForTimeout(350);
+    }
+    await wrapFor().hover();
+    await wrapFor().locator('[data-testid="quick-pin-btn"]').click();
+    await page.waitForFunction((id) => {
+      const sec = document.querySelector('[data-testid="pinned-section"]');
+      return Boolean(sec && sec.querySelector(`.kb-chat-entry[data-agent-id="${id}"]`));
+    }, aid, { timeout: 5000 });
+    assert((await invoke('agentsList', { projectId })).find((a) => a.id === aid)?.pinned === true, 'quick pin persisted agent.pinned=true in DB');
+
+    await page.reload();
+    await page.waitForSelector('[data-testid="pinned-section"]');
+    await page.waitForSelector(`.kb-chat-entry[data-agent-id="${aid}"]`);
+    await wrapFor().hover();
+    await wrapFor().locator('[data-testid="quick-pin-btn"]').click();
+    await page.waitForFunction((id) => {
+      const sec = document.querySelector('[data-testid="pinned-section"]');
+      return !sec || !sec.querySelector(`.kb-chat-entry[data-agent-id="${id}"]`);
+    }, aid, { timeout: 5000 });
+    assert((await invoke('agentsList', { projectId })).find((a) => a.id === aid)?.pinned === false, 'quick unpin after reload persisted pinned=false in DB');
+
     await closeOverlays();
   });
 
@@ -1255,6 +1325,7 @@ try {
   });
 
   await step('36 Plugins page stays English UI with Persian plugin descriptions rendered RTL and zero overflow', async () => {
+    await ensureExpandedSidebar();
     await page.evaluate(() => { window.scrollTo(0, 0); });
     await page.click('[data-testid="open-plugins-btn"]');
     await page.waitForSelector('[data-testid="plugins-discover-grid"]', { timeout: 15000 });
@@ -1277,6 +1348,77 @@ try {
     assert(plgState.htmlLang === 'en' && plgState.dir === 'ltr' && plgState.sideLeft === 0, `Plugins UI English with LTR left sidebar: ${JSON.stringify(plgState)}`);
     assert(plgState.discoverLabel === 'Discover' && plgState.mcpLabel === 'MCP Servers' && !plgState.overflow, `Plugins tabs English and no overflow: ${JSON.stringify(plgState)}`);
     assert(plgState.faDescFound && plgState.faDescDir === 'rtl' && plgState.faDescAlign !== 'left', `Persian plugin description text RTL right-aligned: ${JSON.stringify(plgState)}`);
+    await closeOverlays();
+  });
+
+  await step('37 Grok 1.16 live-measured design tokens & geometry applied (dark/light chrome, sidebar, rail, bubbles, composer, cards, switches)', async () => {
+    await closeOverlays();
+    await ensureExpandedSidebar();
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await page.waitForTimeout(350);
+    await page.locator('[data-testid="roster-entry"]').first().click();
+    await page.waitForSelector('.kb-bubble', { timeout: 8000 });
+
+    const darkTokens = await page.evaluate(() => {
+      const cs = getComputedStyle(document.documentElement);
+      const sideBg = getComputedStyle(document.querySelector('[data-testid="sidebar"]')).backgroundColor;
+      const botBubble = document.querySelector('.kb-bubble:not(.user)');
+      const userBubble = document.querySelector('.kb-bubble.user');
+      const bcs = botBubble ? getComputedStyle(botBubble) : null;
+      const ucs = userBubble ? getComputedStyle(userBubble) : null;
+      const comp = getComputedStyle(document.querySelector('.kb-composer'));
+      const plus = document.querySelector('.kb-plus-circle')?.getBoundingClientRect();
+      const codeWrap = document.querySelector('.code-wrap');
+      return {
+        mainBg: getComputedStyle(document.querySelector('.kb-main')).backgroundColor,
+        sideBg,
+        baseToken: cs.getPropertyValue('--base').trim(),
+        accentToken: cs.getPropertyValue('--accent').trim(),
+        textColor: getComputedStyle(document.body).color,
+        bubbleBg: bcs?.backgroundColor, bubbleRadius: bcs?.borderRadius, bubbleFs: bcs?.fontSize,
+        userBg: ucs?.backgroundColor, userColor: ucs?.color, userRadius: ucs?.radius,
+        compBg: comp.backgroundColor, compRadius: comp.borderRadius, plusW: plus?.width, plusH: plus?.height,
+        codeRadius: codeWrap ? getComputedStyle(codeWrap).borderRadius : null,
+      };
+    });
+    assert(darkTokens.mainBg === 'rgb(18, 18, 18)' && darkTokens.sideBg === 'rgb(14, 14, 14)', `dark chrome/sidebar match Grok #121212/#0e0e0e: ${JSON.stringify(darkTokens)}`);
+    assert(darkTokens.baseToken === '#121212' && darkTokens.accentToken === '#f5f5f5' && darkTokens.textColor === 'rgb(245, 245, 245)', 'Grok sand dark text/accent tokens applied');
+    assert(darkTokens.bubbleRadius === '19px' && darkTokens.bubbleFs === '15px' && darkTokens.userBg === 'rgb(19, 114, 218)' && darkTokens.userColor === 'rgb(255, 255, 255)', `Grok bubble geometry & blue user bubble: ${JSON.stringify(darkTokens)}`);
+    assert(darkTokens.compRadius === '24px' && darkTokens.compBg === 'rgb(31, 31, 31)' && darkTokens.plusW === 28 && darkTokens.plusH === 28, `Grok composer surface & 28px plus button: ${JSON.stringify(darkTokens)}`);
+
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForTimeout(250);
+    const railGeo = await page.evaluate(() => {
+      const tile = document.querySelector('.kb-rail-avatar-btn')?.getBoundingClientRect();
+      return { railW: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().width, tileW: tile?.width, tileH: tile?.height };
+    });
+    assert(Math.abs(railGeo.railW - 88) <= 1.5 && railGeo.tileW === 54 && railGeo.tileH === 54, `Grok rail 88px & 54px avatar tiles: ${JSON.stringify(railGeo)}`);
+    await page.click('[data-testid="rail-expand-btn"]');
+    await page.waitForTimeout(250);
+
+    await openSettingsNav('general');
+    const setGeo = await page.evaluate(() => {
+      const card = document.querySelector('.kb-set-card');
+      const sw = document.querySelector('input.kb-switch-input');
+      const navActive = document.querySelector('.kb-settings-nav-item.active');
+      return {
+        cardBg: card ? getComputedStyle(card).backgroundColor : null,
+        cardRadius: card ? getComputedStyle(card).borderRadius : null,
+        swW: sw?.getBoundingClientRect().width, swH: sw?.getBoundingClientRect().height,
+        navRadius: navActive ? getComputedStyle(navActive).borderRadius : null,
+      };
+    });
+    assert(setGeo.cardBg === 'rgb(31, 31, 31)' && setGeo.cardRadius === '16px' && setGeo.swW === 40 && setGeo.swH === 24 && setGeo.navRadius === '8px', `Grok settings card, switch & nav geometry: ${JSON.stringify(setGeo)}`);
+
+    await invoke('settingsUpdate', { patch: { theme: 'light' } });
+    await page.waitForTimeout(350);
+    const lightTokens = await page.evaluate(() => ({
+      base: getComputedStyle(document.querySelector('.kb-main')).backgroundColor,
+      side: getComputedStyle(document.querySelector('[data-testid="sidebar"]')).backgroundColor,
+      text: getComputedStyle(document.body).color,
+    }));
+    assert(lightTokens.base === 'rgb(252, 252, 252)' && lightTokens.side === 'rgb(245, 245, 245)' && lightTokens.text === 'rgb(28, 28, 28)', `Grok light tokens #fcfcfc/#f5f5f5/#1c1c1c: ${JSON.stringify(lightTokens)}`);
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
     await closeOverlays();
   });
 

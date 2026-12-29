@@ -280,7 +280,7 @@ async function createWindow(): Promise<BrowserWindow> {
     minWidth: 1024,
     minHeight: 720,
     title: 'Kimia',
-    backgroundColor: '#000000',
+    backgroundColor: '#121212',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 15 },
     show: false,

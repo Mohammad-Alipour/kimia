@@ -1,5 +1,8 @@
 # 05 — Original macOS desktop UX specification
 
+> **Owner direction addendum (2026-12-29, supersedes earlier palette/collapse notes below for v0.4.0):**
+> The owner explicitly requested visual and color alignment with the installed Grok Bot `1.16.0` ("از هر لحاظ میخام شبیه بشیم به گروک بات حتی رنگ ها"), an **English-only** interface (Persian content text remains RTL right-aligned, code LTR left-aligned), an **88px compact avatar rail** when collapsing the sidebar (instead of hiding the sidebar completely), preserved New Agent `+` and rectangular sidebar search styling, and prominent agent pinning. Color tokens and surface radii are measured live from Grok's `--sand-*` tokens (`#121212` dark chrome, `#0e0e0e` sidebar, `#1f1f1f` elevated surfaces, `#1372da` accent/user bubble; `#fcfcfc`/`#f5f5f5`/`#1c1c1c` light). Kimia retains its independent name, logo, original geometric avatars and original code — no proprietary Grok assets, icons, text or screenshot pixels are copied or bundled.
+
 ## Design direction
 A refined desktop teammate workspace, prioritizing conversations and outcomes over a dashboard. Public Grok Bot/OpenBot workflows inform the IA, not the exact UI. Designing a visually independent interface is intentional: no screenshot tracing, extracted assets, identical palette/layout metrics, proprietary logos or wording. Use a new bespoke geometric mark (three offset arcs around a dot, subject to owner brand review) and user-generated or original geometric avatars, not Grok/Kimi marks. Working title is descriptive/unofficial until final brand selection. Keep controls native-feeling and utilitarian.
 

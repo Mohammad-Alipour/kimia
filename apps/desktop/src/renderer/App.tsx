@@ -32,7 +32,7 @@ const OVERLAY_KEYS: Record<Exclude<ViewKey, 'chat'>, StringKey> = {
 };
 
 function Shell(): React.ReactElement {
-  const { booted, activeView, agentModal, loginModalOpen, toast, panel, navigate, securityState, t, sidebarCollapsed, toggleSidebar } = useApp();
+  const { booted, activeView, agentModal, loginModalOpen, toast, panel, navigate, securityState, t, sidebarCollapsed } = useApp();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -60,22 +60,10 @@ function Shell(): React.ReactElement {
     <div className={`kb-app ${panel && activeView === 'chat' ? 'with-panel' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`} data-testid="app-shell">
       <MessengerSidebar />
       <main className="kb-main">
-        {activeView !== 'chat' && sidebarCollapsed && (
-          <div className="kb-floating-side-toggle">
-            <button className="kb-icon-btn" onClick={toggleSidebar} aria-label={t('sidebarCollapsedLabel')} title={t('toggleSidebarAction')} data-testid="sidebar-toggle-floating-btn">
-              <PanelLeft size={16} />
-            </button>
-          </div>
-        )}
         <ChatView />
         {activeView !== 'chat' && (
           <section className="kb-workspace-overlay" aria-label={t(OVERLAY_KEYS[activeView])} data-testid={`overlay-${activeView}`}>
             <div className="kb-overlay-head">
-              {sidebarCollapsed && (
-                <button className="kb-icon-btn" onClick={toggleSidebar} aria-label={t('sidebarCollapsedLabel')} title={t('toggleSidebarAction')}>
-                  <PanelLeft size={16} />
-                </button>
-              )}
               <span className="kb-overlay-title">{t(OVERLAY_KEYS[activeView])}</span>
               {securityState?.emergencyStopped && <span className="kb-overlay-alert">{t('emergencyStopActiveBanner')}</span>}
               <span className="fill" />

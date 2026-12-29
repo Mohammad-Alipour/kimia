@@ -40,7 +40,7 @@ export function MessengerSidebar(): React.ReactElement {
     project, projects, projectId, agents, conversations, activeConversationId, previews, unread,
     openConversation, openDirectWithAgent, selectProject, setAgentModal, setPanel,
     navigate, showToast, refreshProjects, refreshProjectData, engineStatus, securityState, refreshAppState, t, lang,
-    activeView, settingsSection, setSettingsSection, openSettings, openPlugins,
+    activeView, settingsSection, setSettingsSection, openSettings, openPlugins, sidebarCollapsed,
   } = useApp();
 
   const [filter, setFilter] = useState('');
@@ -129,6 +129,73 @@ export function MessengerSidebar(): React.ReactElement {
   }, [agents, conversations, previews, unread, hiddenIds, orderMap, projectId, filter, t]);
 
 
+  const togglePin = async (it: RosterItem) => {
+    setContextMenu(null);
+    if (it.kind === 'bot') await api('agentUpdate', { agentId: it.agent.id, patch: { pinned: !it.pinned } });
+    else await api('conversationUpdate', { conversationId: it.conv.id, patch: { pinned: !it.pinned } });
+    await refreshProjectData();
+  };
+
+  const renderRosterItem = (it: RosterItem) => (
+    <div key={it.key} className={`kb-entry-wrap ${isItemSelected(it) ? 'selected' : ''}`}>
+      <button
+        className={`kb-chat-entry ${isItemSelected(it) ? 'active' : ''}`}
+        onClick={() => void chooseItem(it)}
+        onDoubleClick={() => { if (it.kind === 'bot') setRenameBot(it.agent); else setRenameConv(it.conv); }}
+        onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, item: it }); }}
+        aria-current={isItemSelected(it) ? 'true' : undefined}
+        data-testid="roster-entry"
+        data-entry-kind={it.kind}
+        data-agent-id={it.kind === 'bot' ? it.agent.id : undefined}
+        data-conv-id={it.kind === 'group' ? it.conv.id : (it.conversationId ?? undefined)}
+      >
+        <BotAvatar
+          agent={it.kind === 'bot' ? it.agent : null}
+          seed={it.kind === 'group' ? it.conv.id : undefined}
+          group={it.kind === 'group'}
+          status={it.kind === 'group' ? (it.conv.agentIds.some((id) => agents.find((a) => a.id === id)?.status === 'working') ? 'working' : 'idle') : it.agent.status}
+        />
+        <span className="kb-entry-col">
+          <span className="kb-entry-top">
+            <span className="kb-entry-name ellipsis" dir="auto">{it.name}</span>
+            {it.pinned && <Pin size={11} className="kb-pin-indicator" aria-label="Pinned" />}
+            <time dir="ltr">{formatClock(it.time, lang)}</time>
+          </span>
+          <span className="kb-entry-bottom">
+            <span className="kb-preview ellipsis" dir="auto">{it.preview.replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').slice(0, 120)}</span>
+            {it.unread && <span className="kb-unread" aria-label={t('unreadMessagesAria')} />}
+          </span>
+        </span>
+      </button>
+      <div className="kb-entry-actions-inline">
+        <button
+          type="button"
+          className={`kb-entry-quick-btn ${it.pinned ? 'pinned' : ''}`}
+          aria-label={it.pinned ? 'Unpin agent' : 'Pin agent'}
+          data-testid="quick-pin-btn"
+          data-pinned={it.pinned ? 'true' : 'false'}
+          title={it.pinned ? 'Unpin' : 'Pin'}
+          onClick={(e) => { e.stopPropagation(); void togglePin(it); }}
+        >
+          <Pin size={12} />
+        </button>
+        <button
+          type="button"
+          className="kb-entry-more"
+          aria-label={`${t('editAction')} ${it.name}`}
+          title={t('editAction')}
+          onClick={(e) => {
+            e.stopPropagation();
+            const r = e.currentTarget.getBoundingClientRect();
+            setContextMenu((cur) => (cur?.item.key === it.key ? null : { x: r.right + 8, y: r.top - 4, item: it }));
+          }}
+        >
+          <MoreHorizontal size={14} />
+        </button>
+      </div>
+    </div>
+  );
+
   const chooseItem = async (it: RosterItem) => {
     setContextMenu(null);
     setPanel(null);
@@ -194,6 +261,14 @@ export function MessengerSidebar(): React.ReactElement {
     const q = settingsFilter.trim().toLowerCase();
     return !q || settingsSectionLabel(id, lang).toLowerCase().includes(q);
   });
+
+  if (sidebarCollapsed) {
+    return (
+      <aside className="kb-sidebar kb-rail-sidebar" aria-label={t('sidebarAria')} data-testid="sidebar" data-collapsed="true">
+        <RailSidebar items={items} />
+      </aside>
+    );
+  }
 
   return (
     <aside className="kb-sidebar" aria-label={t('sidebarAria')} data-testid="sidebar">
@@ -261,7 +336,7 @@ export function MessengerSidebar(): React.ReactElement {
         <>
       <div className="kb-sidebar-top">
         <label className="kb-search">
-          <Search size={15} />
+          <Search size={16} />
           <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('searchAction')} aria-label={t('searchConversationsAria')} data-testid="sidebar-search" />
         </label>
       </div>
@@ -279,51 +354,21 @@ export function MessengerSidebar(): React.ReactElement {
             )}
           </div>
         )}
-        {items.map((it) => (
-          <div key={it.key} className={`kb-entry-wrap ${isItemSelected(it) ? 'selected' : ''}`}>
-            <button
-              className={`kb-chat-entry ${isItemSelected(it) ? 'active' : ''}`}
-              onClick={() => void chooseItem(it)}
-              onDoubleClick={() => { if (it.kind === 'bot') setRenameBot(it.agent); else setRenameConv(it.conv); }}
-              onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, item: it }); }}
-              aria-current={isItemSelected(it) ? 'true' : undefined}
-              data-testid="roster-entry"
-              data-entry-kind={it.kind}
-              data-agent-id={it.kind === 'bot' ? it.agent.id : undefined}
-              data-conv-id={it.kind === 'group' ? it.conv.id : (it.conversationId ?? undefined)}
-            >
-              <BotAvatar
-                agent={it.kind === 'bot' ? it.agent : null}
-                seed={it.kind === 'group' ? it.conv.id : undefined}
-                group={it.kind === 'group'}
-                status={it.kind === 'group' ? (it.conv.agentIds.some((id) => agents.find((a) => a.id === id)?.status === 'working') ? 'working' : 'idle') : it.agent.status}
-              />
-              <span className="kb-entry-col">
-                <span className="kb-entry-top">
-                  <span className="kb-entry-name ellipsis" dir="auto">{it.name}</span>
-                  <time dir="ltr">{formatClock(it.time, lang)}</time>
-                  <button
-                    type="button"
-                    className="kb-entry-more"
-                    aria-label={`${t('editAction')} ${it.name}`}
-                    title={t('editAction')}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const r = e.currentTarget.getBoundingClientRect();
-                      setContextMenu((cur) => (cur?.item.key === it.key ? null : { x: r.right + 6, y: r.top - 4, item: it }));
-                    }}
-                  >
-                    <MoreHorizontal size={14} />
-                  </button>
-                </span>
-                <span className="kb-entry-bottom">
-                  <span className="kb-preview ellipsis" dir="auto">{it.preview.replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').slice(0, 120)}</span>
-                  {it.unread && <span className="kb-unread" aria-label={t('unreadMessagesAria')} />}
-                </span>
-              </span>
-            </button>
-          </div>
-        ))}
+        {(() => {
+          const pinnedList = items.filter((x) => x.pinned);
+          const restList = items.filter((x) => !x.pinned);
+          return (
+            <>
+              {pinnedList.length > 0 && (
+                <div className="kb-pinned-section" data-testid="pinned-section">
+                  <div className="kb-roster-group-label"><Pin size={11} /> <span>Pinned</span></div>
+                  {pinnedList.map((it) => renderRosterItem(it))}
+                </div>
+              )}
+              {restList.map((it) => renderRosterItem(it))}
+            </>
+          );
+        })()}
 
         {hiddenItems.length > 0 && (
           <div className="kb-hidden-section">
@@ -566,5 +611,147 @@ function RenameModal({ title, initial, onClose, onSave }: { title: string; initi
         <input dir="auto" className="input" value={val} onChange={(e) => setVal(e.target.value)} maxLength={120} autoFocus onKeyDown={(e) => { if (e.key === 'Enter' && val.trim()) void onSave(val.trim()); }} />
       </label>
     </Modal>
+  );
+}
+
+
+function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
+  const app = useApp();
+  const { toggleSidebar, openPlugins, t, openConversation, openDirectWithAgent, activeConversationId } = app;
+  const [railNewOpen, setRailNewOpen] = useState(false);
+  const [railAccOpen, setRailAccOpen] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
+  const newBtnRef = useRef<HTMLButtonElement>(null);
+  const accBtnRef = useRef<HTMLButtonElement>(null);
+  const [newPos, setNewPos] = useState<{ left: number; top: number }>({ left: 76, top: 200 });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setRailNewOpen(false); setRailAccOpen(false); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const openRailItem = async (it: (typeof items)[number]) => {
+    app.setPanel(null);
+    if (it.kind === 'bot' && it.agent) {
+      if (it.conversationId) openConversation(it.conversationId);
+      else await openDirectWithAgent(it.agent.id);
+    } else if (it.kind === 'group' && it.conv) {
+      openConversation(it.conv.id);
+    }
+  };
+
+  return (
+    <div className="kb-rail-inner" data-testid="sidebar-rail">
+      <div className="kb-rail-avatars" data-testid="rail-agent-list">
+        {items.map((it) => {
+          const selected = it.kind === 'bot' ? Boolean(it.conversationId && it.conversationId === activeConversationId) : Boolean(it.conv && it.conv.id === activeConversationId);
+          return (
+            <button
+              key={it.key}
+              type="button"
+              className={`kb-rail-avatar-btn ${selected ? 'active' : ''}`}
+              title={it.name}
+              aria-label={it.name}
+              onClick={() => void openRailItem(it)}
+              data-testid="sidebar-rail-avatar"
+            >
+              <BotAvatar
+                agent={it.kind === 'bot' ? (it.agent ?? null) : null}
+                seed={it.kind === 'group' ? it.conv?.id : undefined}
+                group={it.kind === 'group'}
+                size={36}
+              />
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="kb-rail-bottom">
+        <button type="button" className="kb-rail-icon-btn" onClick={toggleSidebar} title={t('toggleSidebarAction')} aria-label={t('sidebarCollapsedLabel')} data-testid="rail-expand-btn">
+          <PanelLeft size={18} />
+        </button>
+        <button
+          ref={newBtnRef}
+          type="button"
+          className={`kb-rail-icon-btn ${railNewOpen ? 'active' : ''}`}
+          onClick={() => {
+            const r = newBtnRef.current?.getBoundingClientRect();
+            if (r) setNewPos({ left: r.right + 8, top: Math.max(70, Math.min(r.top - 10, window.innerHeight - 140)) });
+            setRailNewOpen((v) => !v);
+            setRailAccOpen(false);
+          }}
+          title={t('newBotOrGroup')}
+          aria-label={t('newBotOrGroup')}
+          data-testid="new-agent-btn"
+        >
+          <Plus size={20} />
+        </button>
+        <button
+          type="button"
+          className="kb-rail-icon-btn"
+          onClick={() => {
+            toggleSidebar();
+            setTimeout(() => { document.querySelector<HTMLInputElement>('[data-testid="sidebar-search"]')?.focus(); }, 120);
+          }}
+          title={t('searchAction')}
+          aria-label={t('searchAction')}
+          data-testid="rail-search-btn"
+        >
+          <Search size={17} />
+        </button>
+        <button
+          type="button"
+          className={`kb-rail-icon-btn ${app.activeView === 'plugins' ? 'active' : ''}`}
+          onClick={() => openPlugins('discover')}
+          title={t('pluginsLabel')}
+          aria-label={t('pluginsLabel')}
+          data-testid="rail-plugins-btn"
+        >
+          <Plug size={18} />
+        </button>
+
+        <div style={{ position: 'relative' }}>
+          <button
+            ref={accBtnRef}
+            type="button"
+            className="kb-rail-avatar-account"
+            onClick={() => { setRailAccOpen((v) => !v); setRailNewOpen(false); }}
+            aria-expanded={railAccOpen}
+            aria-label="Workspace menu"
+            data-testid="account-menu-btn"
+          >
+            <span className="kb-user-avatar">{((app.project?.name || 'K').slice(0, 2)).toUpperCase()}</span>
+          </button>
+          {railAccOpen && (
+            <>
+              <div className="kb-pop-backdrop" onClick={() => setRailAccOpen(false)} />
+              <div className="kb-account-menu kb-rail-menu" role="menu" data-testid="account-menu">
+                <button role="menuitem" onClick={() => { setRailAccOpen(false); app.openSettings(); }} data-testid="open-settings-item"><Settings2 size={15} /> <span className="fill">{t('settings')}</span> <kbd className="menu-kbd mono">⌘,</kbd></button>
+                <button role="menuitem" onClick={() => { setRailAccOpen(false); app.navigate('tasks'); }} data-testid="nav-tasks"><ListChecks size={15} /> <span className="fill">{t('tasksShort')}</span></button>
+                <button role="menuitem" onClick={() => { setRailAccOpen(false); app.navigate('memory'); }} data-testid="nav-memory"><Database size={15} /> <span className="fill">{t('memoryShort')}</span></button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {railNewOpen && (
+        <>
+          <div className="kb-pop-backdrop" onClick={() => setRailNewOpen(false)} />
+          <div className="kb-menu-pop" role="menu" style={{ position: 'fixed', left: newPos.left, top: newPos.top, minWidth: 200, zIndex: 80 }}>
+            <button role="menuitem" onClick={() => { setRailNewOpen(false); app.setAgentModal({ open: true, agent: null }); }} data-testid="create-bot-menu-btn">
+              <BotAvatar size={20} seed="new" showPresence={false} /> <span className="fill">{t('newBot')}</span>
+            </button>
+            <button role="menuitem" onClick={() => { setRailNewOpen(false); setGroupOpen(true); }} data-testid="create-group-menu-btn">
+              <Users size={15} /> <span className="fill">{t('newGroupChat')}</span>
+            </button>
+          </div>
+        </>
+      )}
+      {groupOpen && <GroupModal initialMembers={[]} onClose={() => setGroupOpen(false)} />}
+    </div>
   );
 }

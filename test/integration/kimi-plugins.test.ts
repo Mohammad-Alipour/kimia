@@ -213,7 +213,7 @@ describe.skipIf(!hasRealKimi)('KimiPluginManager against REAL official kimi web 
     process.env.KIMI_CODE_PLUGIN_MARKETPLACE_URL = mktPath;
 
     track(() => {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
       if (prevHome === undefined) delete process.env.KIMI_CODE_HOME;
       else process.env.KIMI_CODE_HOME = prevHome;
       if (prevMkt === undefined) delete process.env.KIMI_CODE_PLUGIN_MARKETPLACE_URL;

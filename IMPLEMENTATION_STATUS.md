@@ -1,5 +1,23 @@
 # Implementation status — Kimi Bot
 
+## 2026-12-29 — v0.4.0 Grok 1.16.0 live-measured palette & rail alignment (PR #18, pending owner review — NOT merged, NOT released)
+
+- **Owner rules applied:** English-only UI (`html lang="en" dir="ltr"`, native menus English, no language selector); Persian content text RTL right-aligned via `dir="auto"` + Vazirmatn; code blocks/commands always LTR left-aligned with non-overlapping `Wrap`/`Copy` bar; PR #18 (`https://github.com/Mohammad-Alipour/kimia/pull/18`) kept open unmerged; `0.4.0` not released; Release/Updater/Homebrew/Bundle ID/data paths/Keychain untouched.
+- **Live Grok Bot `1.16.0` benchmark (owner's real logged-in Mac):** inspected via temporary CDP session (`dist/renderer/index.html` main window) using `playwright-core` and real keyboard/UI interactions. Measured `--sand-*` tokens and geometry for expanded sidebar (`280px`, bg `#0e0e0e`), compact rail (`88px` outer / `87.5px` inner, `54×54` avatar tiles radius `12px`, bottom `28px` circular icons), main chrome (`#121212`), elevated cards/pills (`#1f1f1f`), Settings modal (`900×700`, radius `20px`, inner cards radius `16px`, nav items height `36px` radius `8px`, switches `40×24` bg `#1372da`), transcript bubbles (`15px` prose, radius `19px`, assistant `rgba(245,245,245,0.04)`), user bubble accent (`#1372da`), light theme (`#fcfcfc` chrome, `#f5f5f5` sidebar, `#ffffff` elevated, `#1c1c1c` text, `#1680f3` accent). Theme was temporarily switched to Light via the real Theme menu and restored to `Follow system`; sidebar restored to expanded `280px`; all dialogs closed; **Grok Bot quit and relaunched normally without `--remote-debugging-port`** (verified PID without debug flag).
+- **Implemented in Kimia (original code, logo and avatars; zero proprietary Grok assets copied or bundled):**
+  - Dark/light token roots replaced with Grok `sand` equivalents; `BrowserWindow` background `#121212`.
+  - Collapsed sidebar renders an `88px` rail (`RailSidebar`) with agent avatars and bottom stack (`expand`, `+` New menu, `Search` expanding+focus, `Plugins`, workspace account menu); `⌘B` / header toggle / native menu toggle between `280px` sidebar and `88px` rail; persisted across reload.
+  - Preserved New Agent `+` button and rectangular rounded search box; added `Pinned` section, accessible quick pin/unpin hover button (`data-testid="quick-pin-btn"`, `Pin agent`/`Unpin agent`) and `⋯` button on an opaque chip; pinned state persisted in DB.
+  - Centered `60px` header with bot pill; assistant `19px` neutral bubbles + blue `#1372da` user bubbles; restored full-width `24px` capsule composer (`28px` circular plus & send, neutral disabled send, LTR placeholder / RTL Persian input).
+  - Settings (9 English sections in main sidebar) and standalone Plugins page (`Discover`/`Installed`/`Skills`/`MCP Servers` over official `kimi web` API) aligned to Grok Settings/`Connect apps` surfaces, filter pills, cards and switches; right detail panel pill tabs; `16px` menu radius, `20px` modal radius.
+- **Tests & checks executed on macOS arm64 (local):**
+  - `npm run lint` — PASS; `npm run typecheck` — PASS; `npm run secret:scan` — PASS (240 files, 0 patterns).
+  - `npm test` — **21 files / 121 tests passed** (includes real `kimi web` isolated plugin lifecycle with fixed cleanup `maxRetries`).
+  - `npm run build` — PASS.
+  - `KIMI_BOT_NO_LIVE_PROVIDER=1 npm run test:e2e` — **PASS=38, FAIL=0** (new step 37 asserts Grok tokens & geometry in dark/light; step 31 rail; step 34 DB-verified pin/unpin; step 32 Persian RTL + code LTR).
+  - Real Electron gallery re-captured (`pageErrors = 0`) from isolated temp HOME/data dir into `kimia-v0.4-ui-screenshots/` and delivered ZIP `~/Downloads/Kimia-v0.4-Grok-Style-UI-Review.zip` (verified `unzip -t`, full-res PNGs, side-by-side `index.html`, separate labeled Grok reference folder, before-this-stage baseline).
+
+
 ## 2026-12-27 — Kimia `0.3.0` Release & Custom Update System (current authoritative status)
 
 ## 2026-12-27 (follow-up) — Pre-public hardening: x64 lipo mapping, health-gated install & GitHub-hosted CI
