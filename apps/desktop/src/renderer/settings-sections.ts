@@ -4,7 +4,6 @@ import { te } from './locales-extra.js';
 export type SettingsSection =
   | 'general'
   | 'appearance'
-  | 'language'
   | 'providers'
   | 'agents'
   | 'permissions'
@@ -16,7 +15,6 @@ export type SettingsSection =
 export const SETTINGS_SECTION_IDS: readonly SettingsSection[] = [
   'general',
   'appearance',
-  'language',
   'providers',
   'agents',
   'permissions',
@@ -37,7 +35,7 @@ export function mapLegacySettingsTab(tab: string): SettingsSection | null {
     security: 'permissions',
     data: 'general',
     appearance: 'appearance',
-    language: 'language',
+    language: 'general',
     providers: 'providers',
     agents: 'agents',
     permissions: 'permissions',
@@ -55,7 +53,6 @@ export function settingsSectionLabel(id: SettingsSection, lang: LanguageCode): s
   const map: Record<SettingsSection, ExtraKey> = {
     general: 'setSecGeneral',
     appearance: 'setSecAppearance',
-    language: 'setSecLanguage',
     providers: 'setSecProviders',
     agents: 'setSecAgents',
     permissions: 'setSecPermissions',
@@ -71,7 +68,6 @@ export function settingsSectionSubtitle(id: SettingsSection, lang: LanguageCode)
   const map: Record<SettingsSection, ExtraKey> = {
     general: 'setSubGeneral',
     appearance: 'setSubAppearance',
-    language: 'setSubLanguage',
     providers: 'setSubProviders',
     agents: 'setSubAgents',
     permissions: 'setSubPermissions',

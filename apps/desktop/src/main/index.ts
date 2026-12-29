@@ -78,8 +78,8 @@ function showMainWindow(): void {
   mainWindow.focus();
 }
 
-function buildAppMenu(lang: string = 'en'): void {
-  const L = nativeMenuLabels(lang === 'fa' ? 'fa' : 'en');
+function buildAppMenu(): void {
+  const L = nativeMenuLabels();
   const sendMenu = (action: string) => () => {
     showMainWindow();
     sendToRenderer('kb:menu', action);
@@ -156,7 +156,7 @@ function buildAppMenu(lang: string = 'en'): void {
       ],
     },
     {
-      label: lang === 'fa' ? 'پنجره' : 'Window',
+      label: 'Window',
       role: 'windowMenu',
       submenu: [
         { label: L.minimize, role: 'minimize' },
@@ -404,7 +404,7 @@ if (!gotLock) {
       iconCtl,
       updater,
       plugins: pluginManager,
-      refreshMenu: (lang) => buildAppMenu(lang),
+      refreshMenu: () => buildAppMenu(),
       onRequestQuitMode: (mode) => {
         if (mode === 'background') {
           keepAliveInBackground = true;
@@ -418,7 +418,7 @@ if (!gotLock) {
       },
     });
 
-    buildAppMenu(orch?.settingsGet().language ?? 'en');
+    buildAppMenu();
     updateTray();
     mainWindow?.once('ready-to-show', () => mainWindow?.show());
     await mainWindow!.loadFile(path.join(appRoot, 'dist', 'renderer', 'index.html'));

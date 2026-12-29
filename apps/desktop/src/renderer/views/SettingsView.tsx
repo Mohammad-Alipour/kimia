@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { RefreshCw, KeyRound, Download, DatabaseBackup, ArrowDownToLine, RotateCcw, ExternalLink, Plus, ShieldAlert } from 'lucide-react';
 import { api, fmtDateTime } from '../api.js';
-import { Badge, ConfirmModal, Modal, StatusBadge, Markdown } from '../components/common.js';
+import { Badge, ConfirmModal, Modal, StatusBadge } from '../components/common.js';
 import { BotAvatar } from '../components/BotAvatar.js';
 import { useApp } from '../store.js';
 import { useUpdateState } from '../useUpdates.js';
@@ -68,7 +68,6 @@ export function SettingsView(): React.ReactElement {
       </div>
       {settingsSection === 'general' && <GeneralSection />}
       {settingsSection === 'appearance' && <AppearanceSection />}
-      {settingsSection === 'language' && <LanguageSection />}
       {settingsSection === 'providers' && <ProvidersSection />}
       {settingsSection === 'agents' && <AgentsSection />}
       {settingsSection === 'permissions' && <PermissionsSection />}
@@ -214,30 +213,6 @@ function AppearanceSection(): React.ReactElement {
       <Group>
         <div className="kb-set-row-block">
           <AppIconPicker onSaved={() => void refreshSettings()} />
-        </div>
-      </Group>
-    </div>
-  );
-}
-
-function LanguageSection(): React.ReactElement {
-  const { settings } = useApp();
-  const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
-  const set = usePatchSettings();
-  return (
-    <div data-testid="section-language">
-      <Group title={t('languageLabel', lang)} footer={te('languageNoteInstant', lang)}>
-        <Row label={t('languageLabel', lang)} desc={te('descLanguage', lang)}>
-          <select className="select kb-control-select" value={settings.language} onChange={(e) => void set({ language: e.target.value })} data-testid="language-select">
-            <option value="en">English</option>
-            <option value="fa">فارسی</option>
-          </select>
-        </Row>
-      </Group>
-
-      <Group title={te('grpTypePreview', lang)}>
-        <div className="kb-set-row-block kb-type-preview">
-          <Markdown content={lang === 'fa' ? `${te('languagePreviewSample', 'fa')}\n\n\`\`\`bash\nnpm run lint && npm run test:e2e\n\`\`\`` : `${te('languagePreviewSample', 'fa')}\n\n\`\`\`bash\nnpm run lint && npm run test:e2e\n\`\`\``} />
         </div>
       </Group>
     </div>

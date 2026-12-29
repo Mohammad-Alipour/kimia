@@ -2609,3 +2609,6 @@ input[type='checkbox'].kb-switch-input:disabled {
 }
 
 .md h1, .md h2, .md h3, .md h4 { text-align: start; }
+
+/* English-only UI with bidirectional Persian content: dir="auto" controls both direction and start alignment */
+[dir='auto'] { text-align: start; }

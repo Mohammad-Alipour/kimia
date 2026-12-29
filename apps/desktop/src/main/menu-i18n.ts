@@ -1,5 +1,3 @@
-export type NativeLang = 'en' | 'fa';
-
 const enLabels = {
   about: 'About Kimia',
   settings: 'Settings…',
@@ -41,45 +39,6 @@ const enLabels = {
 
 export type MenuLabelKey = keyof typeof enLabels;
 
-const faLabels: Record<MenuLabelKey, string> = {
-  about: 'درباره Kimia',
-  settings: 'تنظیمات…',
-  checkUpdates: 'بررسی به‌روزرسانی…',
-  hideApp: 'مخفی کردن Kimia',
-  quitApp: 'خروج از Kimia…',
-  fileMenu: 'فایل',
-  newBot: 'ایجنت جدید',
-  newGroup: 'گفتگوی گروهی جدید',
-  quickSwitch: 'جستجوی سریع…',
-  closeWindow: 'بستن پنجره',
-  editMenu: 'ویرایش',
-  undo: 'واگرد',
-  redo: 'ازنو',
-  cut: 'بریدن',
-  copy: 'کپی',
-  paste: 'چسباندن',
-  pastePlain: 'چسباندن بدون قالب',
-  selectAll: 'انتخاب همه',
-  viewMenu: 'نما',
-  toggleSidebar: 'باز یا بسته کردن نوار کناری',
-  chatWorkspace: 'فضای گفتگو',
-  tasks: 'تسک‌ها',
-  approvals: 'درخواست‌های تأیید',
-  routines: 'روتین‌ها',
-  memory: 'حافظه',
-  browser: 'مرورگر',
-  terminal: 'ترمینال',
-  skillsMcp: 'Skills و MCP',
-  cu: 'کنترل رایانه',
-  fullscreen: 'تمام‌صفحه',
-  minimize: 'کوچک کردن پنجره',
-  zoom: 'بزرگ کردن پنجره',
-  bringAllFront: 'آوردن همه به جلو',
-  helpMenu: 'راهنما',
-  officialDocs: 'مستندات رسمی Kimi Code',
-  emergencyStop: 'توقف اضطراری همهٔ کارهای ایجنت',
-};
-
-export function nativeMenuLabels(lang: NativeLang): Record<MenuLabelKey, string> {
-  return lang === 'fa' ? faLabels : enLabels;
+export function nativeMenuLabels(): Record<MenuLabelKey, string> {
+  return enLabels;
 }

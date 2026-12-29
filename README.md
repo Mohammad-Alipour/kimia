@@ -25,18 +25,18 @@ Kimia is a local-first macOS desktop workspace for persistent AI teammates and a
 
 ## Screenshots (demo data)
 
-Interface screenshots below were captured from the real redesigned application UI (the `0.4.0` interface branch, not a separate published `0.4.0` release) in an isolated demo workspace with **synthetic demo data and a simulated demo ACP responder** (no real user account, no private paths, no API keys). The Persian screenshot shows the LTR window layout preserved with right-aligned RTL Persian prose in Vazirmatn and LTR code blocks.
+Interface screenshots below were captured from the real redesigned application UI (the `0.4.0` interface branch, not a separate published `0.4.0` release) in an isolated demo workspace with **synthetic demo data and a simulated demo ACP responder** (no real user account, no private paths, no API keys). The interface is English-only; the Persian content screenshot shows Persian text in messages rendered right-aligned RTL in Vazirmatn while the interface stays English and code blocks stay LTR.
 
 - Dark workspace, Markdown table and code block: `docs/media/demo-chat-dark.png`
-- Persian interface (LTR shell, RTL Vazirmatn prose, LTR code): `docs/media/demo-chat-fa-dark.png`
+- English UI with RTL Persian message content (Vazirmatn) and LTR code: `docs/media/demo-chat-persian-content.png`
 - Light interface theme: `docs/media/demo-chat-light.png`
 - Appearance → App Icon (Dark / Light / System): `docs/media/demo-app-icon-settings.png`
-- Plugins marketplace (Discover / Installed / Skills / MCP Servers): `docs/media/demo-plugins-discover.png` and `docs/media/demo-plugins-fa-dark.png`
+- Plugins marketplace (Discover / Installed / Skills / MCP Servers): `docs/media/demo-plugins-discover.png`
 - Settings → Updates (updates live in Settings navigation on the left sidebar, like all settings sections): `docs/media/demo-updates-settings.png` and Security settings: `docs/media/demo-security-settings.png`
 
 ![Kimia dark workspace](docs/media/demo-chat-dark.png)
 
-![Kimia Persian interface with RTL text and LTR code](docs/media/demo-chat-fa-dark.png)
+![Kimia English UI with RTL Persian message content](docs/media/demo-chat-persian-content.png)
 
 ![Kimia Plugins Discover marketplace](docs/media/demo-plugins-discover.png)
 
@@ -144,7 +144,7 @@ npm run verify:dist   # verifies arm64, bundle id, codesign, icons, installs and
 - **Memory, routines & terminal:** reviewed/confirmed memory with SQLite FTS5, cron-scheduled routines (`croner`) with concurrency/missed-run policies while the Mac is awake, integrated xterm PTY terminal backed by a native helper.
 - **Computer Use (opt-in, target-locked):** macOS Accessibility + Screen Recording consent, explicit lease per target window, per-action window/owner/bounds checks, in-flight helper process abort on Stop / Emergency Stop / lease expiry / window change. Native physical input requires user-granted macOS TCC permissions (not auto-granted; unverified without TCC on this machine).
 - **Lifecycle & safety tools:** Emergency Stop revoking gateway tokens, browser leases, CU leases and active turns; sanitized diagnostics export; online SQLite backups with dry-run restore; background tray mode (while Mac is awake).
-- **App Icon picker & updater UI:** Dock icon **Dark / Light / System** independent of UI theme, and Settings → About → Updates with real check/download progress via Kimia's custom Ed25519-verified updater (see below), plus interface language English (default) / فارسی (RTL).
+- **App Icon picker & updater UI:** Dock icon **Dark / Light / System** independent of UI theme, and Settings → About → Updates with real check/download progress via Kimia's custom Ed25519-verified updater (see below), plus an English-only interface with proper RTL Persian content direction preservation.
 
 ## Update system reality on macOS (custom updater, no Apple Developer ID needed)
 

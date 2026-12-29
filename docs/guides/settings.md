@@ -4,7 +4,7 @@ Language: **English** · [فارسی](fa/settings.md) · Back to [README](../../
 
 Open **Settings** via `⌘,`, the account menu → **Settings**, or native menu **Kimia → Settings…**. All settings are stored app-locally in the SQLite `app_settings` table and validated by Zod (`AppSettingsSchema`) at the IPC boundary. Global Kimi CLI configuration (`~/.kimi-code/config.toml`) is never modified.
 
-## Engine tab
+## Providers section (sidebar)
 
 - **Kimi Code CLI Engine** card:
   - Shows detected binary path, version, architecture, protocol version, auth state and detail, and negotiated available models.
@@ -12,12 +12,12 @@ Open **Settings** via `⌘,`, the account menu → **Settings**, or native menu 
   - **Re-probe engine** re-runs discovery and handshake checks; **Choose binary…** picks an explicit `kimi` executable via a native file dialog; **Apply path** applies a typed path override; **Auto-detect** clears `enginePathOverride` (`null`).
   - **Official install guide** opens `https://moonshotai.github.io/kimi-code/en/guides/getting-started` in your browser.
 - **Official installation** card: displays the official install command (`curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash`) for manual copy; Kimia never runs it silently.
-- **Execution defaults (app-local):**
+- Execution defaults moved to the **Agents** sidebar section (`defaultModel` / `defaultThinking` / `concurrencyLimit`), alongside the workspace agent list and create/edit actions. `defaultPermissionMode` is in **Permissions**:
   - `defaultModel` / `defaultThinking` — optional session defaults from the models/thinking options negotiated with the CLI (empty = CLI session default).
   - `concurrencyLimit` — parallel root agent runs (UI offers 1–4; default `2`).
   - `defaultPermissionMode` — `Default (Always Ask)` (`default`) or `Plan (read-only)` (`plan`). No auto/YOLO option exists.
 
-## General tab
+## General section (sidebar)
 
 ### Appearance → Interface theme
 - `Interface theme`: `System` (follows macOS light/dark), `Dark` (pure-black dark theme) or `Light`. Persisted in `theme` (`dark` by default).
@@ -60,7 +60,9 @@ Behavior and guarantees:
 
 ## Interface language
 
-- **Settings → General → Appearance → Language** (`data-testid="language-select"`): **English** (default) or **فارسی (Persian)**. Switching to Persian sets `dir="rtl"` and `lang="fa"` on `<html>` and translates settings navigation/headings, Appearance, General, About, Updates card and update actions; switching back restores `dir="ltr"`. Code blocks, monospace paths and version numbers stay LTR (`dir="ltr"` CSS rule on `.mono` / `.pre-box`) in RTL mode.
+- The Kimia interface is **English-only**; there is no Persian interface selector (`settings-nav-language` and `language-select` are intentionally absent). Stored or requested `language: "fa"` values are normalized to `"en"` and native macOS menus always render English.
+- **Persian content direction is preserved:** message paragraphs, user bubbles, Persian labels and typed composer text use `dir="auto"` / bidirectional isolation so Persian text renders right-aligned RTL (with Vazirmatn fallback glyphs) while English text stays LTR left-aligned. Code blocks, paths and commands always remain LTR left-aligned (`dir="ltr"`), with Copy inside the code header bar.
+- Settings sections appear inside the main left sidebar (General, Appearance, Providers, Agents, Permissions, Memory, Plugins, Updates, About) with a settings search field and **Back to chat** at the top of the page.
 
 ## About tab (and Settings → About / Updates)
 

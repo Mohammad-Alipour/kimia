@@ -98,9 +98,6 @@ async function dispatch(
       if ('appIcon' in patchObj) {
         ctx.iconCtl.apply(updated.appIcon);
       }
-      if ('language' in patchObj) {
-        ctx.refreshMenu?.(String(updated.language ?? 'en'));
-      }
       if ('autoCheckUpdates' in patchObj || 'autoDownloadUpdates' in patchObj || 'betaUpdates' in patchObj) {
         ctx.updater.applySettings(updated);
       }

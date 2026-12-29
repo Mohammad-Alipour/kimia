@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Plus, Plug, ChevronRight, Settings2, Layers3, Activity,
-  PanelLeft, Pencil, Pin, ArrowUp, ArrowDown, EyeOff, Users, Trash2, ShieldCheck, Terminal, Cpu, ListChecks, ShieldAlert, Database, Download, Palette, Languages, Bot, Info, MoreHorizontal,
+  PanelLeft, Pencil, Pin, ArrowUp, ArrowDown, EyeOff, Users, Trash2, ShieldCheck, Terminal, Cpu, ListChecks, ShieldAlert, Database, Download, Palette, Bot, Info, MoreHorizontal,
 } from 'lucide-react';
 import type { Agent, Conversation, Project } from '../types.js';
 import { api } from '../api.js';
@@ -182,7 +182,6 @@ export function MessengerSidebar(): React.ReactElement {
   const sectionIcons: Record<SettingsSection, React.ComponentType<{ size?: number }>> = {
     general: Settings2,
     appearance: Palette,
-    language: Languages,
     providers: Cpu,
     agents: Bot,
     permissions: ShieldCheck,

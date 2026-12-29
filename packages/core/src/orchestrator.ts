@@ -244,12 +244,12 @@ export class Orchestrator {
   // ---------------------------------------------------------------- Settings & engine
 
   settingsGet() {
-    return this.store.getSettings();
+    return { ...this.store.getSettings(), language: 'en' as const };
   }
 
   settingsUpdate(patch: Partial<AppSettings>) {
     const cur = this.store.getSettings();
-    const next = this.store.updateSettings(patch);
+    const next = this.store.updateSettings({ ...patch, language: 'en' });
     if (patch.launchAtLogin !== undefined && patch.launchAtLogin !== cur.launchAtLogin) {
       // Handled by Electron main listener via stream; keep value persisted.
     }

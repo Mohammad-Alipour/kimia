@@ -27,19 +27,19 @@ Kimia یک فضای کاری دسکتاپ محلی (local-first) برای مک �
 
 ## تصاویر واقعی رابط کاربری (با دادهٔ دمو)
 
-تصاویر رابط کاربری از UI واقعی بازطراحی‌شدهٔ برنامه (شاخهٔ توسعهٔ `0.4.0`؛ نسخهٔ `0.4.0` هنوز منتشر نشده است) در محیط دمو ایزوله و با **داده‌های کاملاً ساختگی و پاسخ‌دهندهٔ آزمایشی (demo fixture)** گرفته شده‌اند؛ هیچ کلید API، ایمیل، مسیر خصوصی یا حساب حقیقی در آن‌ها دیده نمی‌شود. در حالت فارسی چیدمان ستون‌ها (سایدبار سمت چپ) ثابت می‌ماند و متن فارسی با فونت Vazirmatn راست‌چین و کدها چپ‌چین و LTR نمایش داده می‌شود.
+تصاویر رابط کاربری از UI واقعی بازطراحی‌شدهٔ برنامه (شاخهٔ توسعهٔ `0.4.0`؛ نسخهٔ `0.4.0` هنوز منتشر نشده است) در محیط دمو ایزوله و با **داده‌های کاملاً ساختگی و پاسخ‌دهندهٔ آزمایشی (demo fixture)** گرفته شده‌اند؛ هیچ کلید API، ایمیل، مسیر خصوصی یا حساب حقیقی در آن‌ها دیده نمی‌شود. زبان رابط کاربری برنامه فقط انگلیسی است (گزینهٔ زبان فارسی برای رابط وجود ندارد)، اما متن‌های فارسیِ داخل پیام‌ها، نام‌ها و ورودی کامپوزر با فونت Vazirmatn راست‌چین و RTL و کدها چپ‌چین LTR نمایش داده می‌شوند.
 
 ![محیط کار کاری Kimia در تم تیره](docs/media/demo-chat-dark.png)
 
-![رابط فارسی Kimia با متن راست‌چین و کد LTR](docs/media/demo-chat-fa-dark.png)
+![رابط انگلیسی Kimia با متن فارسی راست‌چین و کد LTR](docs/media/demo-chat-persian-content.png)
 
 ![صفحهٔ کشف پلاگین‌های Kimia](docs/media/demo-plugins-discover.png)
 
 - فضای کاری تیره، جدول و بلوک کد: `docs/media/demo-chat-dark.png`
-- رابط فارسی با ساختار ثابت و متن راست‌چین: `docs/media/demo-chat-fa-dark.png`
+- رابط انگلیسی با متن فارسی راست‌چین داخل پیام‌ها: `docs/media/demo-chat-persian-content.png`
 - تم روشن رابط کاربری: `docs/media/demo-chat-light.png`
 - بخش Appearance → App Icon (حالت‌های Dark / Light / System): `docs/media/demo-app-icon-settings.png`
-- مارکت‌پلیس پلاگین‌ها (Discover / Installed / Skills / MCP Servers): `docs/media/demo-plugins-discover.png` و `docs/media/demo-plugins-fa-dark.png`
+- مارکت‌پلیس پلاگین‌ها (Discover / Installed / Skills / MCP Servers): `docs/media/demo-plugins-discover.png`
 - تنظیمات About / Updates و Security: `docs/media/demo-updates-settings.png` و `docs/media/demo-security-settings.png`
 
 ## وضعیت فعلی و دسترسی به Release
@@ -167,7 +167,7 @@ npm run verify:dist     # بررسی arm64، bundle id، امضا، نصب و ا
 - **حافظه، روتین و ترمینال:** حافظه با جستجوی تمام‌متن SQLite FTS5 و تأیید کاربر، روتین‌های cron (فقط زمانی که مک روشن و بیدار است)، و ترمینال واقعی xterm PTY با کمک‌کنندهٔ بومی Swift.
 - **Computer Use (اختیاری و قفل‌شده روی هدف):** نیازمند مجوزهای Accessibility و Screen Recording در macOS، lease زمان‌دار برای پنجرهٔ مشخص، بررسی pid/p bounds پنجره، و توقف فوری فرآیند در حال اجرا هنگام Stop، Emergency Stop، انقضا یا تغییر پنجره. ورودی فیزیکی کلیک/تایپ بدون مجوز TCC کاربر در macOS اجرا نمی‌شود و در این سیستم بدون TCC تست نشده است.
 - **امنیت و پایش چرخهٔ حیات:** Emergency Stop برای لغو توکن‌های gateway، leaseهای مرورگر و Computer Use و توقف turnهای فعال؛ خروجی گرفتن diagnostics پاک‌سازی‌شده؛ بکاپ آنلاین SQLite با Dry-run پیش از بازیابی؛ حالت نوار منو (فقط وقتی مک بیدار است).
-- **انتخاب آیکون و آپدیت:** انتخاب آیکون Dock به‌صورت **Dark / Light / System** مستقل از تم داخلی UI، و بخش **Settings → About → Updates** با آپدیت اختصاصی تأییدشده با Ed25519، به‌همراه انتخاب زبان رابط کاربری انگلیسی (پیش‌فرض) و فارسی (RTL) در Appearance.
+- **انتخاب آیکون و آپدیت:** انتخاب آیکون Dock به‌صورت **Dark / Light / System** مستقل از تم داخلی UI، و بخش **Settings → About → Updates** با آپدیت اختصاصی تأییدشده با Ed25519، با رابط کاربری انگلیسی و حفظ راست‌چینی خودکار متن‌های فارسی محتوا.
 
 ## واقعیت سیستم آپدیت روی macOS (بدون نیاز به Apple Developer ID)
 

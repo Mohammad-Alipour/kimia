@@ -611,7 +611,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       const theme = settings.theme === 'system' ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : settings.theme;
       root.setAttribute('data-theme', theme);
       root.setAttribute('dir', 'ltr');
-      root.setAttribute('lang', settings.language === 'fa' ? 'fa' : 'en');
+      root.setAttribute('lang', 'en');
     };
     applyTheme();
     root.style.setProperty('--reduced-motion', settings.reducedMotion ? '1' : '0');
@@ -637,7 +637,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, [quickSwitchOpen]);
 
   const project = useMemo(() => projects.find((p) => p.id === projectId) ?? null, [projects, projectId]);
-  const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
+  const lang: LanguageCode = 'en';
   const t = useMemo(() => makeT(lang), [lang]);
 
   const value: AppContextValue = {
