@@ -46,7 +46,7 @@ All screenshots below were captured directly from the **real installed packaged 
 
 - Each release is packaged as `Kimia.app` inside `Kimia-<version>-arm64.dmg` / `Kimia-<version>-x64.dmg` (plus matching updater `.zip` archives), signed locally with **Ad-hoc** signatures — **no paid Apple Developer ID or notarization required**.
 - Release integrity for updates is provided by an **Ed25519-signed manifest (`kimia-release.json` + `.sig`)** verified against a public key pinned in the app, plus **SHA-256** checksums (`SHA256SUMS.txt`). See [Release & Update guide](docs/guides/release-update.md).
-- **The latest official public release is [`0.3.1`](https://github.com/Mohammad-Alipour/kimia/releases/tag/v0.3.1)** at [GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases/latest) and anonymous in-app update checks are live. Future releases are built by `release.yml` as **Draft Releases** from an exact verified tag commit and published only with owner approval.
+- **The latest official public release is [`0.4.0`](https://github.com/Mohammad-Alipour/kimia/releases/tag/v0.4.0)** at [GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases/latest) and anonymous in-app update checks are live. Releases are built by `release.yml` from an exact verified tag commit on `main` and published with owner approval.
 - **License:** **Apache License 2.0** ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)) with explicit trademark non-grant for the Kimia name and logo. Code is open source; the brand mark remains with the owner.
 
 ### Download & verify a Release DMG

@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning (`MAJOR.MINOR.PATCH`).
 Historical entries refer to the previous product name **Kimi Bot**; starting in `0.2.0` the display brand is **Kimia**.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-30
 
 ### Final release-readiness round (English-only UI, full sidebar collapse — supersedes Persian UI items in earlier bullets below)
 - **English-only UI & cleanup:** removed `LanguageSection`, `settings-nav-language` / `ui-language-select`, the Persian `fa` and `extraFa` UI dictionaries (~780 lines), `bi()`, Persian status/role/notice helpers and Persian localization in Tray/dialogs/notifications/updater, and stripped `[lang='fa']` UI CSS rules. English `t()`/`te()` retain single-key interpolation; unused English dictionary keys pruned. `Orchestrator.settingsGet`/`settingsUpdate` and `RepositoryStore` self-heal persisted `'fa'` values to `'en'` and ignore language patches. Verified zero Persian characters in `apps/desktop/src` and `packages` source.

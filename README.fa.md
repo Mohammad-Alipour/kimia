@@ -46,7 +46,7 @@ Kimia یک فضای کاری دسکتاپ محلی (local-first) برای مک �
 
 - هر نسخهٔ برنامه با نام `Kimia.app` داخل `Kimia-<version>-arm64.dmg` و `Kimia-<version>-x64.dmg` (به‌همراه فایل‌های `.zip` مخصوص به‌روزرسانی درون‌برنامه) ساخته می‌شود و با امضای رایگان **Ad-hoc** امضا می‌شود — **نیازی به خرید حساب Apple Developer ID و Notarization نیست**.
 - صحت آپدیت با **امضای دیجیتال Ed25519 روی مانیفست انتشار (`kimia-release.json` و فایل `.sig`)** با کلید عمومی جاسازی‌شده درون برنامه و هش **SHA-256** فایل‌ها تضمین می‌شود. جزئیات در [راهنمای انتشار و به‌روزرسانی](docs/guides/fa/release-update.md).
-- **آخرین نسخهٔ رسمی عمومی `0.3.1` است** و در [GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases/latest) در دسترس است و بررسی آپدیت ناشناس درون برنامه فعال کار می‌کند. خروجی گردش‌کار انتشار برای نسخه‌های بعدی به‌صورت پیش‌فرض **Draft Release** ساخته می‌شود و انتشار نهایی فقط با تأیید صریح مالک انجام می‌شود.
+- **آخرین نسخهٔ رسمی عمومی [`0.4.0`](https://github.com/Mohammad-Alipour/kimia/releases/tag/v0.4.0) است** و در [GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases/latest) در دسترس است و بررسی آپدیت ناشناس درون برنامه فعال کار می‌کند. نسخه‌ها توسط گردش‌کار `release.yml` از کامیت دقیق تگ روی شاخهٔ `main` ساخته می‌شوند و با تأیید مالک منتشر می‌شوند.
 - **مجوز نرم‌افزار:** تحت مجوز متن‌باز **Apache License 2.0** (`LICENSE` و `NOTICE`) منتشر می‌شود، با حفظ حقوق علامت تجاری نام و لوگوی Kimia برای مالک (طبق بند ۶ مجوز).
 
 ### دانلود و راستی‌آزمایی فایل DMG
@@ -88,7 +88,7 @@ kimi login
 
 ### روش اول — نصب از فایل DMG رسمی
 
-1. فایل DMG مناسب معماری مک (`Kimia-0.3.1-arm64.dmg` برای Apple Silicon و `Kimia-0.3.1-x64.dmg` برای Intel) را باز کنید و **`Kimia.app`** را به پوشهٔ **`Applications`** بکشید.
+1. فایل DMG مناسب معماری مک (`Kimia-0.4.0-arm64.dmg` برای Apple Silicon و `Kimia-0.4.0-x64.dmg` برای Intel) را باز کنید و **`Kimia.app`** را به پوشهٔ **`Applications`** بکشید.
 2. یک بار برنامه را اجرا کنید؛ بسته‌ها Ad-hoc امضا و بدون Notarization هستند. اگر پیام عدم تأیید امنیتی ظاهر شد روی **Done** بزنید و از مسیر **System Settings → Privacy & Security → Open Anyway** اجازهٔ اجرا بدهید (**Gatekeeper را هرگز غیرفعال نکنید**).
 3. وارد **Settings → Providers** شوید و مطمئن شوید Kimi Code CLI شناسایی شده و وارد حساب است (یا دکمهٔ **Sign in with official Kimi** را بزنید).
 4. یک پوشهٔ پروژه انتخاب یا بسازید، یک Bot بسازید و شروع به گفتگو کنید.

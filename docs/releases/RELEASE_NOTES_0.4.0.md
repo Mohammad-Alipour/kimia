@@ -1,6 +1,6 @@
 # Kimia 0.4.0 Release Notes
 
-**Release status:** Candidate prepared locally — NOT yet published. No GitHub Release or tag has been created by the preparation workflow; publication requires explicit owner approval.
+**Release status:** Officially released on GitHub Releases: https://github.com/Mohammad-Alipour/kimia/releases/tag/v0.4.0 (tag `v0.4.0`). Packages are built from the exact merged tag commit and published with owner approval.
 
 ## Highlights
 
