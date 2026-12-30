@@ -44,7 +44,6 @@ export function MessengerSidebar(): React.ReactElement {
     activeView, settingsSection, setSettingsSection, openSettings, openPlugins, sidebarCollapsed, setQuickSwitchOpen, pendingApprovals, refreshSettings,
   } = useApp();
 
-  const [filter, setFilter] = useState('');
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const updateState = useUpdateState();
@@ -115,11 +114,8 @@ export function MessengerSidebar(): React.ReactElement {
     const customOrder = projectId ? (orderMap[projectId] ?? []) : [];
     const ordIdx = (k: string) => { const i = customOrder.indexOf(k); return i === -1 ? 9999 : i; };
     list.sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (ordIdx(a.key) - ordIdx(b.key)) || Date.parse(b.time) - Date.parse(a.time));
-    const q = filter.trim().toLowerCase();
-    const visible = q ? list.filter((it) => `${it.name} ${it.preview}`.toLowerCase().includes(q)) : list;
-    const visHid = q ? hid.filter((it) => `${it.name} ${it.preview}`.toLowerCase().includes(q)) : hid;
-    return { items: visible, hiddenItems: visHid };
-  }, [agents, conversations, previews, unread, hiddenIds, orderMap, projectId, filter, t]);
+    return { items: list, hiddenItems: hid };
+  }, [agents, conversations, previews, unread, hiddenIds, orderMap, projectId, t]);
 
 
   const togglePin = async (it: RosterItem) => {
@@ -128,6 +124,34 @@ export function MessengerSidebar(): React.ReactElement {
     else await api('conversationUpdate', { conversationId: it.conv.id, patch: { pinned: !it.pinned } });
     await refreshProjectData();
   };
+
+  const renderPinnedTile = (it: RosterItem) => (
+    <button
+      key={`pin:${it.key}`}
+      type="button"
+      className={`kb-pin-tile ${isItemSelected(it) ? 'active' : ''}`}
+      onClick={() => void chooseItem(it)}
+      onDoubleClick={() => { if (it.kind === 'bot') setRenameBot(it.agent); else setRenameConv(it.conv); }}
+      onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, item: it }); }}
+      aria-label={it.name}
+      aria-current={isItemSelected(it) ? 'true' : undefined}
+      title={it.name}
+      data-testid="roster-entry"
+      data-pin-tile="true"
+      data-entry-kind={it.kind}
+      data-agent-id={it.kind === 'bot' ? it.agent.id : undefined}
+      data-conv-id={it.kind === 'group' ? it.conv.id : (it.conversationId ?? undefined)}
+    >
+      <BotAvatar
+        size={60}
+        agent={it.kind === 'bot' ? it.agent : null}
+        seed={it.kind === 'group' ? it.conv.id : undefined}
+        group={it.kind === 'group'}
+        status={it.kind === 'group' ? (it.conv.agentIds.some((id) => agents.find((a) => a.id === id)?.status === 'working') ? 'working' : 'idle') : it.agent.status}
+      />
+      <span className="kb-pin-tile-caption" dir="auto">{it.name}</span>
+    </button>
+  );
 
   const renderRosterItem = (it: RosterItem) => (
     <div key={it.key} className={`kb-entry-wrap ${isItemSelected(it) ? 'selected' : ''}`}>
@@ -143,6 +167,7 @@ export function MessengerSidebar(): React.ReactElement {
         data-conv-id={it.kind === 'group' ? it.conv.id : (it.conversationId ?? undefined)}
       >
         <BotAvatar
+          size={36}
           agent={it.kind === 'bot' ? it.agent : null}
           seed={it.kind === 'group' ? it.conv.id : undefined}
           group={it.kind === 'group'}
@@ -151,7 +176,6 @@ export function MessengerSidebar(): React.ReactElement {
         <span className="kb-entry-col">
           <span className="kb-entry-top">
             <span className="kb-entry-name ellipsis" dir="auto">{it.name}</span>
-            {it.pinned && <Pin size={11} className="kb-pin-indicator" aria-label={t('pinnedLabel')} />}
             <time dir="ltr">{formatClock(it.time)}</time>
           </span>
           <span className="kb-entry-bottom">
@@ -281,11 +305,11 @@ export function MessengerSidebar(): React.ReactElement {
           title={`${t('globalSearchAction')} (⌘K)`}
           data-testid="sidebar-search-toggle-btn"
         >
-          <Search size={18} />
+          <Search size={14} strokeWidth={1.8} />
         </button>
         <div style={{ position: 'relative', WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
           <button ref={newTopBtnRef} className="kb-window-circle-btn" onClick={() => setNewMenuOpen((v) => !v)} aria-haspopup="menu" aria-expanded={newMenuOpen} aria-label={t('newBotOrGroup')} title={t('newBotOrGroup')} data-testid="new-agent-btn">
-            <Plus size={20} />
+            <Plus size={16} strokeWidth={1.8} />
           </button>
           {newMenuOpen && (
             <FloatingMenu anchorRef={newTopBtnRef} placement="bottom" align="end" className="kb-menu-pop" onClose={() => setNewMenuOpen(false)} style={{ minWidth: 200 }}>
@@ -340,20 +364,13 @@ export function MessengerSidebar(): React.ReactElement {
         </div>
       ) : (
         <>
-      <div className="kb-sidebar-top">
-        <label className="kb-search">
-          <Search size={16} />
-          <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('filterAgentsPh')} aria-label={t('filterAgentsPh')} data-testid="sidebar-search" />
-        </label>
-      </div>
-
       <div className="kb-roster" data-testid="bot-roster">
         {items.length === 0 && (
           <div className="kb-roster-empty">
             {project ? (
               <>
-                <p>{filter ? t('noConversationsFound') : t('noBotsHereYet')}</p>
-                {!filter && <button className="btn btn-sm" onClick={() => setAgentModal({ open: true, agent: null })}>{t('createBotBtn')}</button>}
+                <p>{t('noBotsHereYet')}</p>
+                <button className="btn btn-sm" onClick={() => setAgentModal({ open: true, agent: null })}>{t('createBotBtn')}</button>
               </>
             ) : (
               <button className="btn btn-sm btn-primary" onClick={() => void addWorkspace()}>{t('addWorkspaceBtn')}</button>
@@ -366,12 +383,14 @@ export function MessengerSidebar(): React.ReactElement {
           return (
             <>
               {pinnedList.length > 0 && (
-                <div className="kb-pinned-section" data-testid="pinned-section">
-                  <div className="kb-roster-group-label"><Pin size={11} /> <span>{t('pinnedLabel')}</span></div>
-                  {pinnedList.map((it) => renderRosterItem(it))}
+                <div className="kb-pinned-grid" data-testid="pinned-section" role="group" aria-label={t('pinnedLabel')}>
+                  {pinnedList.map(renderPinnedTile)}
                 </div>
               )}
-              {restList.map((it) => renderRosterItem(it))}
+              {pinnedList.length > 0 && restList.length > 0 && <div className="kb-pinned-divider" aria-hidden="true" />}
+              <div className="kb-roster-rows">
+                {restList.map((it) => renderRosterItem(it))}
+              </div>
             </>
           );
         })()}

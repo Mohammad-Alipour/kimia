@@ -381,9 +381,15 @@ try {
     await page.waitForTimeout(400);
     assert((await invoke('agentsList', { projectId })).some((a) => a.name === 'Backend Bot'), 'renamed persisted');
 
-    await page.fill('[data-testid="sidebar-search"]', 'QC Bot');
-    assert((await page.locator('[data-testid="roster-entry"]').count()) === 1, 'search filters roster to 1 entry');
-    await page.fill('[data-testid="sidebar-search"]', '');
+    assert((await page.locator('[data-testid="sidebar-search"]').count()) === 0, 'inline Filter agents search bar is removed from sidebar');
+    await page.click('[data-testid="sidebar-search-toggle-btn"]');
+    await page.waitForSelector('[data-testid="quick-switch-input"]');
+    await page.fill('[data-testid="quick-switch-input"]', 'QC Bot');
+    await page.waitForTimeout(250);
+    assert((await page.locator('.quick-switch-list button.nav-item').count()) >= 1, 'header Search circle opens global search with matching agent results');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
+    await closeOverlays();
 
     // Open Kimi Lead bot chat
     await page.locator(`[data-testid="roster-entry"][data-agent-id="${leadId}"]`).click();
@@ -992,10 +998,11 @@ try {
       lang: document.documentElement.getAttribute('lang'),
       dir: document.documentElement.getAttribute('dir'),
       sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left,
-      filterPh: document.querySelector('[data-testid="sidebar-search"]')?.getAttribute('placeholder'),
+      sidebarInlineSearch: Boolean(document.querySelector('[data-testid="sidebar-search"]')),
+      searchCircleLabel: document.querySelector('[data-testid="sidebar-search-toggle-btn"]')?.getAttribute('aria-label'),
       toggleTitle: document.querySelector('[data-testid="sidebar-toggle-btn"]')?.getAttribute('title'),
     }));
-    assert(ui.lang === 'en' && ui.dir === 'ltr' && ui.sideLeft === 0 && ui.filterPh === 'Filter agents…', `English-only root and left sidebar: ${JSON.stringify(ui)}`);
+    assert(ui.lang === 'en' && ui.dir === 'ltr' && ui.sideLeft === 0 && !ui.sidebarInlineSearch && ui.searchCircleLabel === 'Global search and commands', `English-only root and left sidebar (no inline filter bar, header Search circle present): ${JSON.stringify(ui)}`);
     assert(ui.toggleTitle === 'Hide Sidebar', `sidebar toggle tooltip English 'Hide Sidebar': ${ui.toggleTitle}`);
     await openSettingsNav('general');
     const navIds = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="settings-sidebar-nav"] .kb-settings-nav-item')).map((b) => b.getAttribute('data-testid')));
@@ -1125,11 +1132,14 @@ try {
     const legacyStored = await page.evaluate(() => localStorage.getItem('kb.sidebarHidden.v2'));
     assert(legacyHiddenW > 200 && legacyStored === null, `legacy sidebarHidden localStorage is migrated/cleared so sidebar never disappears: w=${legacyHiddenW}, stored=${legacyStored}`);
 
-    await page.fill('[data-testid="sidebar-search"]', 'zzz-no-such-agent-filter');
+    assert((await page.locator('[data-testid="sidebar-search"]').count()) === 0, 'inline sidebar filter input removed; search uses header Search circle');
+    await page.click('[data-testid="sidebar-search-toggle-btn"]');
+    await page.waitForSelector('[data-testid="quick-switch-input"]');
+    await page.fill('[data-testid="quick-switch-input"]', 'zzz-no-such-agent-filter');
+    await page.waitForTimeout(250);
+    assert((await page.locator('.quick-switch-empty').count()) === 1, 'Search circle global search shows clean empty state for unmatched query');
+    await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
-    assert((await page.locator('[data-testid="roster-entry"]').count()) === 0 && (await page.locator('[data-testid="quick-switch-input"]').count()) === 0, 'filter input filters roster locally without global palette');
-    await page.fill('[data-testid="sidebar-search"]', '');
-    await page.waitForTimeout(150);
     await closeOverlays();
   });
 
@@ -1154,7 +1164,7 @@ try {
     const faContentCheck = await page.evaluate(async () => {
       await document.fonts.load('13px Vazirmatn');
       const rootHtml = { lang: document.documentElement.getAttribute('lang'), dir: document.documentElement.getAttribute('dir') };
-      const searchPh = document.querySelector('[data-testid="sidebar-search"]')?.getAttribute('placeholder');
+      const searchPh = document.querySelector('[data-testid="sidebar-search"]') ? 'present' : 'removed';
       const faParagraphs = Array.from(document.querySelectorAll('.md p[dir="auto"]')).filter((el) => /[؀-ۿ]/.test(el.textContent || ''));
       const pStyles = faParagraphs.slice(-2).map((el) => ({ direction: getComputedStyle(el).direction, textAlign: getComputedStyle(el).textAlign }));
       const userBubbles = Array.from(document.querySelectorAll('.kb-bubble.user[dir="auto"]')).filter((el) => /[؀-ۿ]/.test(el.textContent || ''));
@@ -1162,7 +1172,7 @@ try {
       const preStyles = Array.from(document.querySelectorAll('.code-wrap pre')).slice(-2).map((el) => ({ direction: getComputedStyle(el).direction, textAlign: getComputedStyle(el).textAlign }));
       return { rootHtml, searchPh, pCount: faParagraphs.length, pStyles, uCount: userBubbles.length, uStyles, preStyles, vazirmatnLoaded: document.fonts.check('13px Vazirmatn'), bodyTextSample: document.querySelector('[data-testid="sidebar"]')?.innerText?.slice(0, 120) };
     });
-    assert(faContentCheck.rootHtml.lang === 'en' && faContentCheck.rootHtml.dir === 'ltr' && faContentCheck.searchPh === 'Filter agents…', `English chrome with distinct filter placeholder while content RTL: ${JSON.stringify(faContentCheck)}`);
+    assert(faContentCheck.rootHtml.lang === 'en' && faContentCheck.rootHtml.dir === 'ltr' && faContentCheck.searchPh === 'removed', `English chrome without inline filter bar while content RTL: ${JSON.stringify(faContentCheck)}`);
     assert(faContentCheck.pCount >= 1 && faContentCheck.pStyles.every((s) => s.direction === 'rtl' && s.textAlign !== 'left'), `Persian agent paragraphs RTL right-aligned: ${JSON.stringify(faContentCheck.pStyles)}`);
     assert(faContentCheck.uCount >= 1 && faContentCheck.uStyles.every((s) => s.direction === 'rtl' && s.textAlign !== 'left'), `Persian user bubble RTL right-aligned: ${JSON.stringify(faContentCheck.uStyles)}`);
     assert(faContentCheck.preStyles.length >= 1 && faContentCheck.preStyles.every((s) => s.direction === 'ltr' && s.textAlign === 'left'), `code blocks LTR left inside Persian content: ${JSON.stringify(faContentCheck.preStyles)}`);
@@ -1317,37 +1327,59 @@ try {
     await firstEntry.locator('.kb-entry-more').click({ force: true });
     await page.waitForSelector('[data-testid="roster-context-menu"]');
     await page.keyboard.press('Escape');
-    // Quick pin button pins a specific unpinned agent into Pinned section, persists after reload, then unpin restores
+    // Pin renders as Grok-style Pinned Bots 60px avatar tile with caption underneath (not a duplicate row)
     await closeOverlays();
     await ensureExpandedSidebar();
     const targetAgent = (await invoke('agentsList', { projectId })).find((a) => !a.archivedAt && !a.pinned)
       || (await invoke('agentsList', { projectId })).find((a) => !a.archivedAt);
     assert(Boolean(targetAgent), 'found an agent to test quick pin');
     const aid = targetAgent.id;
-    const wrapFor = () => page.locator(`.kb-entry-wrap:has(.kb-chat-entry[data-agent-id="${aid}"])`).first();
+    const wrapFor = () => page.locator(`.kb-roster-rows .kb-entry-wrap:has(.kb-chat-entry[data-agent-id="${aid}"])`).first();
     if (targetAgent.pinned) {
-      await wrapFor().hover();
-      await wrapFor().locator('[data-testid="quick-pin-btn"]').click({ force: true });
+      await page.locator(`[data-pin-tile="true"][data-agent-id="${aid}"]`).click({ button: 'right' });
+      await page.waitForSelector('[data-testid="roster-context-menu"]');
+      await page.locator('[data-testid="roster-context-menu"] button').filter({ hasText: /Unpin/i }).first().click();
       await page.waitForTimeout(350);
     }
     await wrapFor().hover();
     await wrapFor().locator('[data-testid="quick-pin-btn"]').click({ force: true });
     await page.waitForFunction((id) => {
       const sec = document.querySelector('[data-testid="pinned-section"]');
-      return Boolean(sec && sec.querySelector(`.kb-chat-entry[data-agent-id="${id}"]`));
+      return Boolean(sec && sec.querySelector(`[data-pin-tile="true"][data-agent-id="${id}"]`));
     }, aid, { timeout: 5000 });
     assert((await invoke('agentsList', { projectId })).find((a) => a.id === aid)?.pinned === true, 'quick pin persisted agent.pinned=true in DB');
+    const pinTileGeo = await page.evaluate((id) => {
+      const sec = document.querySelector('[data-testid="pinned-section"]');
+      const tile = sec?.querySelector(`[data-pin-tile="true"][data-agent-id="${id}"]`);
+      const av = tile?.querySelector('.kb-avatar');
+      const cap = tile?.querySelector('.kb-pin-tile-caption');
+      const capStyle = cap ? getComputedStyle(cap) : null;
+      const inMainRows = Boolean(document.querySelector(`.kb-roster-rows .kb-chat-entry[data-agent-id="${id}"]`));
+      const unpinnedRow = document.querySelector('.kb-roster-rows .kb-chat-entry');
+      return {
+        hasLabelHeader: Boolean(sec?.querySelector('.kb-roster-group-label')),
+        tileCount: sec?.querySelectorAll('[data-pin-tile="true"]').length || 0,
+        avatarW: av ? av.getBoundingClientRect().width : 0,
+        captionFontSize: capStyle?.fontSize, captionAlign: capStyle?.textAlign,
+        inMainRows, dividerPresent: Boolean(document.querySelector('.kb-pinned-divider')),
+        rowHeight: unpinnedRow?.getBoundingClientRect().height || 0,
+      };
+    }, aid);
+    assert(!pinTileGeo.hasLabelHeader && !pinTileGeo.inMainRows && Math.abs(pinTileGeo.avatarW - 60) <= 1 && pinTileGeo.captionFontSize === '12px' && pinTileGeo.captionAlign === 'center', `pinned agent renders as Grok-style 60px avatar tile with 12px centered caption underneath and is not duplicated in rows: ${JSON.stringify(pinTileGeo)}`);
+    assert(pinTileGeo.rowHeight === 0 || Math.abs(pinTileGeo.rowHeight - 54) <= 1, `unpinned Bot list row height matches Grok 54px: ${pinTileGeo.rowHeight}`);
 
     await page.reload();
     await page.waitForSelector('[data-testid="pinned-section"]');
-    await page.waitForSelector(`.kb-chat-entry[data-agent-id="${aid}"]`);
-    await wrapFor().hover();
-    await wrapFor().locator('[data-testid="quick-pin-btn"]').click({ force: true });
+    await page.waitForSelector(`[data-pin-tile="true"][data-agent-id="${aid}"]`);
+    await page.locator(`[data-pin-tile="true"][data-agent-id="${aid}"]`).click({ button: 'right' });
+    await page.waitForSelector('[data-testid="roster-context-menu"]');
+    await page.locator('[data-testid="roster-context-menu"] button').filter({ hasText: /Unpin/i }).first().click();
     await page.waitForFunction((id) => {
       const sec = document.querySelector('[data-testid="pinned-section"]');
-      return !sec || !sec.querySelector(`.kb-chat-entry[data-agent-id="${id}"]`);
+      const row = document.querySelector(`.kb-roster-rows .kb-chat-entry[data-agent-id="${id}"]`);
+      return (!sec || !sec.querySelector(`[data-agent-id="${id}"]`)) && Boolean(row);
     }, aid, { timeout: 5000 });
-    assert((await invoke('agentsList', { projectId })).find((a) => a.id === aid)?.pinned === false, 'quick unpin after reload persisted pinned=false in DB');
+    assert((await invoke('agentsList', { projectId })).find((a) => a.id === aid)?.pinned === false, 'context-menu Unpin after reload persisted pinned=false and moved agent back to main Bot rows');
 
     await closeOverlays();
   });
@@ -1544,7 +1576,7 @@ try {
       const plus = document.querySelector('.kb-window-head [data-testid="new-agent-btn"]').getBoundingClientRect();
       return { headW: head.width, scW: sc.width, scL: sc.left, scR: sc.right, plusW: plus.width, plusR: plus.right };
     });
-    assert(headGeo.scW === 36 && headGeo.plusW === 36 && headGeo.scR <= headGeo.plusR - 36 && headGeo.plusR <= headGeo.headW - 10, `Grok two-circle header geometry: ${JSON.stringify(headGeo)}`);
+    assert(headGeo.scW === 32 && headGeo.plusW === 32 && Math.abs((headGeo.plusR - headGeo.plusW) - headGeo.scR - 8) <= 1.5 && headGeo.plusR <= headGeo.headW - 10, `Grok two-circle header geometry (32px circles, 8px gap): ${JSON.stringify(headGeo)}`);
     await page.click('[data-testid="sidebar-search-toggle-btn"]');
     await page.waitForSelector('[data-testid="quick-switch-input"]');
     await page.keyboard.press('Escape');

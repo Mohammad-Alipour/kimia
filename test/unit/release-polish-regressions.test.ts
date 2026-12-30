@@ -136,6 +136,24 @@ describe('Sidebar Compact Rail toggle policy and geometry CSS contract', () => {
     expect(mainSrc).toContain("accelerator: 'CmdOrCtrl+B', click: sendMenu('toggle-sidebar')");
     expect(storeSrc).toContain("e.key.toLowerCase() === 'b'");
   });
+
+  it('renders pinned bots as Grok-style avatar tiles (not duplicated rows) and unpinned agents in 54px rows without inline search bar', () => {
+    const sidebarSrc = fs.readFileSync(path.resolve('apps/desktop/src/renderer/components/MessengerSidebar.tsx'), 'utf8');
+    expect(sidebarSrc).toContain('kb-pinned-grid');
+    expect(sidebarSrc).toContain('kb-pin-tile');
+    expect(sidebarSrc).toContain('kb-pin-tile-caption');
+    expect(sidebarSrc).toContain('kb-pinned-divider');
+    expect(sidebarSrc).toContain('kb-roster-rows');
+    expect(sidebarSrc).toContain('size={60}');
+    expect(sidebarSrc).toContain('size={36}');
+    expect(sidebarSrc).toContain('restList.map((it) => renderRosterItem(it))');
+    expect(sidebarSrc).toContain('pinnedList.map(renderPinnedTile)');
+    expect(sidebarSrc).not.toContain('data-testid="sidebar-search"');
+    expect(css).toContain('grid-template-columns'); // CSS loaded
+    expect(css).toContain('.kb-pin-tile-caption');
+    expect(css).toMatch(/\.kb-chat-entry\s*\{[^}]*height:\s*54px/);
+    expect(css).toMatch(/\.kb-window-head \.kb-window-circle-btn\s*\{[^}]*width:\s*32px/);
+  });
 });
 
 function srgb(c: number): number {

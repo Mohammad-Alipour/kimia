@@ -31,6 +31,7 @@ All screenshots below were captured directly from the **real installed packaged 
 - Pure-black dark chat with English assistant reply: `docs/media/chat-dark.png`
 - Light interface theme: `docs/media/chat-light.png`
 - Compact Icon Rail toggle (header Toggle Sidebar button, `⌘B` or **View → Toggle Sidebar** switches between full sidebar and the `88px` icon rail, always clear of macOS traffic lights): `docs/media/sidebar-rail.png`
+- Sidebar with Pinned Bots character tiles (60px avatars + name captions) and clean 54px Bot list rows: `docs/media/sidebar-pinned-tiles.png`
 - Agent Profile (clean tabs, Model/workspace/Access): `docs/media/agent-profile.png`
 - Plugins Discover and Installed (real marketplace icons and updates): `docs/media/plugins-discover.png` and `docs/media/plugins-installed-updates.png`
 - Appearance → App Icon (Dark / Light / System): `docs/media/app-icon-settings.png`
