@@ -77,7 +77,7 @@ export function BrowserView(): React.ReactElement {
       const t = await api('browserTabOpen', { projectId, url, activate: true });
       setActiveTabId(t.id);
     } catch (err) {
-      showToast(`Open tab failed: ${(err as Error).message}`);
+      showToast(bi(__lang, 'Open tab failed', 'باز کردن تب ناموفق بود') + ': ' + (err as Error).message);
     }
   };
 
@@ -87,7 +87,7 @@ export function BrowserView(): React.ReactElement {
       const t = await api('browserNavigate', { tabId: current.id, url: urlInput });
       setUrlInput(t.url);
     } catch (err) {
-      showToast(`Navigation failed: ${(err as Error).message}`);
+      showToast(bi(__lang, 'Navigation failed', 'ناوبری مرورگر ناموفق بود') + ': ' + (err as Error).message);
     }
   };
 
@@ -99,10 +99,10 @@ export function BrowserView(): React.ReactElement {
         .map((s, i) => `${i + 1}. ${s.action} ${s.selector ?? ''}${s.value ? ` = ${String(s.value).slice(0, 60)}` : ''}`)
         .join('\n')}\n\n\`\`\`json\n${JSON.stringify(recordedSteps, null, 2)}\n\`\`\`\n`;
       await api('skillWriteCustom', { name: skillName, description: skillDesc, body, approve: false });
-      showToast('Workflow saved as staged skill — review & approve in Skills & MCP before replay.');
+      showToast(bi(__lang, 'Workflow saved as staged skill — review and approve it in Plugins → Skills before replay.', 'گردش‌کار به‌عنوان پیش‌نویس مهارت ذخیره شد؛ پیش از اجرای مجدد آن را در بخش «پلاگین‌ها ← مهارت‌ها» بازبینی و تأیید کنید.'));
       setRecordedSteps(null);
     } catch (err) {
-      showToast(`Save skill failed: ${(err as Error).message}`);
+      showToast(bi(__lang, 'Save skill failed', 'ذخیرهٔ مهارت ناموفق بود') + ': ' + (err as Error).message);
     } finally {
       setSavingSkill(false);
     }
@@ -113,7 +113,7 @@ export function BrowserView(): React.ReactElement {
       <div style={{ padding: '48px 14px 8px', background: 'var(--surface)', borderBottom: '1px solid var(--border)', flexShrink: 0 }} className="titlebar-drag">
         <div className="row mb-8" style={{ gap: 6, overflowX: 'auto' }}>
           {tabs.map((t) => (
-            <div key={t.id} className={`chip ${current?.id === t.id ? 'selected' : ''}`} style={{ background: current?.id === t.id ? 'var(--selected)' : 'var(--surface-2)', cursor: 'pointer', maxWidth: 210 }} onClick={() => void api('browserTabActivate', { tabId: t.id })}>
+            <div key={t.id} className={`chip ${current?.id === t.id ? 'selected' : ''}`} style={{ background: current?.id === t.id ? 'var(--selected)' : 'var(--surface2)', cursor: 'pointer', maxWidth: 210 }} onClick={() => void api('browserTabActivate', { tabId: t.id })}>
               <span className="truncate">{t.title}</span>
               <button
                 className="icon-btn"
@@ -124,14 +124,14 @@ export function BrowserView(): React.ReactElement {
                   const remaining = await api('browserTabsList', { projectId });
                   if (remaining.length) await api('browserTabActivate', { tabId: remaining[remaining.length - 1].id });
                 }}
-                aria-label="Close tab"
+                aria-label={bi(__lang, 'Close tab', 'بستن تب')}
               >
                 <X size={11} />
               </button>
             </div>
           ))}
           <button className="btn btn-sm" disabled={!projectId} onClick={() => void openTab()} title={bi(__lang, 'Open new browser tab', 'باز کردن تب جدید مرورگر')} data-testid="browser-new-tab-btn">
-            <Plus size={13} /> Tab
+            <Plus size={13} /> {bi(__lang, 'Tab', 'تب')}
           </button>
         </div>
 
@@ -197,7 +197,7 @@ export function BrowserView(): React.ReactElement {
           )}
 
           <div style={{ position: 'relative' }}>
-            <button className="icon-btn" title="History" onClick={async () => { setHistoryItems(await api('browserHistoryList', { projectId, limit: 50 })); setShowHistory((v) => !v); }}>
+            <button className="icon-btn" title={bi(__lang, 'History', 'تاریخچه')} onClick={async () => { setHistoryItems(await api('browserHistoryList', { projectId, limit: 50 })); setShowHistory((v) => !v); }}>
               <History size={15} />
             </button>
             {showHistory && (
@@ -221,9 +221,9 @@ export function BrowserView(): React.ReactElement {
 
         {current && (
           <div className="row small mt-4">
-            <Badge tone={current.controller === 'agent' ? 'warn' : 'ok'}>{current.controller === 'agent' ? 'Agent lease active' : 'User controls tab'}</Badge>
+            <Badge tone={current.controller === 'agent' ? 'warn' : 'ok'}>{current.controller === 'agent' ? bi(__lang, 'Agent lease active', 'دسترسی ایجنت فعال است') : bi(__lang, 'User controls tab', 'کنترل دست کاربر است')}</Badge>
             <span className="muted">
-              Profile: {current.profileId} · Origin: {current.origin} · Sandbox: no preload, no Node, isolated storage
+              {bi(__lang, 'Profile', 'پروفایل')}: <span dir="ltr">{current.profileId}</span> · {bi(__lang, 'Origin', 'مبدأ')}: <span dir="ltr">{current.origin}</span> · {bi(__lang, 'Sandbox: no preload, no Node, isolated storage', 'ایزوله: بدون preload و Node، فضای ذخیره‌سازی مجزا')}
             </span>
           </div>
         )}
@@ -234,46 +234,46 @@ export function BrowserView(): React.ReactElement {
           <div className="empty-state" style={{ height: '100%' }}>
             <div style={{ fontWeight: 600, color: 'var(--text)' }}>{bi(__lang, 'No browser tabs open', 'تبی در مرورگر باز نیست')}</div>
             <p className="small muted" style={{ maxWidth: 480 }}>
-              Open a sandboxed Chromium tab. Pages cannot access Kimia IPC or your credentials. Give agents browser access only after enabling Browser scope on an agent and releasing a tab lease.
+              {bi(__lang, 'Open a sandboxed Chromium tab. Pages cannot access Kimia IPC or your credentials. Give agents browser access only after enabling Browser scope on an agent and releasing a tab lease.', 'یک تب Chromium ایزوله باز کنید. صفحه‌ها به IPC یا اطلاعات ورود Kimia دسترسی ندارند. دسترسی مرورگر برای ایجنت را فقط پس از فعال‌کردن محدودهٔ مرورگر روی ایجنت و آزادسازی اجازهٔ تب بدهید.')}
             </p>
             <button className="btn btn-primary" onClick={() => void openTab()} disabled={!projectId} data-testid="browser-open-first-tab">
-              Open browser tab
+              {bi(__lang, 'Open browser tab', 'باز کردن تب مرورگر')}
             </button>
           </div>
         )}
       </div>
 
       {screenshot && (
-        <Modal title="Browser screenshot" onClose={() => setScreenshot(null)} wide>
-          <img src={screenshot} alt="Browser screenshot" style={{ maxWidth: '100%', borderRadius: 8 }} />
+        <Modal title={bi(__lang, 'Browser screenshot', 'تصویر صفحهٔ مرورگر')} onClose={() => setScreenshot(null)} wide>
+          <img src={screenshot} alt={bi(__lang, 'Browser screenshot', 'تصویر صفحهٔ مرورگر')} style={{ maxWidth: '100%', borderRadius: 8 }} />
         </Modal>
       )}
 
       {recordedSteps && (
         <Modal
-          title={`Workflow draft (${recordedSteps.length} steps recorded)`}
+          title={bi(__lang, `Workflow draft (${recordedSteps.length} steps recorded)`, `پیش‌نویس گردش‌کار (${recordedSteps.length} گام ضبط‌شده)`) }
           onClose={() => setRecordedSteps(null)}
           wide
           footer={
             <>
               <button className="btn" onClick={() => setRecordedSteps(null)}>
-                Discard
+                {bi(__lang, 'Discard', 'انصراف')}
               </button>
               <button className="btn btn-primary" disabled={savingSkill || recordedSteps.length === 0} onClick={() => void saveRecordingAsSkill()}>
-                {savingSkill ? 'Saving…' : 'Save staged skill draft'}
+                {savingSkill ? bi(__lang, 'Saving…', 'در حال ذخیره…') : bi(__lang, 'Save staged skill draft', 'ذخیرهٔ پیش‌نویس مهارت')}
               </button>
             </>
           }
         >
           <p className="small muted">
-            Passwords, hidden fields, file inputs and checkboxes were never recorded. Review selectors and values below, then save as a staged skill. Replay requires approval.
+            {bi(__lang, 'Passwords, hidden fields, file inputs and checkboxes were never recorded. Review selectors and values below, then save as a staged skill. Replay requires approval.', 'رمزها، فیلدهای مخفی، ورودی‌های فایل و چک‌باکس‌ها هرگز ضبط نمی‌شوند. انتخابگرها و مقادیر زیر را بررسی کنید و سپس به‌عنوان پیش‌نویس مهارت ذخیره کنید. اجرای مجدد نیازمند تأیید است.')}
           </p>
           <pre className="pre-box" style={{ maxHeight: 260 }}>
             {JSON.stringify(recordedSteps, null, 2)}
           </pre>
           <div className="form-grid mt-8">
             <input className="input" value={skillName} onChange={(e) => setSkillName(e.target.value)} placeholder={bi(__lang, 'Skill name', 'نام اسکیل')} />
-            <input className="input" value={skillDesc} onChange={(e) => setSkillDesc(e.target.value)} placeholder="Description" />
+            <input className="input" value={skillDesc} onChange={(e) => setSkillDesc(e.target.value)} placeholder={bi(__lang, 'Description', 'توضیح')} />
           </div>
         </Modal>
       )}

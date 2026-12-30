@@ -8,11 +8,12 @@ import { api, fmtTime } from '../api.js';
 import { Markdown, Modal, StatusBadge, ConfirmModal } from './common.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { RunErrorBanner } from './RunErrorBanner.js';
+import { FloatingMenu } from './MenuOverlay.js';
 import { FileCard } from './FileCard.js';
 import { FilePreviewView } from './FilePreviewView.js';
 import { ToolRunCard, RunStatusChip } from './ToolRunCard.js';
 import { isStructuredContent } from '../code-highlight.js';
-import { bi } from '../i18n.js';
+import { bi , localizeSystemNotice } from '../i18n.js';
 import { presentRunError } from '../run-error-presentation.js';
 import { BotAvatar } from './BotAvatar.js';
 import { GitWorktreePanel } from './Inspector.js';
@@ -70,6 +71,9 @@ export function ChatView(): React.ReactElement {
   const composingRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const plusBtnRef = useRef<HTMLButtonElement>(null);
+  const modelBtnRef = useRef<HTMLButtonElement>(null);
   const [voiceSnap, setVoiceSnap] = useState<VoiceSnapshot>({ phase: 'idle', mode: 'dictate', sessionText: '', level: 0, error: null, cancelled: false });
   const voiceSessionRef = useRef<{ active: boolean; baseText: string }>({ active: false, baseText: '' });
   const showToastRef = useRef(showToast);
@@ -272,7 +276,7 @@ export function ChatView(): React.ReactElement {
     } catch (err) {
       setText(prevText);
       setAttachments(prevAtt);
-      const msg = (err as Error).message || 'Send failed';
+      const msg = (err as Error).message || (lang === 'fa' ? 'ارسال پیام ناموفق بود' : 'Send failed');
       setComposerErr(msg.replace(/sessionId[:=]\s*\S+/gi, '').replace(/fake-sess-[a-z0-9-]+/gi, '').slice(0, 300));
       showToast(msg.replace(/sessionId[:=]\s*\S+/gi, '[session]').slice(0, 160));
     }
@@ -434,13 +438,11 @@ export function ChatView(): React.ReactElement {
         </button>
       )}
       <div style={{ position: 'relative' }}>
-        <button className={`kb-icon-btn ${moreMenuOpen ? 'active' : ''}`} onClick={() => setMoreMenuOpen((v) => !v)} aria-label={t('conversationActions')} data-testid="chat-more-btn">
+        <button ref={moreBtnRef} className={`kb-icon-btn ${moreMenuOpen ? 'active' : ''}`} onClick={() => setMoreMenuOpen((v) => !v)} aria-haspopup="menu" aria-expanded={moreMenuOpen} aria-label={t('conversationActions')} data-testid="chat-more-btn">
           <MoreHorizontal size={18} />
         </button>
         {moreMenuOpen && (
-          <>
-            <div className="kb-pop-backdrop" onClick={() => setMoreMenuOpen(false)} />
-            <div className="kb-menu-pop right" role="menu">
+          <FloatingMenu anchorRef={moreBtnRef} placement="bottom" align="end" className="kb-menu-pop" onClose={() => setMoreMenuOpen(false)} style={{ minWidth: 240 }}>
               <button role="menuitem" onClick={() => { setPanel('profile'); setProfileTab('Overview'); setMoreMenuOpen(false); }}><PanelRightClose size={14} /> {isGroup ? t('groupDetailsItem') : t('botProfileItem')}</button>
               <button role="menuitem" onClick={async () => { await api('conversationUpdate', { conversationId: conversation.id, patch: { pinned: !conversation.pinned } }); await refreshProjectData(); setMoreMenuOpen(false); }}>
                 <Pin size={14} /> {conversation.pinned ? t('unpinConversation') : t('pinConversation')}
@@ -457,8 +459,7 @@ export function ChatView(): React.ReactElement {
               <div className="kb-menu-sep" />
               <button role="menuitem" onClick={() => { setArchiveConfirm(true); setMoreMenuOpen(false); }}><Archive size={14} /> {t('archiveConversationItem')}</button>
               {isGroup && <button role="menuitem" className="danger" onClick={() => { setDeleteConvOpen(true); setMoreMenuOpen(false); }}><Trash2 size={14} /> {t('deleteGroupConvItem')}</button>}
-            </div>
-          </>
+          </FloatingMenu>
         )}
       </div>
     </div>
@@ -469,13 +470,11 @@ export function ChatView(): React.ReactElement {
 
   const plusControl = (
     <div style={{ position: 'relative', flexShrink: 0 }}>
-      <button type="button" className="kb-plus-circle" onClick={() => setPlusMenuOpen((v) => !v)} aria-label={t('attachFileItem')} data-testid="composer-plus-btn">
+      <button ref={plusBtnRef} type="button" className="kb-plus-circle" onClick={() => setPlusMenuOpen((v) => !v)} aria-haspopup="menu" aria-expanded={plusMenuOpen} aria-label={t('attachFileItem')} data-testid="composer-plus-btn">
         <Plus size={17} />
       </button>
       {plusMenuOpen && (
-        <>
-          <div className="kb-pop-backdrop" onClick={() => setPlusMenuOpen(false)} />
-          <div className="kb-plus-menu" role="menu" data-testid="composer-plus-menu">
+        <FloatingMenu anchorRef={plusBtnRef} placement="top" className="kb-plus-menu" onClose={() => setPlusMenuOpen(false)} testId="composer-plus-menu" autoFocus={false} style={{ width: 272, maxWidth: 'calc(100vw - 16px)' }}>
             <button role="menuitem" onClick={() => void pickAttachments()} data-testid="attach-btn"><Paperclip size={15} /> {t('attachFileItem')}</button>
             <div className="kb-menu-sub-label"><AtSign size={13} /> {t('mentionBotLabel')}</div>
             <div className="kb-mention-grid">
@@ -488,8 +487,7 @@ export function ChatView(): React.ReactElement {
               <input type="checkbox" checked={sendAsTask} onChange={(e) => setSendAsTask(e.target.checked)} />
               <span className="fill">{t('sendAsTrackedTask')}</span>
             </label>
-          </div>
-        </>
+        </FloatingMenu>
       )}
     </div>
   );
@@ -536,13 +534,11 @@ export function ChatView(): React.ReactElement {
         <div className="kb-head-right">
           {conversation && (
             <div style={{ position: 'relative' }}>
-              <button className={`kb-icon-btn ${modelMenuOpen ? 'active' : ''}`} onClick={() => setModelMenuOpen((v) => !v)} aria-label={t('modelAndModeAria')} title={t('modelAndModeTitle')} data-testid="model-menu-btn" style={{ fontSize: 11 }}>
+              <button ref={modelBtnRef} className={`kb-icon-btn ${modelMenuOpen ? 'active' : ''}`} onClick={() => setModelMenuOpen((v) => !v)} aria-haspopup="dialog" aria-expanded={modelMenuOpen} aria-label={t('modelAndModeAria')} title={t('modelAndModeTitle')} data-testid="model-menu-btn" style={{ fontSize: 11 }}>
                 <ModeGlyph />
               </button>
               {modelMenuOpen && (
-                <>
-                  <div className="kb-pop-backdrop" onClick={() => setModelMenuOpen(false)} />
-                  <div className="kb-model-pop" role="dialog" aria-label={t('modelAndModeDialog')}>
+                <FloatingMenu anchorRef={modelBtnRef} placement="bottom" align="end" role="dialog" autoFocus={false} className="kb-model-pop" label={t('modelAndModeDialog')} onClose={() => setModelMenuOpen(false)}>
                     <ModelSelect cfgId="model" label={t('labelModel')} snapshot={snapshot} engineModels={engineStatus?.availableModels ?? []} conversationId={conversation.id} onUpdated={async () => setSnapshot(await api('sessionConfigSnapshot', { conversationId: conversation.id }))} />
                     <ModelSelect cfgId="thinking" label={t('labelThinking')} snapshot={snapshot} engineThinking={engineStatus?.availableThinking ?? []} conversationId={conversation.id} onUpdated={async () => setSnapshot(await api('sessionConfigSnapshot', { conversationId: conversation.id }))} />
                     <div className="kb-model-row">
@@ -552,8 +548,7 @@ export function ChatView(): React.ReactElement {
                         <option value="plan">{t('planModeOpt')}</option>
                       </select>
                     </div>
-                  </div>
-                </>
+                </FloatingMenu>
               )}
             </div>
           )}
@@ -802,7 +797,7 @@ export function ChatView(): React.ReactElement {
       )}
       {delegateOpen && conversation && isGroup && <DelegateModal conversation={conversation} agents={agents} onClose={() => setDelegateOpen(false)} />}
       {gitOpen && (
-        <Modal title="Git & isolated worktrees" onClose={() => setGitOpen(false)} wide testId="git-modal">
+        <Modal title={lang === 'fa' ? 'Git و worktreeهای ایزوله' : 'Git & isolated worktrees'} onClose={() => setGitOpen(false)} wide testId="git-modal">
           <GitWorktreePanel />
         </Modal>
       )}
@@ -922,7 +917,7 @@ function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTa
   onOpenArtifact: (id: string) => void | Promise<void>;
   onOpenTask: (taskId: string) => void;
 }): React.ReactElement {
-  const { t, showToast } = useApp();
+  const { t, lang, showToast } = useApp();
   if (m.kind === 'notice') {
     const runErr = presentRunError(m.content, m.metadata);
     if (runErr) return <RunErrorBanner err={runErr} conversationId={m.conversationId} />;
@@ -930,7 +925,7 @@ function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTa
       const txt = m.metadata.mode === 'new' ? t('sessionRecoveryNewNotice') : m.metadata.mode === 'resume' ? t('sessionRecoveryResumeNotice') : t('sessionRecoveryNoIdNotice');
       return <div className="kb-notice-line" data-testid="message-notice" dir="auto">{txt}</div>;
     }
-    return <div className="kb-notice-line" data-testid="message-notice" dir="auto">{m.content}</div>;
+    return <div className="kb-notice-line" data-testid="message-notice" dir="auto">{localizeSystemNotice(m.content, m.metadata, lang)}</div>;
   }
   if (m.kind === 'task_receipt') {
     const st = String(m.metadata?.status ?? '');

@@ -9,6 +9,7 @@ import { Modal, ConfirmModal } from './common.js';
 import { BotAvatar } from './BotAvatar.js';
 import { bi } from '../i18n.js';
 import { useApp, type ViewKey } from '../store.js';
+import { FloatingMenu } from './MenuOverlay.js';
 import { SETTINGS_SECTION_IDS, settingsSectionLabel, type SettingsSection } from '../settings-sections.js';
 import { te } from '../locales-extra.js';
 import { useUpdateState } from '../useUpdates.js';
@@ -63,6 +64,8 @@ export function MessengerSidebar(): React.ReactElement {
   const [workspaceSubmenu, setWorkspaceSubmenu] = useState(false);
   const [settingsFilter, setSettingsFilter] = useState('');
   const accountRef = useRef<HTMLDivElement>(null);
+  const newTopBtnRef = useRef<HTMLButtonElement>(null);
+  const accountMenuBtnRef = useRef<HTMLButtonElement>(null);
 
   const hiddenIds: string[] = projectId ? (hiddenMap[projectId] ?? []) : [];
 
@@ -84,17 +87,7 @@ export function MessengerSidebar(): React.ReactElement {
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('kb:internal-menu', onMenu); };
   }, [setAgentModal]);
 
-  useEffect(() => {
-    if (!accountOpen && !newMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (accountRef.current && !accountRef.current.contains(e.target as Node)) {
-        setAccountOpen(false);
-        setWorkspaceSubmenu(false);
-      }
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, [accountOpen, newMenuOpen]);
+
 
   const { items, hiddenItems } = useMemo(() => {
     const list: RosterItem[] = [];
@@ -180,10 +173,10 @@ export function MessengerSidebar(): React.ReactElement {
         <button
           type="button"
           className={`kb-entry-quick-btn ${it.pinned ? 'pinned' : ''}`}
-          aria-label={it.pinned ? 'Unpin agent' : 'Pin agent'}
+          aria-label={it.pinned ? t('unpinAction') : t('pinAction')}
           data-testid="quick-pin-btn"
           data-pinned={it.pinned ? 'true' : 'false'}
-          title={it.pinned ? 'Unpin' : 'Pin'}
+          title={it.pinned ? t('unpinAction') : t('pinAction')}
           onClick={(e) => { e.stopPropagation(); void togglePin(it); }}
         >
           <Pin size={12} />
@@ -293,21 +286,18 @@ export function MessengerSidebar(): React.ReactElement {
           <Search size={18} />
         </button>
         <div style={{ position: 'relative', WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-          <button className="kb-window-circle-btn" onClick={() => setNewMenuOpen((v) => !v)} aria-label={t('newBotOrGroup')} title={t('newBotOrGroup')} data-testid="new-agent-btn">
+          <button ref={newTopBtnRef} className="kb-window-circle-btn" onClick={() => setNewMenuOpen((v) => !v)} aria-haspopup="menu" aria-expanded={newMenuOpen} aria-label={t('newBotOrGroup')} title={t('newBotOrGroup')} data-testid="new-agent-btn">
             <Plus size={20} />
           </button>
           {newMenuOpen && (
-            <>
-              <div className="kb-pop-backdrop" onClick={() => setNewMenuOpen(false)} />
-              <div className="kb-menu-pop" role="menu" style={{ left: 'auto', right: 0, minWidth: 200 }}>
-                <button role="menuitem" onClick={() => { setNewMenuOpen(false); setAgentModal({ open: true, agent: null }); }} data-testid="create-bot-menu-btn">
-                  <BotAvatar size={20} seed="new" showPresence={false} /> <span className="fill">{t('newBot')}</span>
-                </button>
-                <button role="menuitem" onClick={() => { setNewMenuOpen(false); setGroupModal({}); }} data-testid="create-group-menu-btn">
-                  <Users size={15} /> <span className="fill">{t('newGroupChat')}</span>
-                </button>
-              </div>
-            </>
+            <FloatingMenu anchorRef={newTopBtnRef} placement="bottom" align="end" className="kb-menu-pop" onClose={() => setNewMenuOpen(false)} style={{ minWidth: 200 }}>
+              <button role="menuitem" onClick={() => { setNewMenuOpen(false); setAgentModal({ open: true, agent: null }); }} data-testid="create-bot-menu-btn">
+                <BotAvatar size={20} seed="new" showPresence={false} /> <span className="fill">{t('newBot')}</span>
+              </button>
+              <button role="menuitem" onClick={() => { setNewMenuOpen(false); setGroupModal({}); }} data-testid="create-group-menu-btn">
+                <Users size={15} /> <span className="fill">{t('newGroupChat')}</span>
+              </button>
+            </FloatingMenu>
           )}
         </div>
       </div>
@@ -422,7 +412,7 @@ export function MessengerSidebar(): React.ReactElement {
         {activeView !== 'settings' ? (
           <>
             <div className="kb-account-anchor">
-            <button className="kb-account" onClick={() => setAccountOpen((v) => !v)} aria-expanded={accountOpen} data-testid="account-menu-btn">
+            <button ref={accountMenuBtnRef} className="kb-account" onClick={() => setAccountOpen((v) => !v)} aria-haspopup="menu" aria-expanded={accountOpen} data-testid="account-menu-btn">
               <span className="kb-user-avatar">{(workspaceLabel || 'K').slice(0, 2).toUpperCase()}</span>
               <span className="kb-col fill">
                 <b className="ellipsis">{workspaceLabel}</b>
@@ -431,7 +421,7 @@ export function MessengerSidebar(): React.ReactElement {
             </button>
 
             {accountOpen && (
-              <div className="kb-account-menu" role="menu" data-testid="account-menu">
+              <FloatingMenu anchorRef={accountMenuBtnRef} placement="top" matchAnchorWidth onClose={() => { setAccountOpen(false); setWorkspaceSubmenu(false); }} className="kb-account-menu" testId="account-menu" autoFocus={false}>
                 <button role="menuitem" onClick={() => setWorkspaceSubmenu((v) => !v)} data-testid="switch-workspace-menu-item">
                   <Layers3 size={15} /> <span className="fill">{t('switchWorkspace')}</span> <ChevronRight size={13} />
                 </button>
@@ -466,7 +456,7 @@ export function MessengerSidebar(): React.ReactElement {
                     <ShieldAlert size={15} /> <span className="fill red">{t('emergencyStopMenu')}</span>
                   </button>
                 )}
-              </div>
+              </FloatingMenu>
             )}
             </div>
           </>
@@ -479,9 +469,7 @@ export function MessengerSidebar(): React.ReactElement {
       </div>
 
       {contextMenu && (
-        <>
-          <div className="kb-pop-backdrop" onClick={() => setContextMenu(null)} onContextMenu={(e) => { e.preventDefault(); setContextMenu(null); }} />
-          <div className="kb-context-menu" role="menu" style={{ left: Math.min(contextMenu.x, window.innerWidth - 230), top: Math.min(contextMenu.y, window.innerHeight - 340) }} data-testid="roster-context-menu">
+        <FloatingMenu point={{ x: contextMenu.x, y: contextMenu.y }} className="kb-context-menu" onClose={() => setContextMenu(null)} testId="roster-context-menu">
             <button role="menuitem" onClick={() => void chooseItem(contextMenu.item)}><ChevronRight size={14} /> {t('openChat')}</button>
             <button role="menuitem" onClick={async () => {
               if (contextMenu.item.kind === 'bot') await api('agentUpdate', { agentId: contextMenu.item.agent.id, patch: { pinned: !contextMenu.item.pinned } });
@@ -509,8 +497,7 @@ export function MessengerSidebar(): React.ReactElement {
             ) : (
               <button role="menuitem" className="danger" onClick={async () => { await api('conversationUpdate', { conversationId: contextMenu.item.kind === 'group' ? contextMenu.item.conv.id : '', patch: { archived: true } }); await refreshProjectData(); if (activeConversationId === (contextMenu.item.kind === 'group' ? contextMenu.item.conv.id : contextMenu.item.conversationId) && agents[0]) void openDirectWithAgent(agents[0].id); setContextMenu(null); }}><EyeOff size={14} /> {t('archiveGroupMenu')}</button>
             )}
-          </div>
-        </>
+        </FloatingMenu>
       )}
 
       {groupModal && <GroupModal initialMembers={groupModal.preselectAgentId ? [groupModal.preselectAgentId] : []} onClose={() => setGroupModal(null)} />}
@@ -650,7 +637,6 @@ function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
   const [groupOpen, setGroupOpen] = useState(false);
   const newBtnRef = useRef<HTMLButtonElement>(null);
   const accBtnRef = useRef<HTMLButtonElement>(null);
-  const [newPos, setNewPos] = useState<{ left: number; top: number }>({ left: 76, top: 200 });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -705,8 +691,6 @@ function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
           type="button"
           className={`kb-rail-icon-btn ${railNewOpen ? 'active' : ''}`}
           onClick={() => {
-            const r = newBtnRef.current?.getBoundingClientRect();
-            if (r) setNewPos({ left: r.right + 8, top: Math.max(70, Math.min(r.top - 10, window.innerHeight - 140)) });
             setRailNewOpen((v) => !v);
             setRailAccOpen(false);
           }}
@@ -750,30 +734,24 @@ function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
             <span className="kb-user-avatar">{((app.project?.name || 'K').slice(0, 2)).toUpperCase()}</span>
           </button>
           {railAccOpen && (
-            <>
-              <div className="kb-pop-backdrop" onClick={() => setRailAccOpen(false)} />
-              <div className="kb-account-menu kb-rail-menu" role="menu" data-testid="account-menu">
-                <button role="menuitem" onClick={() => { setRailAccOpen(false); app.openSettings(); }} data-testid="open-settings-item"><Settings2 size={15} /> <span className="fill">{t('settings')}</span> <kbd className="menu-kbd mono">⌘,</kbd></button>
-                <button role="menuitem" onClick={() => { setRailAccOpen(false); app.navigate('tasks'); }} data-testid="nav-tasks"><ListChecks size={15} /> <span className="fill">{t('tasksShort')}</span></button>
-                <button role="menuitem" onClick={() => { setRailAccOpen(false); app.navigate('memory'); }} data-testid="nav-memory"><Database size={15} /> <span className="fill">{t('memoryShort')}</span></button>
-              </div>
-            </>
+            <FloatingMenu anchorRef={accBtnRef} placement="right" className="kb-account-menu kb-rail-menu" onClose={() => setRailAccOpen(false)} testId="account-menu" style={{ width: 248, minWidth: 248 }} autoFocus={false}>
+              <button role="menuitem" onClick={() => { setRailAccOpen(false); app.openSettings(); }} data-testid="open-settings-item"><Settings2 size={15} /> <span className="fill">{t('settings')}</span> <kbd className="menu-kbd mono">⌘,</kbd></button>
+              <button role="menuitem" onClick={() => { setRailAccOpen(false); app.navigate('tasks'); }} data-testid="nav-tasks"><ListChecks size={15} /> <span className="fill">{t('tasksShort')}</span></button>
+              <button role="menuitem" onClick={() => { setRailAccOpen(false); app.navigate('memory'); }} data-testid="nav-memory"><Database size={15} /> <span className="fill">{t('memoryShort')}</span></button>
+            </FloatingMenu>
           )}
         </div>
       </div>
 
       {railNewOpen && (
-        <>
-          <div className="kb-pop-backdrop" onClick={() => setRailNewOpen(false)} />
-          <div className="kb-menu-pop" role="menu" style={{ position: 'fixed', left: newPos.left, top: newPos.top, minWidth: 200, zIndex: 80 }}>
-            <button role="menuitem" onClick={() => { setRailNewOpen(false); app.setAgentModal({ open: true, agent: null }); }} data-testid="create-bot-menu-btn">
-              <BotAvatar size={20} seed="new" showPresence={false} /> <span className="fill">{t('newBot')}</span>
-            </button>
-            <button role="menuitem" onClick={() => { setRailNewOpen(false); setGroupOpen(true); }} data-testid="create-group-menu-btn">
-              <Users size={15} /> <span className="fill">{t('newGroupChat')}</span>
-            </button>
-          </div>
-        </>
+        <FloatingMenu anchorRef={newBtnRef} placement="right" className="kb-menu-pop" onClose={() => setRailNewOpen(false)} style={{ minWidth: 210 }}>
+          <button role="menuitem" onClick={() => { setRailNewOpen(false); app.setAgentModal({ open: true, agent: null }); }} data-testid="create-bot-menu-btn">
+            <BotAvatar size={20} seed="new" showPresence={false} /> <span className="fill">{t('newBot')}</span>
+          </button>
+          <button role="menuitem" onClick={() => { setRailNewOpen(false); setGroupOpen(true); }} data-testid="create-group-menu-btn">
+            <Users size={15} /> <span className="fill">{t('newGroupChat')}</span>
+          </button>
+        </FloatingMenu>
       )}
       {groupOpen && <GroupModal initialMembers={[]} onClose={() => setGroupOpen(false)} />}
     </div>

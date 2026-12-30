@@ -29,6 +29,38 @@ export interface KimiPluginManagerOptions {
 
 const DEFAULT_IDLE_MS = 180_000;
 
+/**
+ * Sanitizes an SVG icon before embedding as a data: URL. Strips scripts, stylesheets, foreign objects,
+ * event handlers, javascript: URLs and external resource references (only local #ids and data:image/ allowed).
+ */
+export function sanitizePluginSvg(raw: string): string | null {
+  if (raw.length > 512 * 1024) return null;
+  let s = raw.replace(/^﻿/, '').replace(/<\?xml[\s\S]*?\?>/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<!DOCTYPE[\s\S]*?>/gi, '').trim();
+  if (!/<svg\b/i.test(s)) return null;
+  s = s
+    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<(foreignObject|iframe|object|embed|audio|video)\b[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(style|link)\b[^>]*(?:>[\s\S]*?<\/style\s*>|\/\s*>|>)/gi, '');
+  // Remove any on* event handler attributes
+  s = s.replace(/\son[a-zA-Z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/g, '');
+  // Remove javascript: or vbscript: URLs anywhere in attribute values
+  s = s.replace(/\s([a-zA-Z:-]+)\s*=\s*(["'])\s*(?:javascript|vbscript):[\s\S]*?\2/gi, '');
+  // Strip external href / xlink:href / src attributes (allow #local ids and inline data:image/)
+  s = s.replace(/\s(href|xlink:href|src)\s*=\s*("([^"]*)"|'([^']*)')/gi, (_full, attr: string, _q: string, dq: string, sq: string) => {
+    const val = (dq ?? sq ?? '').trim();
+    if (val.startsWith('#') || /^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,/i.test(val)) return ` ${attr}="${val}"`;
+    return '';
+  });
+  // Strip CSS style attributes containing url( references to external URLs
+  s = s.replace(/\sstyle\s*=\s*("[^"]*url\s*\([^)]*\)[^"]*"|'[^']*url\s*\([^)]*\)[^']*')/gi, (full) => {
+    const hasExternal = /url\s*\(\s*['"]?\s*(?!#)[a-z]+:/i.test(full);
+    return hasExternal ? '' : full;
+  });
+  s = s.trim();
+  if (!/^<svg\b/i.test(s) || !/<\/svg>\s*$/i.test(s)) return null;
+  return s;
+}
+
 export class KimiPluginManager {
   private child: ChildProcess | null = null;
   private baseUrl: string | null = null;
@@ -39,8 +71,9 @@ export class KimiPluginManager {
   private readonly fetchImpl: typeof fetch;
   private readonly startupTimeoutMs: number;
   private marketCache: { at: number; entries: PluginMarketplaceEntry[] } | null = null;
-  private readonly rawMarket = new Map<string, { version?: string; sha256sum?: string; source?: string }>();
+  private readonly rawMarket = new Map<string, { version?: string; sha256sum?: string; source?: string; catalogId?: string; iconUrl?: string | null }>();
   private readonly pluginRoots = new Map<string, string>();
+  private readonly catalogIconById = new Map<string, string | null>();
   private readonly iconCache = new Map<string, { dataUrl: string | null; at: number }>();
   private disposed = false;
 
@@ -290,11 +323,31 @@ export class KimiPluginManager {
       version: mapped.version ?? undefined,
       sha256sum: mapped.sha256sum ?? undefined,
       source: mapped.source || undefined,
+      catalogId: mapped.id,
+      iconUrl: mapped.iconUrl,
     });
+    this.catalogIconById.set(mapped.id, mapped.iconUrl);
     return mapped;
   }
 
+  private marketEntryForIds(...ids: Array<string | null | undefined>): { iconUrl: string | null } | undefined {
+    const entries = this.marketCache?.entries ?? [];
+    for (const id of ids) {
+      if (!id) continue;
+      const found = entries.find((e) => e.id === id);
+      if (found) return { iconUrl: found.iconUrl };
+    }
+    return undefined;
+  }
+
   private mapInstalled(raw: Record<string, unknown>): InstalledPlugin {
+    const catalogId = raw.catalog_id != null ? String(raw.catalog_id) : null;
+    const id = String(raw.id || '');
+    const mktIcon = this.marketEntryForIds(catalogId, id)?.iconUrl
+      ?? (catalogId ? this.catalogIconById.get(catalogId) : null)
+      ?? this.catalogIconById.get(id)
+      ?? null;
+    if (catalogId) this.catalogIconById.set(id, mktIcon);
     return InstalledPluginSchema.parse({
       id: String(raw.id || ''),
       displayName: String(raw.display_name || raw.id || ''),
@@ -311,9 +364,10 @@ export class KimiPluginManager {
       commandCount: Number(raw.command_count ?? 0),
       hasErrors: Boolean(raw.has_errors),
       origin: String(raw.origin || ''),
-      catalogId: raw.catalog_id != null ? String(raw.catalog_id) : null,
+      catalogId,
       installedAt: raw.installed_at != null ? String(raw.installed_at) : null,
       originalSource: raw.original_source != null ? String(raw.original_source) : null,
+      iconUrl: mktIcon,
     });
   }
 
@@ -326,9 +380,13 @@ export class KimiPluginManager {
   }
 
   async listInstalled(): Promise<InstalledPlugin[]> {
+    if (!this.marketCache) {
+      // Warm catalog metadata in the background so installed plugins get official iconUrl and update versions
+      // without blocking the Installed tab on a slow or offline marketplace endpoint.
+      void this.listMarketplace(false).catch(() => undefined);
+    }
     const data = await this.http<{ plugins?: Array<Record<string, unknown>> }>('GET', '/plugins');
-    const plugins = (data.plugins ?? []).map((p) => this.mapInstalled(p));
-    return plugins;
+    return (data.plugins ?? []).map((p) => this.mapInstalled(p));
   }
 
   private readManifestExtras(root: string | null): { author: string | null; homepage: string | null; license: string | null } {
@@ -385,6 +443,8 @@ export class KimiPluginManager {
     const raw = await this.http<Record<string, unknown>>('GET', `/plugins/${encodeURIComponent(id)}`);
     const root = typeof raw.root === 'string' ? raw.root : null;
     if (root) this.pluginRoots.set(String(raw.id || id), root);
+    const realCatalogId = raw.catalog_id != null ? String(raw.catalog_id) : null;
+    const infoIconUrl = this.marketEntryForIds(realCatalogId, String(raw.id || ''), id)?.iconUrl ?? null;
     const { skills, mcpServers } = this.mapCapabilityLists(raw);
     const diagnostics = Array.isArray(raw.diagnostics)
       ? raw.diagnostics.map((d) => {
@@ -402,7 +462,7 @@ export class KimiPluginManager {
       enabled: typeof raw.enabled === 'boolean' ? raw.enabled : null,
       state: String(raw.state || ''),
       source: raw.original_source != null ? String(raw.original_source) : null,
-      iconUrl: null,
+      iconUrl: infoIconUrl,
       skills,
       mcpServers,
       hookCount: typeof raw.hook_count === 'number' ? raw.hook_count : Number(raw.hook_count ?? 0),
@@ -498,39 +558,56 @@ export class KimiPluginManager {
     if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
     if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
     if (buf.length >= 4 && buf.toString('ascii', 0, 4) === 'GIF8') return 'image/gif';
+    const head = buf.subarray(0, Math.min(buf.length, 4096)).toString('utf8').replace(/^﻿/, '').trimStart();
+    if (head.startsWith('<svg') || (head.startsWith('<?xml') && /<svg\b/i.test(head))) return 'image/svg+xml';
     return null;
+  }
+
+  private toIconDataUrl(buf: Buffer): string | null {
+    const mime = this.detectImage(buf);
+    if (!mime) return null;
+    if (mime === 'image/svg+xml') {
+      const clean = sanitizePluginSvg(buf.toString('utf8'));
+      if (!clean) return null;
+      return `data:image/svg+xml;base64,${Buffer.from(clean, 'utf8').toString('base64')}`;
+    }
+    return `data:${mime};base64,${buf.toString('base64')}`;
+  }
+
+  private cacheIcon(key: string, dataUrl: string | null): { dataUrl: string | null } {
+    if (this.iconCache.size > 120) this.iconCache.clear();
+    this.iconCache.set(key, { dataUrl, at: Date.now() });
+    return { dataUrl };
+  }
+
+  private isIconCacheFresh(at: number, dataUrl: string | null): boolean {
+    return Date.now() - at < (dataUrl ? 30 * 60_000 : 60_000);
   }
 
   async getIcon(input: { pluginId?: string; iconUrl?: string }): Promise<{ dataUrl: string | null }> {
     if (input.iconUrl) {
       const key = `url:${input.iconUrl}`;
       const cached = this.iconCache.get(key);
-      if (cached && Date.now() - cached.at < 30 * 60_000) return { dataUrl: cached.dataUrl };
+      if (cached && this.isIconCacheFresh(cached.at, cached.dataUrl)) return { dataUrl: cached.dataUrl };
       try {
         const u = new URL(input.iconUrl);
-        if (u.protocol !== 'https:') return { dataUrl: null };
+        if (u.protocol !== 'https:') return this.cacheIcon(key, null);
         const res = await this.fetchImpl(u.toString(), { signal: AbortSignal.timeout(10_000), redirect: 'follow' });
-        if (!res.ok) return { dataUrl: null };
+        if (!res.ok) return this.cacheIcon(key, null);
         const len = Number(res.headers.get('content-length') || 0);
-        if (len > 512 * 1024) return { dataUrl: null };
+        if (len > 512 * 1024) return this.cacheIcon(key, null);
         const ab = await res.arrayBuffer();
-        if (ab.byteLength > 512 * 1024 || ab.byteLength === 0) return { dataUrl: null };
-        const buf = Buffer.from(ab);
-        const mime = this.detectImage(buf);
-        if (!mime) return { dataUrl: null };
-        const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
-        if (this.iconCache.size > 120) this.iconCache.clear();
-        this.iconCache.set(key, { dataUrl, at: Date.now() });
-        return { dataUrl };
+        if (ab.byteLength > 512 * 1024 || ab.byteLength === 0) return this.cacheIcon(key, null);
+        return this.cacheIcon(key, this.toIconDataUrl(Buffer.from(ab)));
       } catch {
-        return { dataUrl: null };
+        return this.cacheIcon(key, null);
       }
     }
 
     if (input.pluginId) {
       const key = `local:${input.pluginId}`;
       const cached = this.iconCache.get(key);
-      if (cached && Date.now() - cached.at < 60_000) return { dataUrl: cached.dataUrl };
+      if (cached && this.isIconCacheFresh(cached.at, cached.dataUrl)) return { dataUrl: cached.dataUrl };
       let root = this.pluginRoots.get(input.pluginId) || null;
       if (!root) {
         try {
@@ -540,28 +617,32 @@ export class KimiPluginManager {
             this.pluginRoots.set(input.pluginId, root);
           }
         } catch {
-          return { dataUrl: null };
+          root = null;
         }
       }
-      if (!root) return { dataUrl: null };
-      try {
-        const realRoot = fs.realpathSync(root);
-        for (const candidate of ['icon.png', 'icon.jpg', 'icon.webp']) {
-          const p = path.resolve(realRoot, candidate);
-          if (!p.startsWith(realRoot + path.sep) || !fs.existsSync(p)) continue;
-          const st = fs.statSync(p);
-          if (!st.isFile() || st.size > 256 * 1024) continue;
-          const buf = fs.readFileSync(p);
-          const mime = this.detectImage(buf);
-          if (!mime) continue;
-          const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
-          if (this.iconCache.size > 120) this.iconCache.clear();
-          this.iconCache.set(key, { dataUrl, at: Date.now() });
-          return { dataUrl };
-        }
-      } catch {
-        return { dataUrl: null };
+      if (root) {
+        try {
+          const realRoot = fs.realpathSync(root);
+          for (const candidate of ['icon.png', 'icon.jpg', 'icon.webp', 'icon.svg']) {
+            const p = path.resolve(realRoot, candidate);
+            if (!p.startsWith(realRoot + path.sep) || !fs.existsSync(p)) continue;
+            const st = fs.statSync(p);
+            if (!st.isFile() || st.size > 512 * 1024) continue;
+            const dataUrl = this.toIconDataUrl(fs.readFileSync(p));
+            if (dataUrl) return this.cacheIcon(key, dataUrl);
+          }
+        } catch { /* fall back to catalog icon URL below */ }
       }
+      // Official marketplace icon_url fallback when the installed package has no local icon file
+      const catalogUrl = this.catalogIconById.get(input.pluginId) ?? null;
+      if (catalogUrl) {
+        const res = await this.getIcon({ iconUrl: catalogUrl });
+        if (res.dataUrl) {
+          this.iconCache.set(key, { dataUrl: res.dataUrl, at: Date.now() });
+          return res;
+        }
+      }
+      return this.cacheIcon(key, null);
     }
     return { dataUrl: null };
   }

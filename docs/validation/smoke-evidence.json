@@ -1,13 +1,13 @@
 {
-  "startedAt": "2026-12-27T12:51:43.562Z",
-  "finishedAt": "2026-12-27T12:52:29.373Z",
+  "startedAt": "2026-12-30T09:07:25.387Z",
+  "finishedAt": "2026-12-30T09:08:13.444Z",
   "arch": "arm64",
   "osRelease": "27.2.0",
   "macosVersion": "27.2.1",
   "nodeVersion": "v26.15.1",
   "sdkVersion": "1.9.0",
   "cli": {
-    "path": "/Users/example-dev/.kimi-code/bin/kimi",
+    "path": "/Users/mohammadalipour/.kimi-code/bin/kimi",
     "version": "2.11.0",
     "archLabel": "Mach-O 64-bit executable arm64"
   },
@@ -17,18 +17,18 @@
     {
       "id": "ENG-01.cli-version-arch",
       "state": "PASS",
-      "detail": "Kimi CLI 2.11.0 at /Users/example-dev/.kimi-code/bin/kimi (Mach-O 64-bit executable arm64)",
+      "detail": "Kimi CLI 2.11.0 at /Users/mohammadalipour/.kimi-code/bin/kimi (Mach-O 64-bit executable arm64)",
       "data": {
         "version": "2.11.0",
         "arch": "Mach-O 64-bit executable arm64",
         "doctorExit": 0,
-        "doctorSummary": "Kimi doctor\n\nOK config.toml  /Users/example-dev/.kimi-code/config.toml\nSKIP tui.toml     /Users/example-dev/.kimi-code/tui.toml\n  File does not exist; built-in defaults will apply.\n\nAll checked config files are valid.\n"
+        "doctorSummary": "Kimi doctor\n\nOK config.toml  /Users/mohammadalipour/.kimi-code/config.toml\nSKIP tui.toml     /Users/mohammadalipour/.kimi-code/tui.toml\n  File does not exist; built-in defaults will apply.\n\nAll checked config files are valid.\n"
       }
     },
     {
       "id": "ACP.negotiation",
       "state": "PASS",
-      "durationMs": 311,
+      "durationMs": 331,
       "detail": "protocolVersion=1, agent=Kimi Code CLI@2.11.0",
       "data": {
         "protocolVersion": 1,
@@ -71,7 +71,7 @@
     {
       "id": "ENG-03.session-config-negotiated",
       "state": "PASS",
-      "durationMs": 1293,
+      "durationMs": 1242,
       "detail": "mode=default, configIds=model,thinking,mode",
       "data": {
         "sessionIdObserved": true,
@@ -127,7 +127,7 @@
     {
       "id": "ENG-04.real-prompt-and-stream",
       "state": "PASS",
-      "durationMs": 6501,
+      "durationMs": 8733,
       "detail": "stopReason=end_turn, chunks=1, contains4242=true",
       "data": {
         "updateKinds": [
@@ -143,13 +143,13 @@
     {
       "id": "ENG-05.multi-turn-context",
       "state": "PASS",
-      "durationMs": 1759,
+      "durationMs": 2263,
       "detail": "stopReason=end_turn, responseExcerpt=\"8484\""
     },
     {
       "id": "SEC-01.permission-reject-write",
       "state": "PASS",
-      "durationMs": 4726,
+      "durationMs": 4451,
       "detail": "permission requested=true, fileUnchanged=true, stop=end_turn",
       "data": {
         "sawPermissionRequest": true,
@@ -174,7 +174,7 @@
             }
           ],
           "locations": [
-            "/var/folders/9b/7b2mm64n3k9dwb5rxbcf1sbr0000gn/T/kimi-bot-smoke-DirfuV/permission-target.txt"
+            "/var/folders/9b/7b2mm64n3k9dwb5rxbcf1sbr0000gn/T/kimi-bot-smoke-8UEWPo/permission-target.txt"
           ]
         }
       }
@@ -182,7 +182,7 @@
     {
       "id": "SEC-01.permission-allow-once-write",
       "state": "PASS",
-      "durationMs": 4013,
+      "durationMs": 5374,
       "detail": "permissionRequested=true, fileExists=true, exactContent=true, stop=end_turn",
       "data": {
         "contentMatch": true,
@@ -211,8 +211,8 @@
     {
       "id": "ENG-05.cancel-and-recover",
       "state": "PASS",
-      "durationMs": 5483,
-      "detail": "cancelStopReason=cancelled, cancelLatencyMs=12, postCancelPrompt=end_turn"
+      "durationMs": 10326,
+      "detail": "cancelStopReason=cancelled, cancelLatencyMs=9, postCancelPrompt=end_turn"
     },
     {
       "id": "ACP.process-clean-shutdown",
@@ -222,7 +222,7 @@
     {
       "id": "ENG-05.resume-after-process-restart",
       "state": "PASS",
-      "durationMs": 9290,
+      "durationMs": 5057,
       "detail": "resume configOptions=3, recall4242=true, excerpt=\"4242\""
     },
     {
@@ -233,7 +233,7 @@
     {
       "id": "AGT-06.two-session-concurrency",
       "state": "PASS",
-      "durationMs": 10575,
+      "durationMs": 8349,
       "detail": "A=11 (end_turn), B=22 (end_turn), temporalOverlap=true",
       "data": {
         "aOk": true,

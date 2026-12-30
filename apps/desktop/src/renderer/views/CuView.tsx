@@ -44,7 +44,7 @@ export function CuView(): React.ReactElement {
       showToast(`CU ${action}: ${r.message}`);
       if (action === 'screenshot' && r.dataUrl) {
         setShotData(r.dataUrl);
-        showToast('Window screenshot captured and frame anchored. Click on the image to pick a target point.');
+        showToast(bi(__lang, 'Window screenshot captured and frame anchored. Click on the image to pick a target point.', 'تصویر پنجره گرفته و کادر لنگر گرفت. روی تصویر کلیک کنید تا نقطهٔ هدف انتخاب شود.'));
       }
       await load();
     } catch (err) {
@@ -58,11 +58,11 @@ export function CuView(): React.ReactElement {
       <div className="view-header">
         <div>
           <strong style={{ fontSize: 16 }}>{bi(__lang, 'Computer Use (opt-in)', 'کنترل بومی رایانه (با فعال\u200cسازی اختیاری)')}</strong>
-          <div className="small muted">Off by default. Uses macOS Accessibility & Screen Recording permissions knowingly. Never bypasses TCC.</div>
+          <div className="small muted">{bi(__lang, 'Off by default. Uses macOS Accessibility & Screen Recording permissions knowingly. Never bypasses TCC.', 'به‌صورت پیش‌فرض خاموش است. با اطلاع شما از مجوزهای دسترسی‌پذیری و ضبط صفحهٔ macOS استفاده می‌کند و هرگز سیستم مجوزها (TCC) را دور نمی‌زند.')}</div>
         </div>
         {status?.lease ? (
           <button className="btn btn-danger btn-sm" onClick={async () => { await api('cuStopLease'); await load(); }} data-testid="cu-stop-lease-btn">
-            <Square size={12} /> Release lease
+            <Square size={12} /> {bi(__lang, 'Release lease', 'پایان دسترسی')}
           </button>
         ) : null}
       </div>
@@ -86,7 +86,7 @@ export function CuView(): React.ReactElement {
               <div className="card-title">
                 <ShieldCheck size={15} /> Accessibility permission
               </div>
-              <div className="small muted mt-4">Status: {status ? (status.accessibility ? 'Granted' : 'Not granted') : 'Checking…'} (helper: {status?.helperAvailable ? 'built' : 'missing'})</div>
+              <div className="small muted mt-4">{bi(__lang, 'Status:', 'وضعیت:')} {status ? (status.accessibility ? bi(__lang, 'Granted', 'مجاز') : bi(__lang, 'Not granted', 'مجاز نیست')) : bi(__lang, 'Checking…', 'در حال بررسی…')} ({bi(__lang, 'helper', 'ابزار کمکی')}: {status?.helperAvailable ? bi(__lang, 'built', 'آماده') : bi(__lang, 'missing', 'موجود نیست')})</div>
               <div className="row mt-8">
                 <button className="btn btn-sm" onClick={async () => { await api('cuRequestAccess', { kind: 'accessibility' }); await load(); }}>
                   Request macOS prompt
@@ -100,7 +100,7 @@ export function CuView(): React.ReactElement {
               <div className="card-title">
                 <Camera size={15} /> Screen Recording permission
               </div>
-              <div className="small muted mt-4">Status: {status ? (status.screenRecording ? 'Granted' : 'Not granted') : 'Checking…'}</div>
+              <div className="small muted mt-4">{bi(__lang, 'Status:', 'وضعیت:')} {status ? (status.screenRecording ? bi(__lang, 'Granted', 'مجاز') : bi(__lang, 'Not granted', 'مجاز نیست')) : bi(__lang, 'Checking…', 'در حال بررسی…')}</div>
               <div className="row mt-8">
                 <button className="btn btn-sm" onClick={async () => { await api('cuRequestAccess', { kind: 'screen' }); await load(); }}>
                   Request macOS prompt

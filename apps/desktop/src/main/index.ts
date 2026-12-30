@@ -11,6 +11,8 @@ import { createElectronSecretCipher, prepareSecretStorageKey } from './secrets.j
 import { DockIconController } from './app-icon.js';
 import { AppUpdateManager } from './updater.js';
 import { KimiPluginManager } from './kimi-plugins.js';
+import { shouldHideWindowOnClose, shouldKeepRunningOnWindowAllClosed } from './lifecycle-policy.js';
+import { quitDialogContent, systemNotificationTitle, toNativeUiLang, trayMenuLabels } from './native-i18n.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..', '..');
@@ -40,6 +42,10 @@ if (/^boot-marker-\d+\.json$/.test(updateBootMarkerName)) {
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let trayToolTipValue = 'Kimia';
+let mainWindowReady = false;
+let windowCreating: Promise<BrowserWindow> | null = null;
+const pendingMenuActions: string[] = [];
 let orch: Orchestrator | null = null;
 let browser: BrowserWorkspace | null = null;
 let isQuittingExplicitly = false;
@@ -74,17 +80,42 @@ function sendToRenderer(channel: string, ...args: unknown[]): void {
 }
 
 function showMainWindow(): void {
-  if (!mainWindow) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (!orch) return;
+    void ensureMainWindow()
+      .then((w) => { if (w.isMinimized()) w.restore(); w.show(); w.focus(); })
+      .catch(() => undefined);
+    return;
+  }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
 }
 
+async function ensureMainWindow(): Promise<BrowserWindow> {
+  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+  if (windowCreating) return windowCreating;
+  windowCreating = (async () => {
+    const win = await createWindow();
+    await win.loadFile(path.join(appRoot, 'dist', 'renderer', 'index.html'));
+    return win;
+  })().finally(() => { windowCreating = null; });
+  return windowCreating;
+}
+
+function dispatchMenuAction(action: string): void {
+  showMainWindow();
+  if (mainWindowReady && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('kb:menu', action);
+  } else {
+    pendingMenuActions.push(action);
+  }
+}
+
 function buildAppMenu(): void {
   const L = nativeMenuLabels();
   const sendMenu = (action: string) => () => {
-    showMainWindow();
-    sendToRenderer('kb:menu', action);
+    dispatchMenuAction(action);
   };
   const template: Electron.MenuItemConstructorOptions[] = [
     {
@@ -116,13 +147,7 @@ function buildAppMenu(): void {
           label: L.closeWindow,
           accelerator: 'CmdOrCtrl+W',
           click: () => {
-            if (mainWindow) {
-              if (keepAliveInBackground || (orch?.settingsGet().backgroundModeEnabled && !isQuittingExplicitly)) {
-                mainWindow.hide();
-              } else {
-                mainWindow.close();
-              }
-            }
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
           },
         },
       ],
@@ -183,7 +208,7 @@ function buildAppMenu(): void {
 }
 
 let trayRefreshTimer: NodeJS.Timeout | null = null;
-let trayMenuLabels: string[] = [];
+let trayTopLabels: string[] = [];
 
 function scheduleTrayUpdate(): void {
   if (trayRefreshTimer) return;
@@ -196,7 +221,8 @@ function scheduleTrayUpdate(): void {
 function updateTray(): void {
   if (!orch) return;
   const settings = orch.settingsGet();
-  const shouldShow = Boolean(settings.trayEnabled || settings.backgroundModeEnabled);
+  const lang = toNativeUiLang(settings.language);
+  const shouldShow = Boolean(settings.trayEnabled || settings.backgroundModeEnabled || keepAliveInBackground);
   if (shouldShow && !tray) {
     const p = iconPath('trayTemplate.png');
     const img = p ? nativeImage.createFromPath(p) : nativeImage.createEmpty();
@@ -210,7 +236,9 @@ function updateTray(): void {
   if (tray) {
     const activeJobs = orch.turnEngine.activeJobSummaries();
     const pending = orch.store.listApprovals({ status: 'pending' }).length;
-    tray.setToolTip(`Kimia — ${activeJobs.length} active run(s), ${pending} pending approval(s)`);
+    const L = trayMenuLabels(lang, { active: activeJobs.length, running: activeJobs.length, pending });
+    trayToolTipValue = L.tooltip;
+    tray.setToolTip(L.tooltip);
 
     const agentMenuItems: Electron.MenuItemConstructorOptions[] = [];
     const seenAgents = new Set<string>();
@@ -218,9 +246,10 @@ function updateTray(): void {
       if (seenAgents.has(j.agentId)) continue;
       seenAgents.add(j.agentId);
       const ag = orch.store.getAgent(j.agentId);
+      const fallbackName = lang === 'fa' ? 'ایجنت' : 'Agent';
       agentMenuItems.push({
-        label: `${ag?.name ?? 'Agent'} — running`,
-        click: () => { showMainWindow(); sendToRenderer('kb:menu', `open-conv:${j.conversationId}`); },
+        label: `${ag?.name ?? fallbackName} — ${L.runningSuffix}`,
+        click: () => { dispatchMenuAction(`open-conv:${j.conversationId}`); },
       });
     }
 
@@ -229,34 +258,33 @@ function updateTray(): void {
           const ag = orch!.store.getAgent(j.agentId);
           const secs = Math.max(1, Math.round((Date.now() - Date.parse(j.startedAt)) / 1000));
           return {
-            label: `${ag?.name ?? 'Run'} · ${secs}s`,
-            click: () => { showMainWindow(); sendToRenderer('kb:menu', `open-conv:${j.conversationId}`); },
+            label: `${ag?.name ?? 'Kimia'} · ${secs}s`,
+            click: () => { dispatchMenuAction(`open-conv:${j.conversationId}`); },
           };
         })
-      : [{ label: 'No running tasks', enabled: false }];
+      : [{ label: L.runningTasksEmpty, enabled: false }];
 
     const menu = Menu.buildFromTemplate([
-      { label: 'Open Kimia', click: () => showMainWindow() },
+      { label: L.open, click: () => showMainWindow() },
       { type: 'separator' },
-      { label: `Active agents (${activeJobs.length})`, submenu: agentMenuItems.length ? agentMenuItems : [{ label: 'No active agents', enabled: false }] },
-      { label: `Running tasks (${activeJobs.length})`, submenu: taskMenuItems },
-      { label: pending > 0 ? `Pending approvals (${pending})` : 'Pending approvals', click: sendMenuOpenApprovals },
+      { label: L.activeAgents, submenu: agentMenuItems.length ? agentMenuItems : [{ label: L.activeAgentsEmpty, enabled: false }] },
+      { label: L.runningTasks, submenu: taskMenuItems },
+      { label: L.pendingApprovals, click: sendMenuOpenApprovals },
       { type: 'separator' },
-      { label: 'New Agent', click: () => { showMainWindow(); sendToRenderer('kb:menu', 'new-bot'); } },
-      { label: 'Settings', click: () => { showMainWindow(); sendToRenderer('kb:menu', 'open-settings'); } },
-      { label: 'Check for updates', click: () => { void updater?.check(true).catch(() => undefined); } },
+      { label: L.newAgent, click: () => { dispatchMenuAction('new-bot'); } },
+      { label: L.settings, click: () => { dispatchMenuAction('open-settings'); } },
+      { label: L.checkUpdates, click: () => { dispatchMenuAction('open-updates'); void updater?.check(true).catch(() => undefined); } },
       { type: 'separator' },
-      { label: 'Emergency Stop All Agent Work', click: () => void orch?.securityEmergencyStop({ reason: 'Tray emergency stop' }) },
-      { label: 'Quit Kimia', click: () => void handleQuitRequest(true) },
+      { label: L.emergencyStop, click: () => void orch?.securityEmergencyStop({ reason: 'Tray emergency stop' }) },
+      { label: L.quit, click: () => void handleQuitRequest(true) },
     ]);
     tray.setContextMenu(menu);
-    trayMenuLabels = menu.items.map((it) => it.label).filter((l) => Boolean(l));
+    trayTopLabels = menu.items.map((it) => it.label).filter((l) => Boolean(l));
   }
 }
 
 function sendMenuOpenApprovals(): void {
-  showMainWindow();
-  sendToRenderer('kb:menu', 'nav-approvals');
+  dispatchMenuAction('nav-approvals');
 }
 
 async function handleQuitRequest(forceQuit = false): Promise<void> {
@@ -268,37 +296,22 @@ async function handleQuitRequest(forceQuit = false): Promise<void> {
   const hasActive = orch.hasActiveWork();
   const settings = orch.settingsGet();
 
-  if (hasActive && settings.backgroundModeEnabled && !forceQuit) {
-    keepAliveInBackground = true;
-    isQuittingExplicitly = false;
-    if (mainWindow) mainWindow.hide();
-    updateTray();
-    return;
-  }
-
   if (hasActive || forceQuit) {
-    const res = await dialog.showMessageBox(mainWindow!, {
-      type: 'warning',
-      title: 'Quit Kimia?',
-      message: hasActive ? 'Agent runs are currently active.' : 'Quit Kimia?',
-      detail: hasActive
-        ? 'Quit and stop tasks interrupts in-flight Kimi turns. External side effects already completed cannot be undone. Or keep running in the background while this Mac is awake.'
-        : 'Active background runs will stop if you quit.',
-      buttons: settings.backgroundModeEnabled && !forceQuit ? ['Keep Running in Background', 'Quit and Stop Tasks', 'Cancel'] : ['Quit and Stop Tasks', 'Cancel'],
-      defaultId: 0,
-      cancelId: settings.backgroundModeEnabled && !forceQuit ? 2 : 1,
+    const opts = quitDialogContent(toNativeUiLang(settings.language), {
+      hasActive,
+      backgroundModeEnabled: settings.backgroundModeEnabled,
+      forceQuit,
     });
-    if (settings.backgroundModeEnabled && !forceQuit) {
-      if (res.response === 0) {
-        keepAliveInBackground = true;
-        if (mainWindow) mainWindow.hide();
-        updateTray();
-        return;
-      }
-      if (res.response !== 1) return;
-    } else {
-      if (res.response !== 0) return;
+    const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null;
+    const res = parent ? await dialog.showMessageBox(parent, opts) : await dialog.showMessageBox(opts);
+    if (opts.keepRunningIndex !== null && res.response === opts.keepRunningIndex) {
+      keepAliveInBackground = true;
+      isQuittingExplicitly = false;
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+      updateTray();
+      return;
     }
+    if (res.response !== opts.quitIndex) return;
   }
 
   keepAliveInBackground = false;
@@ -308,8 +321,13 @@ async function handleQuitRequest(forceQuit = false): Promise<void> {
 
 async function cleanupAndQuit(): Promise<void> {
   if (trayRefreshTimer) { clearTimeout(trayRefreshTimer); trayRefreshTimer = null; }
+  if (tray) {
+    try { tray.destroy(); } catch { /* best effort */ }
+    tray = null;
+  }
   updater?.dispose();
   voice?.dispose();
+  pluginManager?.dispose();
   iconCtl?.stop();
   try {
     browser?.disposeAll();
@@ -352,22 +370,45 @@ async function createWindow(): Promise<BrowserWindow> {
     }
   });
 
+  browser?.disposeAll();
   browser = new BrowserWorkspace(mainWindow, orch.store, orch.appDataDir, (input) => {
     orch?.turnEngine.emitStream(input);
   });
   orch.setBrowserBridge(browser);
   browser.setSafetyHooks({ isEmergencyStopped: () => Boolean(orch!.store.getKv('security.emergencyStopped', false)) });
 
-  mainWindow.on('close', (event) => {
-    if (!isQuittingExplicitly) {
-      if (keepAliveInBackground || (orch?.settingsGet().backgroundModeEnabled && !mainWindow!.isDestroyed())) {
-        event.preventDefault();
-        mainWindow?.hide();
-      } else if (orch?.hasActiveWork()) {
-        event.preventDefault();
-        void handleQuitRequest();
+  mainWindow.webContents.on('did-finish-load', () => {
+    mainWindowReady = true;
+    setTimeout(() => {
+      while (pendingMenuActions.length) {
+        const action = pendingMenuActions.shift()!;
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('kb:menu', action);
       }
+    }, 120);
+  });
+
+  const winRef = mainWindow;
+  winRef.on('close', (event) => {
+    if (isQuittingExplicitly) return;
+    const s = orch?.settingsGet();
+    const opts = {
+      isQuittingExplicitly,
+      keepAliveInBackground,
+      backgroundModeEnabled: Boolean(s?.backgroundModeEnabled),
+      trayEnabled: Boolean(s?.trayEnabled),
+      hasActiveWork: Boolean(orch?.hasActiveWork()),
+    };
+    if (shouldHideWindowOnClose(opts)) {
+      event.preventDefault();
+      winRef.hide();
+    } else if (opts.hasActiveWork) {
+      event.preventDefault();
+      void handleQuitRequest();
     }
+  });
+  winRef.on('closed', () => {
+    mainWindowReady = false;
+    if (mainWindow === winRef) mainWindow = null;
   });
 
   return mainWindow;
@@ -380,10 +421,15 @@ if (!gotLock) {
   app.on('second-instance', () => showMainWindow());
 
   app.on('before-quit', (event) => {
-    if (!isQuittingExplicitly && orch?.hasActiveWork()) {
+    if (isQuittingExplicitly) return;
+    if (orch?.hasActiveWork()) {
       event.preventDefault();
       void handleQuitRequest();
+      return;
     }
+    // Native macOS quit (Dock Quit, Cmd+Q, system logout, app.quit()) must allow window close events to complete.
+    isQuittingExplicitly = true;
+    keepAliveInBackground = false;
   });
 
   void app.whenReady().then(async () => {
@@ -411,7 +457,7 @@ if (!gotLock) {
       if (kind === 'approval' && !settings.notifyOnApproval) return;
       if (kind === 'complete' && !settings.notifyOnTaskComplete) return;
       if (Notification.isSupported()) {
-        const n = new Notification({ title, body: body.slice(0, 200) });
+        const n = new Notification({ title: systemNotificationTitle(title, kind, toNativeUiLang(settings.language)), body: body.slice(0, 200) });
         n.on('click', () => {
           showMainWindow();
           if (kind === 'approval') sendToRenderer('kb:menu', 'nav-approvals');
@@ -456,9 +502,9 @@ if (!gotLock) {
       updater,
       plugins: pluginManager,
       refreshMenu: () => buildAppMenu(),
-      getTrayStatus: () => ({ visible: Boolean(tray && !tray.isDestroyed()), itemLabels: trayMenuLabels }),
+      getTrayStatus: () => ({ visible: Boolean(tray && !tray.isDestroyed()), itemLabels: trayTopLabels, tooltip: trayToolTipValue }),
       onSettingsApplied: (updated) => {
-        keepAliveInBackground = Boolean(updated.backgroundModeEnabled);
+        keepAliveInBackground = Boolean(updated.backgroundModeEnabled || keepAliveInBackground);
         updateTray();
       },
       onRequestQuitMode: (mode) => {
@@ -505,7 +551,14 @@ if (!gotLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (!keepAliveInBackground && !isQuittingExplicitly) {
+    const s = orch?.settingsGet();
+    const keep = shouldKeepRunningOnWindowAllClosed({
+      isQuittingExplicitly,
+      keepAliveInBackground,
+      backgroundModeEnabled: Boolean(s?.backgroundModeEnabled),
+      trayEnabled: Boolean(s?.trayEnabled),
+    });
+    if (!keep && !isQuittingExplicitly) {
       void handleQuitRequest(true).catch(() => app.exit(0));
     }
   });

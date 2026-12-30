@@ -50,6 +50,8 @@ export const en = {
   statusInstalling: 'Installing update…',
   statusError: 'Update needs attention',
   btnCheckUpdates: 'Check for Updates',
+  manualDownloadOnlyNote: 'In-place guided install is available only for the signed/verified packaged DMG build. This copy is running from an unpacked/development bundle — download and install the DMG from GitHub Releases manually.',
+  snoozedVersionToast: 'Update banner hidden for this version. It stays available in Settings → Updates.',
   btnDownloadUpdate: 'Download Update',
   btnCancel: 'Cancel',
   btnRetry: 'Retry',
@@ -596,6 +598,8 @@ export const fa: Record<StringKey, string> = {
   statusInstalling: 'در حال نصب آپدیت…',
   statusError: 'خطا در به‌روزرسانی',
   btnCheckUpdates: 'بررسی نسخهٔ جدید',
+  manualDownloadOnlyNote: 'نصب خودکار در محل فقط برای بستهٔ DMG نصب‌شده و بسته‌بندی‌شده در دسترس است. این نسخه در محیط توسعه/بسته‌بندی‌نشده اجرا می‌شود؛ فایل DMG را دستی از GitHub Releases دانلود و نصب کنید.',
+  snoozedVersionToast: 'بنر به‌روزرسانی برای این نسخه مخفی شد و همچنان در بخش «تنظیمات ← به‌روزرسانی‌ها» در دسترس است.',
   btnDownloadUpdate: 'دانلود آپدیت',
   btnCancel: 'لغو دانلود',
   btnRetry: 'تلاش مجدد',
@@ -755,14 +759,14 @@ export const fa: Record<StringKey, string> = {
   downloadingPctPill: 'در حال دانلود {percent}٪',
   laterLabel: 'بعداً',
   filterRosterPlaceholder: 'فیلتر ایجنت‌ها یا گروه‌ها…',
-  voiceInputAction: 'Voice input',
-  voiceModeAction: 'Voice mode',
-  voiceListeningLabel: 'Listening…',
-  voiceStartingLabel: 'Starting microphone…',
-  voiceStoppingLabel: 'Finishing…',
-  voiceDoneBtn: 'Done',
-  voiceCancelBtn: 'Cancel',
-  voiceEmptyHint: 'Speak now',
+  voiceInputAction: 'ورودی صوتی',
+  voiceModeAction: 'حالت صوتی',
+  voiceListeningLabel: 'در حال گوش دادن…',
+  voiceStartingLabel: 'در حال روشن کردن میکروفون…',
+  voiceStoppingLabel: 'در حال پایان…',
+  voiceDoneBtn: 'پایان',
+  voiceCancelBtn: 'لغو',
+  voiceEmptyHint: 'صحبت کنید',
   toggleSidebarAction: 'باز یا بسته کردن نوار کناری',
   sidebarCollapsedLabel: 'باز کردن نوار کناری',
   sidebarExpandedLabel: 'جمع کردن نوار کناری',
@@ -916,15 +920,15 @@ export const fa: Record<StringKey, string> = {
   jumpToLatestBtn: 'رفتن به جدیدترین پیام',
   delegationFailedToast: 'واگذاری ناموفق بود: {msg}',
   openTaskDetailsShort: 'باز کردن تسک',
-  skillsTabLabel: 'اسکیل‌ها',
+  skillsTabLabel: 'مهارت‌ها',
   mcpServersTabLabel: 'سرورهای MCP',
   reviewSkillHashesNote: 'پیش از فعال‌سازی قابلیت‌های اجرایی، هش فایل‌ها و فهرست ابزارها را بازبینی کنید.',
-  filterSkillsPh: 'فیلتر اسکیل‌ها بر اساس نام یا توضیح…',
-  authorSkillBtn: 'ساخت اسکیل',
-  importSkillBtn: 'ورود اسکیل…',
+  filterSkillsPh: 'فیلتر مهارت‌ها بر اساس نام یا توضیح…',
+  authorSkillBtn: 'ساخت مهارت',
+  importSkillBtn: 'ورود مهارت…',
   importedStagingToast: '«{name}» وارد مرحلهٔ بازبینی شد — فایل‌ها را بررسی و سپس تأیید کنید',
-  noSkillsFoundTitle: 'اسکیلی یافت نشد',
-  noSkillsFoundBody: 'اسکیل‌ها از پوشه‌های ~/.kimi-code/skills، ~/.agents/skills و پوشهٔ پروژه کشف می‌شوند؛ اسکیل‌های آمادهٔ شما نیز اینجا فهرست می‌شوند.',
+  noSkillsFoundTitle: 'مهارتی یافت نشد',
+  noSkillsFoundBody: 'مهارت‌ها از پوشه‌های ~/.kimi-code/skills، ~/.agents/skills و پوشهٔ پروژه کشف می‌شوند؛ مهارت‌های آمادهٔ شما نیز اینجا فهرست می‌شوند.',
   enabledInProjectBadge: 'فعال در این پروژه',
   activeUserDirBadge: 'فعال در پوشهٔ کاربر',
   noDescriptionText: '(بدون توضیح)',
@@ -936,18 +940,18 @@ export const fa: Record<StringKey, string> = {
   disableForUsersBtn: 'غیرفعال برای همهٔ کاربران',
   enableForUserBtn: 'فعال برای کاربر',
   removeSkillBtn: 'حذف',
-  confirmRemoveSkill: 'اسکیل {name} از حافظهٔ برنامه و لینک‌های متعلق به آن حذف شود؟',
+  confirmRemoveSkill: 'مهارت {name} از حافظهٔ برنامه و لینک‌های متعلق به آن حذف شود؟',
   replayWorkflowBtn: 'اجرای مجدد گردش‌کار…',
   selectActiveProjectFirst: 'ابتدا یک پروژهٔ فعال انتخاب کنید',
   enabledInPathToast: 'فعال شد در {path}',
   disabledInPathToast: 'غیرفعال شد ({path})',
-  skillToggleFailedToast: 'تغییر وضعیت اسکیل ناموفق بود ({action}): {msg}',
-  skillMarkedApprovedToast: 'اسکیل به عنوان تأییدشده علامت خورد',
-  skillWrittenToast: 'اسکیل در کتابخانهٔ برنامه ذخیره شد',
-  promptNotWorkflowToast: 'این اسکیل یک دستورالعمل متنی است، نه گردش‌کار مرورگر ضبط‌شده.',
-  authorSkillModalTitle: 'ساخت اسکیل جدید',
-  writeSkillBtn: 'ذخیرهٔ اسکیل',
-  skillSlugPh: 'نام-اسکیل (حروف، اعداد، خط تیره)',
+  skillToggleFailedToast: 'تغییر وضعیت مهارت ناموفق بود ({action}): {msg}',
+  skillMarkedApprovedToast: 'مهارت به‌عنوان تأییدشده علامت خورد',
+  skillWrittenToast: 'مهارت در کتابخانهٔ برنامه ذخیره شد',
+  promptNotWorkflowToast: 'این مهارت یک دستورالعمل متنی است، نه گردش‌کار مرورگر ضبط‌شده.',
+  authorSkillModalTitle: 'ساخت مهارت جدید',
+  writeSkillBtn: 'ذخیرهٔ مهارت',
+  skillSlugPh: 'نام-مهارت (حروف، اعداد، خط تیره)',
   skillDescPh: 'توضیح کوتاه یک‌خطی و زمان استفاده از آن',
   skillBodyPh: 'دستورالعمل‌ها، چک‌لیست‌ها یا مراحل به فرمت Markdown…',
   markApprovedNowLabel: 'علامت‌گذاری به عنوان بازبینی و تأییدشده (در غیر این صورت در مرحلهٔ بازبینی می‌ماند)',
@@ -1105,29 +1109,135 @@ export function makeT(lang: LanguageCode): TranslateFn {
   return (key: StringKey, vars?: TranslateVars) => translate(lang, key, vars);
 }
 
-const STATUS_KEYS: Record<string, StringKey> = {
+const STATUS_KEYS: Record<string, string> = {
   pending: 'pendingLabel',
   running: 'runningLabel',
   in_progress: 'runningLabel',
   working: 'runningLabel',
   completed: 'completedLabel',
+  complete: 'completedLabel',
   done: 'doneLabel',
   failed: 'failedLabel',
   cancelled: 'cancelledLabel',
   canceled: 'cancelledLabel',
+  cancel_requested: 'cancelledLabel',
+  interrupted: 'statusInterruptedLabel',
   queued: 'queuedLabel',
   idle: 'botIdleLabel',
   needs_you: 'approvalNeededLabel',
   unavailable: 'unavailableLabel',
   'never-tested': 'neverTested',
+  'never tested': 'neverTested',
   connected: 'connectedLabel',
   disconnected: 'disconnectedLabel',
+  active: 'statusActiveLabel',
+  inactive: 'statusInactiveLabel',
+  disabled: 'statusDisabledLabel',
+  enabled: 'statusEnabledLabel',
+  ok: 'statusOkLabel',
+  unknown: 'statusUnknownLabel',
+  authenticated: 'statusAuthenticatedLabel',
+  unauthenticated: 'statusUnauthenticatedLabel',
+  'agent control': 'statusAgentControlLabel',
+  agent_control: 'statusAgentControlLabel',
+  your_control: 'statusYourControlLabel',
+  'your control': 'statusYourControlLabel',
+  paused: 'statusPausedLabel',
+  candidate: 'statusCandidateLabel',
+  confirmed: 'statusConfirmedLabel',
+  rejected: 'statusRejectedLabel',
+  staged: 'statusCandidateLabel',
+  approved: 'statusConfirmedLabel',
+  'needs review': 'statusNeedsReviewLabel',
+  needs_review: 'statusNeedsReviewLabel',
+  waiting_for_approval: 'approvalNeededLabel',
+  waiting_for_user: 'approvalNeededLabel',
+  waiting_for_dependency: 'statusQueuedDepLabel',
+  rate_limited: 'statusRateLimitedLabel',
+  none: 'statusNoneLabel',
+  built: 'statusBuiltLabel',
+  missing: 'statusMissingLabel',
+  granted: 'statusGrantedLabel',
+  'not granted': 'statusNotGrantedLabel',
+  next: 'statusNextLabel',
 };
 
-export function localizeStatus(status: string, lang: LanguageCode, englishLabel: string): string {
-  if (lang !== 'fa') return englishLabel;
-  const key = STATUS_KEYS[status.toLowerCase()];
-  return key ? translate('fa', key) : englishLabel;
+const STATUS_FA_FALLBACK: Record<string, string> = {
+  statusInterruptedLabel: 'متوقف‌شده',
+  statusActiveLabel: 'فعال',
+  statusInactiveLabel: 'غیرفعال',
+  statusDisabledLabel: 'غیرفعال',
+  statusEnabledLabel: 'فعال',
+  statusOkLabel: 'سالم',
+  statusUnknownLabel: 'نامشخص',
+  statusAuthenticatedLabel: 'احراز هویت‌شده',
+  statusUnauthenticatedLabel: 'بدون احراز هویت',
+  statusAgentControlLabel: 'کنترل ایجنت',
+  statusYourControlLabel: 'کنترل شما',
+  statusPausedLabel: 'متوقف',
+  statusCandidateLabel: 'در انتظار تأیید',
+  statusConfirmedLabel: 'تأییدشده',
+  statusRejectedLabel: 'ردشده',
+  statusNeedsReviewLabel: 'نیازمند بازبینی',
+  statusQueuedDepLabel: 'در انتظار وابستگی',
+  statusRateLimitedLabel: 'محدودیت نرخ',
+  statusNoneLabel: 'هیچ',
+  statusBuiltLabel: 'ساخته‌شده',
+  statusMissingLabel: 'موجود نیست',
+  statusGrantedLabel: 'مجاز',
+  statusNotGrantedLabel: 'مجاز نیست',
+  statusNextLabel: 'بعدی',
+};
+
+const ROLE_FA: Record<string, string> = {
+  'tech-lead': 'مسئول فنی',
+  backend: 'بک‌اند',
+  frontend: 'فرانت‌اند',
+  qa: 'کنترل کیفیت',
+  devops: 'دواپس',
+  general: 'عمومی',
+};
+
+export function localizeStatus(status: string, lang: LanguageCode, englishLabel?: string): string {
+  const base = englishLabel ?? statusLabelFor(status);
+  if (lang !== 'fa') return base;
+  const key = status.toLowerCase();
+  const dictKey = STATUS_KEYS[key];
+  if (dictKey) {
+    if (dictKey in en) return translate('fa', dictKey as StringKey);
+    if (STATUS_FA_FALLBACK[dictKey]) return STATUS_FA_FALLBACK[dictKey]!;
+  }
+  return base;
+}
+
+function statusLabelFor(status: string): string {
+  return status.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function localizeRole(role: string, lang: LanguageCode): string {
+  if (lang !== 'fa') return role;
+  return ROLE_FA[role] ?? role;
+}
+
+const SYSTEM_NOTICE_PATTERNS: Array<{ re: RegExp; fa: (m: RegExpMatchArray) => string }> = [
+  { re: /^Channel message saved\. Agents stay silent until @mentioned by name \(or delegated via Coordinator\)\.$/, fa: () => 'پیام کانال ذخیره شد. ایجنت‌ها خاموش می‌مانند مگر اینکه با @ و نام آن‌ها خطاب شوند (یا از طریق هماهنگ‌کننده به آن‌ها تفویض شود).' },
+  { re: /^Run cancelled before engine execution started\.$/, fa: () => 'درخواست اجرا پیش از آغاز اجرا در موتور لغو شد.' },
+  { re: /^Response stopped at model output limit \(max_tokens\)\. Ask to continue if needed\.$/, fa: () => 'پاسخ به حداکثر طول خروجی مدل (max_tokens) رسید و متوقف شد. در صورت نیاز درخواست ادامه کنید.' },
+  { re: /^Engine did not acknowledge cancel within 10s\. Session remains busy; use Recover session to restart engine\.$/, fa: () => 'موتور لغو درخواست را ظرف ۱۰ ثانیه تأیید نکرد. نشست همچنان مشغول است؛ از بازیابی نشست برای راه‌اندازی مجدد موتور استفاده کنید.' },
+  { re: /^Steering delivered: ([\s\S]*)$/, fa: (m) => `دستور هدایت تحویل شد: ${m[1]}` },
+  { re: /^Turn finished before steering; queued as next message\.$/, fa: () => 'اجرای نوبت پیش از تحویل دستور هدایت به پایان رسید؛ پیام به‌عنوان پیام بعدی در صف قرار گرفت.' },
+  { re: /^Routine exceeded maxRunMinutes \((\d+)\); run timed out$/, fa: (m) => `روتین از حداکثر زمان اجرای مجاز (${m[1]} دقیقه) فراتر رفت و اجرای آن به دلیل timeout متوقف شد.` },
+];
+
+/** Localizes static engine-generated system notice templates; model and user text pass through unchanged. */
+export function localizeSystemNotice(content: string, metadata: Record<string, unknown> | null | undefined, lang: LanguageCode): string {
+  if (lang !== 'fa' || !content) return content;
+  if (metadata?.type && ['run_error', 'session_recovery'].includes(String(metadata.type))) return content;
+  for (const p of SYSTEM_NOTICE_PATTERNS) {
+    const m = content.match(p.re);
+    if (m) return p.fa(m);
+  }
+  return content;
 }
 
 export function bi(lang: LanguageCode, enText: string, faText: string): string {

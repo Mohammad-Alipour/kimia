@@ -164,7 +164,7 @@ export function TerminalView(): React.ReactElement {
               <TerminalSquare size={12} />
               <span>{t.title}</span>
               {t.exited && <Badge tone="muted">exit {t.exitCode}</Badge>}
-              <button className="icon-btn" style={{ width: 18, height: 18 }} onClick={(e) => { e.stopPropagation(); void closeTerm(t.id); }} aria-label="Close terminal">
+              <button className="icon-btn" style={{ width: 18, height: 18 }} onClick={(e) => { e.stopPropagation(); void closeTerm(t.id); }} aria-label={__lang === 'fa' ? 'بستن ترمینال' : 'Close terminal'}>
                 <Trash2 size={11} />
               </button>
             </div>

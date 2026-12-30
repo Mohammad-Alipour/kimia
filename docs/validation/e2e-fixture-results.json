@@ -1,10 +1,10 @@
 {
   "mode": "fixture ACP subprocess (FakeKimiForTests) + real Electron UI + real PTY + real MCP server + real sandboxed browser view",
-  "passed": 31,
+  "passed": 46,
   "failed": 0,
   "results": [
     {
-      "name": "01 Onboarding, pure-black dark default theme and fixture engine auto-detect",
+      "name": "01 Onboarding, Grok #121212 dark default theme and fixture engine auto-detect",
       "state": "PASS",
       "detail": ""
     },
@@ -149,12 +149,87 @@
       "detail": ""
     },
     {
-      "name": "30 Persian language and full RTL layout with Dark and Light themes (minimum 1024px width without overflow) plus English LTR restoration",
+      "name": "30 Language switching: English default, instant Persian UI with left sidebar & RTL labels, native menus English, persistence",
       "state": "PASS",
       "detail": ""
     },
     {
-      "name": "31 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session",
+      "name": "31 Sidebar compact rail (88px), global Cmd+K palette vs filter input roles, resize and persistence",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "32 Persian content RTL right-aligned in English & Persian UI (bubbles, composer, code LTR non-overlap, Vazirmatn)",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "33 Modal keyboard focus trap, message copy action and reduced-motion setting",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "34 Settings live inside the main left sidebar (10 real sections incl. Language, search filter, no inner tabs, New Agent design preserved)",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "35 Standalone Plugins page: official-server-backed Discover, filters, pinned install, toggle, details, error & remove, Skills/MCP tabs",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "36 Plugins page in Persian UI localizes all chrome and keeps Persian plugin descriptions RTL with zero overflow",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "37 Pure-black #000000 dark tokens, neutral user bubbles, fixed AI left edge and sidebar header geometry",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "38 Composer pixel-perfect Grok geometry, right-button state machine, real voice IPC flow, multiline & responsive width",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "39 K-2 stale Unknown sessionId: RunErrorBanner recovery, no raw session ID, local history kept, no auto tool replay",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "40 File preview line numbers & close, real clipboard image paste, @ mention keyboard nav, Markdown preview and ⌘Enter preference",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "41 Four combos (English/Persian × Dark/Light) & 3 sizes geometry, Tray status icon live menu & native menus",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "42 Agent Profile tabs have zero overflow/clipping across 4 language/theme combos, 3 widths and all 5 tabs",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "43 Plugins real-catalog behaviors: distinct brand fallback icons, Installed update flow and Persian details badges",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "44 Context menus & popovers geometry, opaque surface, keyboard focus/Escape and placement across all 4 combos & 2 sizes",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "45 macOS Tray real close/activate lifecycle, Persian Tray menu, and Updater operational gating with verified GitHub-style signed feed",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Zero renderer page errors / unhandled exceptions across entire redesigned E2E session",
       "state": "PASS",
       "detail": ""
     }

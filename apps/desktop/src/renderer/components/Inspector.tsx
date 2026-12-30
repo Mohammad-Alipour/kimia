@@ -66,7 +66,7 @@ function ChangesTab(): React.ReactElement {
         const d = await api('repoDiff', { repoId: targetRepo, worktreeId: selectedWt || undefined });
         setDiffData(d);
       } catch (err) {
-        showToast(`Diff failed: ${(err as Error).message}`);
+        showToast(bi(__lang, 'Diff failed', 'دریافت تغییرات ناموفق بود') + ': ' + (err as Error).message);
       } finally {
         setLoading(false);
       }
@@ -78,7 +78,7 @@ function ChangesTab(): React.ReactElement {
   }, [project?.id, repoId, selectedWt]);
 
   if (!project) return <EmptyState title={bi(__lang, 'Select a workspace', 'یک فضای کاری انتخاب کنید')} />;
-  if (project.repos.length === 0) return <EmptyState title={bi(__lang, 'No repositories', 'مخزنی وجود ندارد')} body="Add a repository folder in project settings." />;
+  if (project.repos.length === 0) return <EmptyState title={bi(__lang, 'No repositories', 'مخزنی وجود ندارد')} body={bi(__lang, 'Add a repository folder in project settings.', 'یک پوشهٔ مخزن در تنظیمات پروژه اضافه کنید.')} />;
 
   return (
     <div>
@@ -122,8 +122,9 @@ function ChangesTab(): React.ReactElement {
           {diffData && (
             <div className="kb-target-box mt-8 small" data-testid="git-target-box" dir="ltr">
               <div><strong>{bi(__lang, 'Target path:', 'مسیر مقصد:')}</strong> {diffData.cwd}</div>
-              <div><strong>{bi(__lang, 'Branch:', 'شاخه:')}</strong> {diffData.branch ?? 'unknown'} {selectedWt ? '(selected worktree)' : '(main checkout)'}</div>
-              <div><strong>{bi(__lang, 'Remote:', 'مخزن راه دور:')}</strong> {diffData.remoteUrl ?? 'none'}</div>
+              <div><strong>{bi(__lang, "Branch:", "شاخه:")}</strong> {diffData.branch ?? bi(__lang, "unknown", "نامشخص")} {selectedWt ? bi(__lang, "(selected worktree)", "(worktree انتخاب‌شده)") : bi(__lang, "(main checkout)", "(شاخهٔ اصلی)")}</div>
+
+              <div><strong>{bi(__lang, 'Remote:', 'مخزن راه دور:')}</strong> {diffData.remoteUrl ?? bi(__lang, 'none', 'ندارد')}</div>
             </div>
           )}
           <div className="row mt-8">
@@ -136,13 +137,13 @@ function ChangesTab(): React.ReactElement {
                   await api('worktreeCreate', { repoId, branch: branchName.trim() });
                   setBranchName('');
                   await load();
-                  showToast('Worktree created');
+                  showToast(bi(__lang, 'Worktree created', 'Worktree ساخته شد'));
                 } catch (err) {
                   showToast((err as Error).message);
                 }
               }}
             >
-              Create
+              {bi(__lang, 'Create', 'ساخت')}
             </button>
           </div>
           {worktrees.map((w) => (
@@ -157,9 +158,9 @@ function ChangesTab(): React.ReactElement {
                     await api('worktreeRemove', { worktreeId: w.id, forceDirty: false });
                     if (selectedWt === w.id) setSelectedWt('');
                     await load();
-                    showToast('Worktree removed');
+                    showToast(bi(__lang, 'Worktree removed', 'Worktree حذف شد'));
                   } catch (err) {
-                    const force = window.confirm(`${(err as Error).message}\n\nForce remove and discard uncommitted changes in this worktree?`);
+                    const force = window.confirm(`${(err as Error).message}\n\n${bi(__lang, 'Force remove and discard uncommitted changes in this worktree?', 'به‌زور حذف شود و تغییرات ذخیره‌نشدهٔ این worktree دور ریخته شوند؟')}`);
                     if (force) {
                       await api('worktreeRemove', { worktreeId: w.id, forceDirty: true });
                       await load();
@@ -167,7 +168,7 @@ function ChangesTab(): React.ReactElement {
                   }
                 }}
               >
-                Remove
+                {bi(__lang, 'Remove', 'حذف')}
               </button>
             </div>
           ))}
@@ -176,7 +177,7 @@ function ChangesTab(): React.ReactElement {
 
       <div className="mt-12">
         <div className="row space-between mb-8">
-          <strong className="small">{diffData ? diffData.statusSummary : 'Working tree changes'}</strong>
+          <strong className="small">{diffData ? diffData.statusSummary : bi(__lang, 'Working tree changes', 'تغییرات فضای کاری')}</strong>
           {diffData?.branch && <Badge>{diffData.branch}</Badge>}
         </div>
         {loading ? (
@@ -185,8 +186,8 @@ function ChangesTab(): React.ReactElement {
           <>
             {diffData.untracked?.length > 0 && (
               <div className="small muted mb-8">
-                Untracked: {diffData.untracked.join(', ')}
-                {diffData.truncated ? ' (diff truncated)' : ''}
+                {bi(__lang, 'Untracked', 'پیگیری‌نشده')}: {diffData.untracked.join(', ')}
+                {diffData.truncated ? bi(__lang, ' (diff truncated)', ' (تغییرات بریده شده)') : ''}
               </div>
             )}
             <div className="diff-box" dir="ltr">
@@ -218,17 +219,17 @@ function CommitModal({ repoId, worktreeId, target, onClose, onDone }: { repoId: 
     setBusy(true);
     try {
       const r = await api('repoCommit', { repoId, worktreeId, message, includeAllTracked: includeAll, confirmed: true });
-      showToast(`Committed ${String(r.commit).slice(0, 8)}`);
+      showToast(bi(__lang, `Committed ${String(r.commit).slice(0, 8)}`, `کامیت ${String(r.commit).slice(0, 8)} ثبت شد`));
       onDone();
     } catch (err) {
-      showToast(`Commit failed: ${(err as Error).message}`);
+      showToast(bi(__lang, 'Commit failed', 'ثبت کامیت ناموفق بود') + ': ' + (err as Error).message);
     } finally {
       setBusy(false);
     }
   };
   return (
     <Modal
-      title="Create local commit (no push)"
+      title={bi(__lang, 'Create local commit (no push)', 'ساخت کامیت محلی (بدون Push)')}
       testId="commit-modal"
       onClose={onClose}
       footer={
@@ -237,7 +238,7 @@ function CommitModal({ repoId, worktreeId, target, onClose, onDone }: { repoId: 
             Cancel
           </button>
           <button className="btn btn-primary" disabled={busy || !message.trim()} onClick={() => void submit()} data-testid="confirm-commit-btn">
-            {busy ? 'Committing…' : 'Commit locally'}
+            {busy ? bi(__lang, 'Committing…', 'در حال ثبت کامیت…') : bi(__lang, 'Commit locally', 'ثبت کامیت محلی')}
           </button>
         </>
       }
@@ -253,7 +254,7 @@ function CommitModal({ repoId, worktreeId, target, onClose, onDone }: { repoId: 
         </div>
         <label className="check-row">
           <input type="checkbox" checked={includeAll} onChange={(e) => setIncludeAll(e.target.checked)} />
-          Include all tracked modified files (`git add -u`)
+          {bi(__lang, 'Include all tracked modified files (git add -u)', 'شامل همهٔ فایل‌های پیگیری‌شدهٔ تغییریافته (git add -u)')}
         </label>
         <div className="small muted">{bi(__lang, 'Creates a local git commit only. Pushing or merging is never automatic.', 'فقط یک کامیت محلی Git ایجاد می\u200cشود. Push یا Merge هرگز خودکار انجام نمی\u200cشود.')}</div>
       </div>
@@ -275,9 +276,9 @@ function PrModal({ repoId, worktreeId, target, defaultBranch, onClose }: { repoI
     try {
       const r = await api('repoCreateDraftPr', { repoId, worktreeId, title, body, base: base || undefined, confirmed: true });
       setPrUrl(r.prUrl);
-      showToast('Draft PR created');
+      showToast(bi(__lang, 'Draft PR created', 'Pull Request پیش‌نویس ساخته شد'));
     } catch (err) {
-      showToast(`Draft PR failed: ${(err as Error).message}`);
+      showToast(bi(__lang, 'Draft PR failed', 'ساخت PR پیش‌نویس ناموفق بود') + ': ' + (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -285,17 +286,17 @@ function PrModal({ repoId, worktreeId, target, defaultBranch, onClose }: { repoI
 
   return (
     <Modal
-      title="Push branch and create draft GitHub PR"
+      title={bi(__lang, 'Push branch and create draft GitHub PR', 'ارسال شاخه و ساخت PR پیش‌نویس GitHub')}
       testId="pr-modal"
       onClose={onClose}
       footer={
         <>
           <button className="btn" onClick={onClose}>
-            {prUrl ? 'Close' : 'Cancel'}
+            {prUrl ? bi(__lang, 'Close', 'بستن') : bi(__lang, 'Cancel', 'لغو')}
           </button>
           {!prUrl && (
             <button className="btn btn-primary" disabled={busy || !title.trim()} onClick={() => void submit()} data-testid="confirm-draft-pr-btn">
-              {busy ? 'Pushing…' : 'Approve push & create draft PR'}
+              {busy ? bi(__lang, 'Pushing…', 'در حال Push…') : bi(__lang, 'Approve push & create draft PR', 'تأیید Push و ساخت PR پیش‌نویس')}
             </button>
           )}
         </>
@@ -436,9 +437,9 @@ function FilesTab({ conversationId }: { conversationId: string | null }): React.
                 setArtifactPreview(p);
               }}
             >
-              View
+              {bi(__lang, 'View', 'مشاهده')}
             </button>
-            <button className="icon-btn" title="Export…" onClick={() => void api('artifactExport', { artifactId: a.id })}>
+            <button className="icon-btn" title={bi(__lang, 'Export…', 'خروجی…')} onClick={() => void api('artifactExport', { artifactId: a.id })}>
               <Download size={13} />
             </button>
           </div>

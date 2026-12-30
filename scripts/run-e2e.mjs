@@ -20,14 +20,17 @@ const pluginIconDir = path.join(pluginFixtureDir, 'existing-root');
 fs.mkdirSync(pluginIconDir, { recursive: true });
 fs.writeFileSync(path.join(pluginIconDir, 'icon.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
 const pluginStorePath = path.join(pluginFixtureDir, 'store.json');
+const testPubKeyFile = path.join(pluginFixtureDir, 'test-release-pubkey.pem');
 fs.writeFileSync(pluginStorePath, JSON.stringify({
   market: [
     { id: 'alpha-connector', classification: 'official', tier: 'official', display_name: 'Alpha Connector', short_description: 'Connect Alpha workspaces', description: 'Connect and query Alpha workspaces safely.', long_description: 'Full Alpha connector description with scoped MCP tools.', keywords: ['alpha', 'workspace'], version: '2.0.0', icon_url: null, sha256sum: 'a'.repeat(64), distribution: { category: 'official' }, billing: 'free', details: { skills: [{ name: 'alpha-query', display_name: 'Alpha Query', description: 'Query Alpha records' }], mcp_servers: [{ name: 'alpha-mcp', display_name: 'Alpha MCP', description: 'Alpha tools', enabled: true, transport: 'stdio', command: 'node', args: ['srv.js'], env_keys: ['ALPHA_TOKEN'] }] } },
     { id: 'beta-workflow', classification: 'third_party', tier: 'curated', display_name: 'Beta Workflow', short_description: 'توضیح فارسی پلاگین برای آزمون راست‌چینی متن', description: 'Curated beta workflow pack', long_description: 'Curated beta workflow pack details.', keywords: ['beta'], version: '1.3.0', icon_url: null, sha256sum: 'b'.repeat(64), distribution: { category: 'third_party' }, billing: 'free', details: { skills: [{ name: 'beta-plan', description: 'Plan beta' }], mcp_servers: [] } },
     { id: 'gamma-cli', classification: 'official', tier: 'official', display_name: 'Gamma CLI', short_description: 'Gamma command tools', description: 'Gamma tools description', long_description: 'Gamma CLI long description', keywords: ['gamma', 'cli'], version: '0.9.0', icon_url: null, sha256sum: 'c'.repeat(64), distribution: { category: 'official' }, billing: 'free', details: { skills: [], mcp_servers: [] } },
+    { id: 'supabase', classification: 'third_party', tier: 'curated', display_name: 'Supabase', short_description: 'Backend and database tools', description: 'Backend database plugin', long_description: 'Backend database plugin details', keywords: ['database'], version: '0.2.0', icon_url: null, sha256sum: 'd'.repeat(64), distribution: { category: 'third_party' }, billing: 'free', details: { skills: [], mcp_servers: [] } },
   ],
   installed: [
     { id: 'existing-plugin', display_name: 'Existing Plugin', short_description: 'Already installed fixture', description: 'Existing plugin description', long_description: 'Existing plugin full description', version: '1.0.0', enabled: true, state: 'ok', skill_count: 1, mcp_server_count: 1, enabled_mcp_server_count: 1, hook_count: 2, command_count: 0, has_errors: false, source: 'zip-url', origin: 'marketplace', catalog_id: 'existing-plugin', installed_at: new Date().toISOString(), original_source: 'https://example.invalid/existing.zip', root: pluginIconDir, skills: [{ name: 'existing-skill', description: 'Existing skill description' }], mcp_servers: [{ name: 'existing-mcp', enabled: true, transport: 'http', url: 'https://mcp.existing.example/mcp', args: [], env_keys: [] }], diagnostics: [] },
+    { id: 'supabase', display_name: 'Supabase', short_description: 'Backend and database tools', description: 'Backend database plugin', version: '0.1.0', enabled: true, state: 'ok', skill_count: 0, mcp_server_count: 1, enabled_mcp_server_count: 1, hook_count: 0, command_count: 0, has_errors: false, source: 'zip-url', origin: 'marketplace', catalog_id: 'supabase', installed_at: new Date().toISOString(), original_source: 'https://example.invalid/supabase.zip', root: null, skills: [], mcp_servers: [], diagnostics: [] },
   ],
 }, null, 2));
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-e2e-ws-'));
@@ -192,6 +195,7 @@ async function launchApp() {
       KIMI_BOT_PLUGIN_TEST_STORE: pluginStorePath,
       KIMI_BOT_DISABLE_SINGLE_INSTANCE: '1',
       KIMI_BOT_TEST_UPDATER: '1',
+      KIMI_TEST_RELEASE_PUBLIC_KEY_FILE: testPubKeyFile,
       KIMI_TEST_RELEASE_FEED_URL: `http://127.0.0.1:${port}/test-feed`,
       KIMI_BOT_DISABLE_AUTO_UPDATE_TIMER: '1',
       NODE_OPTIONS: '--dns-result-order=ipv4first',
@@ -1411,12 +1415,13 @@ try {
     await closeOverlays();
   });
 
-  await step('36 Plugins page stays English UI with Persian plugin descriptions rendered RTL and zero overflow', async () => {
+  await step('36 Plugins page in Persian UI localizes all chrome and keeps Persian plugin descriptions RTL with zero overflow', async () => {
     await ensureExpandedSidebar();
-    await invoke('settingsUpdate', { patch: { language: 'en' } });
-    await page.waitForTimeout(200);
+    await invoke('settingsUpdate', { patch: { language: 'fa' } });
+    await page.waitForTimeout(250);
     await page.evaluate(() => { window.scrollTo(0, 0); });
     await page.click('[data-testid="open-plugins-btn"]');
+    await page.click('[data-testid="plugins-tab-discover"]');
     await page.waitForSelector('[data-testid="plugins-discover-grid"]', { timeout: 15000 });
     await page.waitForTimeout(350);
     const plgState = await page.evaluate(() => {
@@ -1426,17 +1431,23 @@ try {
         htmlLang: document.documentElement.getAttribute('lang'),
         dir: document.documentElement.getAttribute('dir'),
         sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left,
-        discoverLabel: document.querySelector('[data-testid="plugins-tab-discover"]')?.textContent,
-        mcpLabel: document.querySelector('[data-testid="plugins-tab-mcp"]')?.textContent,
+        discoverLabel: document.querySelector('[data-testid="plugins-tab-discover"]')?.textContent?.trim(),
+        mcpLabel: document.querySelector('[data-testid="plugins-tab-mcp"]')?.textContent?.trim(),
+        skillsLabel: document.querySelector('[data-testid="plugins-tab-skills"]')?.textContent?.trim(),
+        installBtnText: document.querySelector('[data-testid="plugin-install-gamma-cli"]')?.textContent?.trim(),
+        officialPill: document.querySelector('[data-testid="plugins-filter-official"]')?.textContent?.trim(),
         faDescFound: Boolean(desc),
         faDescDir: dcs?.direction,
         faDescAlign: dcs?.textAlign,
         overflow: document.documentElement.scrollWidth > window.innerWidth + 2,
       };
     });
-    assert(plgState.htmlLang === 'en' && plgState.dir === 'ltr' && plgState.sideLeft === 0, `Plugins UI English with LTR left sidebar: ${JSON.stringify(plgState)}`);
-    assert(plgState.discoverLabel === 'Discover' && plgState.mcpLabel === 'MCP Servers' && !plgState.overflow, `Plugins tabs English and no overflow: ${JSON.stringify(plgState)}`);
+    assert(plgState.htmlLang === 'fa' && plgState.dir === 'ltr' && plgState.sideLeft === 0, `Persian UI keeps left sidebar and LTR shell: ${JSON.stringify(plgState)}`);
+    assert(plgState.discoverLabel === 'کشف' && plgState.skillsLabel === 'مهارت‌ها' && plgState.mcpLabel === 'سرورهای MCP' && !plgState.overflow, `Plugins tabs localized in Persian and no overflow: ${JSON.stringify(plgState)}`);
+    assert(plgState.installBtnText === 'نصب' && plgState.officialPill === 'رسمی', `Install button and category pills localized in Persian: ${JSON.stringify(plgState)}`);
     assert(plgState.faDescFound && plgState.faDescDir === 'rtl' && plgState.faDescAlign !== 'left', `Persian plugin description text RTL right-aligned: ${JSON.stringify(plgState)}`);
+    await invoke('settingsUpdate', { patch: { language: 'en' } });
+    await page.waitForTimeout(250);
     await closeOverlays();
   });
 
@@ -1812,12 +1823,225 @@ try {
     await closeOverlays();
   });
 
+  await step('42 Agent Profile tabs have zero overflow/clipping across 4 language/theme combos, 3 widths and all 5 tabs', async () => {
+    await closeOverlays();
+    for (const [language, theme] of [['en', 'dark'], ['en', 'light'], ['fa', 'dark'], ['fa', 'light']]) {
+      for (const [w, h] of [[1024, 720], [1280, 800], [1440, 900]]) {
+        await invoke('settingsUpdate', { patch: { language, theme } });
+        await app.evaluate(({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh), [w, h]);
+        await page.reload();
+        await page.waitForSelector('[data-testid="app-shell"]');
+        await page.waitForTimeout(350);
+        await ensureExpandedSidebar();
+        if (!(await page.locator('[data-testid="bot-profile-panel"]').count())) {
+          await page.locator('[data-testid="bot-title-btn"]').first().click();
+        }
+        await page.waitForSelector('[data-testid="bot-profile-tabs"]', { timeout: 8000 });
+        await page.waitForTimeout(200);
+
+        const geom = await page.evaluate(() => {
+          const tabs = document.querySelector('[data-testid="bot-profile-tabs"]');
+          const tr = tabs.getBoundingClientRect();
+          const panel = document.querySelector('[data-testid="bot-profile-panel"]').getBoundingClientRect();
+          const btns = Array.from(tabs.querySelectorAll('button')).map((b) => {
+            const r = b.getBoundingClientRect();
+            return { id: b.getAttribute('data-testid'), l: r.left, r: r.right, w: r.width, sw: b.scrollWidth, cw: b.clientWidth, text: b.textContent };
+          });
+          return { tl: tr.left, tr: tr.right, tw: tr.width, cwid: tabs.clientWidth, swid: tabs.scrollWidth, pl: panel.left, pr: panel.right, btns };
+        });
+        assert(geom.swid <= geom.cwid + 1, `Profile tabs do not overflow scroll container (${language}/${theme} @${w}px): scrollWidth=${geom.swid} clientWidth=${geom.cwid}`);
+        assert(geom.btns.length === 5, `5 profile tabs rendered (${language}/${theme}): ${geom.btns.length}`);
+        for (const b of geom.btns) {
+          assert(b.l >= geom.tl - 1 && b.r <= geom.tr + 1 && b.l >= geom.pl - 1 && b.r <= geom.pr + 1, `Tab '${b.text}' inside tab bar & panel bounds (${language}/${theme} @${w}px): ${JSON.stringify(b)} vs ${JSON.stringify({tl: geom.tl, tr: geom.tr})}`);
+          assert(b.sw <= b.cw + 1, `Tab label itself is not clipped: ${b.text} sw=${b.sw} cw=${b.cw}`);
+        }
+      }
+    }
+    // Exercise all 5 tabs in Persian and English
+    for (const tid of ['profile-tab-knowledge', 'profile-tab-memory', 'profile-tab-routines', 'profile-tab-files', 'profile-tab-overview']) {
+      await page.click(`[data-testid="${tid}"]`);
+      await page.waitForTimeout(120);
+      assert((await page.locator(`[data-testid="${tid}"]`).getAttribute('aria-selected')) === 'true', `tab activates: ${tid}`);
+    }
+    await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+    await page.waitForTimeout(250);
+    await closeOverlays();
+  });
+
+  await step('43 Plugins real-catalog behaviors: distinct brand fallback icons, Installed update flow and Persian details badges', async () => {
+    await closeOverlays();
+    await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
+    await page.waitForTimeout(200);
+    await openPluginsTab('plugins-tab-installed');
+    await page.waitForSelector('[data-testid="installed-plugin-supabase"]', { timeout: 15000 });
+    await page.waitForFunction(() => Boolean(document.querySelector('[data-testid="installed-plugin-supabase"] [data-brand="supabase"]')), { timeout: 10000 });
+    assert(await page.locator('[data-testid="plugin-update-installed-supabase"]').isVisible(), 'Installed tab exposes Update button when catalog version is newer');
+    assert(await page.locator('[data-testid="plugins-installed-update-summary"]').isVisible(), 'Update availability summary visible on Installed tab');
+
+    await page.click('[data-testid="plugin-update-installed-supabase"]');
+    await page.waitForSelector('[data-testid="plugin-install-modal"]');
+    const updateModalText = await page.locator('[data-testid="plugin-install-modal"]').innerText();
+    assert(updateModalText.includes('Update Supabase?') && updateModalText.includes('Install update'), `update confirmation modal labels are accurate: ${updateModalText.slice(0, 200)}`);
+    await page.click('[data-testid="plugin-confirm-install-btn"]');
+    await page.waitForSelector('[data-testid="plugin-install-modal"]', { state: 'detached', timeout: 20000 });
+    await openPluginsTab('plugins-tab-installed');
+    await page.waitForFunction(() => {
+      const row = document.querySelector('[data-testid="installed-plugin-supabase"]');
+      return row && row.innerText.includes('v0.2.0');
+    }, { timeout: 15000 });
+    assert((await page.locator('[data-testid="plugin-update-installed-supabase"]').count()) === 0, 'Update button disappears after plugin reaches latest catalog version');
+
+    // Persian details badge for non-installed plugin uses "نصب‌نشده" and never raw English UI labels
+    await invoke('settingsUpdate', { patch: { language: 'fa' } });
+    await page.waitForTimeout(250);
+    await openPluginsTab('plugins-tab-discover');
+    await page.click('[data-testid="plugin-open-details-gamma-cli"]');
+    await page.waitForSelector('[data-testid="plugin-details-body"]', { timeout: 20000 });
+    const detailFa = await page.locator('[data-testid="plugin-details-modal"]').innerText();
+    assert(detailFa.includes('نصب‌نشده') && !detailFa.includes('Not installed') && !detailFa.includes('Discover'), `Persian details modal badges fully localized: ${detailFa.slice(0, 200)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
+    await invoke('settingsUpdate', { patch: { language: 'en' } });
+    await closeOverlays();
+  });
+
+  await step('44 Context menus & popovers geometry, opaque surface, keyboard focus/Escape and placement across all 4 combos & 2 sizes', async () => {
+    for (const [language, theme] of [['en', 'dark'], ['en', 'light'], ['fa', 'dark'], ['fa', 'light']]) {
+      await invoke('settingsUpdate', { patch: { language, theme, trayEnabled: true } });
+      for (const [w, h] of [[1024, 720], [1440, 900]]) {
+        await app.evaluate(({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh), [w, h]);
+        await page.reload();
+        await page.waitForSelector('[data-testid="app-shell"]');
+        await page.waitForTimeout(400);
+        await ensureExpandedSidebar();
+
+        const checkInViewportAndOpaque = async (sel, label) => {
+          await page.waitForSelector(sel, { timeout: 6000 });
+          const info = await page.evaluate((s) => {
+            const el = document.querySelector(s);
+            const r = el.getBoundingClientRect();
+            const bg = getComputedStyle(el).backgroundColor;
+            return { l: r.left, t: r.top, b: r.bottom, r: r.right, bg, vw: window.innerWidth, vh: window.innerHeight };
+          }, sel);
+          assert(info.l >= -1 && info.t >= -1 && info.b <= info.vh + 1 && info.r <= info.vw + 1, `${label} inside viewport (${language}/${theme} ${w}x${h}): ${JSON.stringify(info)}`);
+          assert(/^rgb\(/.test(info.bg), `${label} surface is fully opaque (rgb without alpha): ${info.bg}`);
+          return info;
+        };
+
+        // Right-click near bottom-right edge of roster row to test context-menu viewport clamping
+        const entry = page.locator('[data-testid="roster-entry"]').first();
+        await entry.dispatchEvent('contextmenu', { clientX: w - 18, clientY: h - 14 });
+        await checkInViewportAndOpaque('[data-testid="roster-context-menu"]', 'roster context menu at screen corner');
+        await page.keyboard.press('ArrowDown');
+        const focusedRole = await page.evaluate(() => document.activeElement?.getAttribute('role'));
+        assert(focusedRole === 'menuitem', `context menu ArrowDown moves focus to menuitem (${language}/${theme}): ${focusedRole}`);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('[data-testid="roster-context-menu"]', { state: 'detached', timeout: 4000 });
+
+        // Chat header "..." menu
+        await page.click('[data-testid="chat-more-btn"]');
+        await checkInViewportAndOpaque('.kb-floating-menu.kb-menu-pop', 'chat more menu');
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('.kb-floating-menu.kb-menu-pop', { state: 'detached', timeout: 4000 });
+
+        // Composer "+" menu opens upward without covering composer
+        await page.click('[data-testid="composer-plus-btn"]');
+        const plusInfo = await checkInViewportAndOpaque('[data-testid="composer-plus-menu"]', 'composer plus menu');
+        const plusBtnRect = await page.evaluate(() => document.querySelector('[data-testid="composer-plus-btn"]').getBoundingClientRect().top);
+        assert(plusInfo.b <= plusBtnRect + 2, `composer plus menu sits above plus button (${language}/${theme}): bottom=${plusInfo.b} btnTop=${plusBtnRect}`);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('[data-testid="composer-plus-menu"]', { state: 'detached', timeout: 4000 });
+
+        // Account menu at bottom of sidebar opens above trigger
+        await page.click('[data-testid="sidebar"] [data-testid="account-menu-btn"]');
+        const accInfo = await checkInViewportAndOpaque('[data-testid="account-menu"]', 'account menu');
+        const accBtnTop = await page.evaluate(() => document.querySelector('[data-testid="sidebar"] [data-testid="account-menu-btn"]').getBoundingClientRect().top);
+        assert(accInfo.b <= accBtnTop + 4, `account menu opens above account button (${language}/${theme}): bottom=${accInfo.b} btnTop=${accBtnTop}`);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('[data-testid="account-menu"]', { state: 'detached', timeout: 4000 });
+
+        // Model & mode popover
+        await page.click('[data-testid="model-menu-btn"]');
+        await checkInViewportAndOpaque('.kb-floating-menu.kb-model-pop', 'model popover');
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(200);
+      }
+    }
+    await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+    await page.waitForTimeout(300);
+    await closeOverlays();
+  });
+
+  await step('45 macOS Tray real close/activate lifecycle, Persian Tray menu, and Updater operational gating with verified GitHub-style signed feed', async () => {
+    await closeOverlays();
+    await invoke('settingsUpdate', { patch: { trayEnabled: true, backgroundModeEnabled: false, language: 'en', theme: 'dark' } });
+    await page.waitForTimeout(500);
+    const winIdBefore = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].id);
+
+    // Real window close hides window instead of destroying it or quitting app when Tray is enabled
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await page.waitForTimeout(600);
+    const afterClose = await app.evaluate(({ BrowserWindow }, id) => {
+      const w = BrowserWindow.getAllWindows().find((x) => x.id === id);
+      return { exists: Boolean(w), destroyed: w ? w.isDestroyed() : true, visible: w ? w.isVisible() : false, count: BrowserWindow.getAllWindows().length };
+    }, winIdBefore);
+    assert(afterClose.exists && !afterClose.destroyed && !afterClose.visible, `Closing window keeps hidden window alive in Tray/background: ${JSON.stringify(afterClose)}`);
+    const trayWhileHidden = await invoke('trayStatus');
+    assert(trayWhileHidden.visible === true, 'Tray icon stays active while main window is hidden');
+
+    // Reopen via macOS app activate event (Dock click path)
+    await app.evaluate(({ app: electronApp }) => { electronApp.emit('activate'); });
+    await page.waitForTimeout(500);
+    const afterActivate = await app.evaluate(({ BrowserWindow }, id) => {
+      const w = BrowserWindow.getAllWindows().find((x) => x.id === id);
+      return w ? w.isVisible() : false;
+    }, winIdBefore);
+    assert(afterActivate === true, 'Dock activate event restores and shows the same running Kimia window');
+
+    // Persian Tray labels update live from settings language
+    await invoke('settingsUpdate', { patch: { language: 'fa' } });
+    await page.waitForTimeout(1200);
+    const faTray = await invoke('trayStatus');
+    assert(faTray.itemLabels.includes('باز کردن Kimia') && faTray.itemLabels.includes('ایجنت جدید') && faTray.itemLabels.includes('تنظیمات'), `Persian Tray menu labels localize: ${JSON.stringify(faTray.itemLabels)}`);
+    await invoke('settingsUpdate', { patch: { language: 'en' } });
+    await page.waitForTimeout(1000);
+    const enTray = await invoke('trayStatus');
+    assert(enTray.itemLabels.includes('Open Kimia') && enTray.itemLabels.includes('New Agent'), `English Tray labels restored: ${JSON.stringify(enTray.itemLabels)}`);
+
+    // Verified signed update feed returns status=available, but guided Download is hidden in unpackaged build and note explains why
+    // Inject test public key ONLY inside Electron main process for this step (never set at app launch so step 29 rejects wrong keys).
+    const testPem = e2eUntrustedKeys.publicKey.export({ type: 'spki', format: 'pem' });
+    fs.writeFileSync(testPubKeyFile, testPem, 'utf8');
+    feedScenario = 'good';
+    const upState = await invoke('updatesCheck', { manual: true });
+    assert(upState.status === 'available' && upState.latestVersion === '0.9.0', `Signed feed produces available state (test key in testMode only): ${JSON.stringify({ status: upState.status, lastError: upState.lastError })}`);
+    await openSettingsNav('updates');
+    await page.waitForSelector('[data-testid="updates-card"]');
+    await page.waitForTimeout(350);
+    assert((await page.locator('[data-testid="updates-download-btn"]').count()) === 0, 'Guided Download button hidden when canGuidedInstall is false (no inert/non-installable download)');
+    assert(await page.locator('[data-testid="manual-download-only-note"]').isVisible(), 'Manual DMG explanation shown for unpackaged build');
+    assert(await page.locator('[data-testid="auto-download-updates-toggle"]').isDisabled(), 'Auto-download switch disabled when guided install unavailable');
+    assert(await page.locator('[data-testid="updates-manual-btn"]').isVisible(), 'Working GitHub Releases manual button remains visible');
+
+    // Persian updater message localized in UI
+    await invoke('settingsUpdate', { patch: { language: 'fa' } });
+    await page.waitForTimeout(300);
+    const faBanner = await page.locator('[data-testid="updates-status-banner"]').innerText();
+    assert(/[\u0600-\u06FF]/.test(faBanner) && faBanner.includes('در دسترس است'), `Persian updater status banner localized: ${faBanner}`);
+    await invoke('settingsUpdate', { patch: { language: 'en' } });
+    try { fs.rmSync(testPubKeyFile, { force: true }); } catch {}
+    feedScenario = 'bad-signature';
+    await closeOverlays();
+  });
+
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));
   record('Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
 } catch (err) {
   record('E2E fatal harness error', 'FAIL', (err && err.stack ? err.stack : String(err)).slice(0, 600));
 } finally {
-  try { if (app) await app.close(); } catch {}
+  try { if (app) await Promise.race([app.close(), new Promise((r) => setTimeout(r, 12000))]); } catch {}
   try { fs.rmSync(pluginFixtureDir, { recursive: true, force: true }); } catch {}
   server.close();
 }

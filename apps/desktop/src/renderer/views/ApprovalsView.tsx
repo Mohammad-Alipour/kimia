@@ -30,9 +30,9 @@ export function ApprovalsView(): React.ReactElement {
     try {
       await api('securityEmergencyStop', { reason: 'User emergency stop from Approvals view' });
       await refreshAppState();
-      showToast('Emergency stop active. In-flight turns cancelled and new runs blocked.');
+      showToast(bi(__lang, 'Emergency stop active. In-flight turns cancelled and new runs blocked.', 'توقف اضطراری فعال شد. اجراهای جاری لغو و اجراهای جدید مسدود شدند.'));
     } catch (err) {
-      showToast(`Emergency stop error: ${(err as Error).message}`);
+      showToast(bi(__lang, 'Emergency stop error', 'خطای توقف اضطراری') + ': ' + (err as Error).message);
     }
   };
 
@@ -81,7 +81,7 @@ export function ApprovalsView(): React.ReactElement {
 
           {tab === 'pending' ? (
             pendingApprovals.length === 0 ? (
-              <EmptyState title={bi(__lang, 'No pending approvals', 'درخواست تأییدی در انتظار نیست')} body="When Kimi needs permission for a write, command or tool, the request appears here and in the conversation." />
+              <EmptyState title={bi(__lang, 'No pending approvals', 'درخواست تأییدی در انتظار نیست')} body={bi(__lang, 'When Kimi needs permission for a write, command or tool, the request appears here and in the conversation.', 'وقتی Kimi برای نوشتن فایل، دستور یا ابزاری نیاز به مجوز داشته باشد، درخواست اینجا و در گفتگو نمایش داده می‌شود.')} />
             ) : (
               pendingApprovals.map((a) => (
                 <div key={a.id}>

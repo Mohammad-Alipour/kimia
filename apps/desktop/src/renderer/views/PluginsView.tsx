@@ -3,14 +3,13 @@ import { RefreshCw, Plug, AlertTriangle, Trash2, ExternalLink, Search } from 'lu
 import { comparePluginVersions, type InstalledPlugin, type PluginDetails, type PluginMarketplaceEntry } from '@kimi-bot/protocol';
 import { api } from '../api.js';
 import { Badge, EmptyState, LoadingLine, Modal } from '../components/common.js';
+import { PluginIcon } from '../components/PluginIcon.js';
 import { useApp, type PluginsTab } from '../store.js';
 import { bi } from '../i18n.js';
 import { te } from '../locales-extra.js';
 import { SkillsPane, McpPane } from './SkillsMcpView.js';
 
 type FilterKind = 'all' | 'official' | 'curated' | 'installed';
-
-const iconDataCache = new Map<string, string | null>();
 
 export function PluginsView(): React.ReactElement {
   const { pluginsTab, setPluginsTab, lang, t: tr, showToast } = useApp();
@@ -67,6 +66,28 @@ export function PluginsView(): React.ReactElement {
     for (const p of installed) m.set(p.id, p);
     return m;
   }, [installed]);
+
+  const marketById = useMemo(() => {
+    const m = new Map<string, PluginMarketplaceEntry>();
+    for (const e of market ?? []) m.set(e.id, e);
+    return m;
+  }, [market]);
+
+  const marketEntryFor = useCallback((p: InstalledPlugin): PluginMarketplaceEntry | undefined => {
+    if (p.catalogId) {
+      const byCat = marketById.get(p.catalogId);
+      if (byCat) return byCat;
+    }
+    return marketById.get(p.id);
+  }, [marketById]);
+
+  const updateAvailableFor = useCallback((p: InstalledPlugin): PluginMarketplaceEntry | undefined => {
+    const m = marketEntryFor(p);
+    if (m?.version && comparePluginVersions(p.version, m.version) < 0) return m;
+    return undefined;
+  }, [marketEntryFor]);
+
+  const availableUpdatesCount = useMemo(() => installed.filter((p) => updateAvailableFor(p)).length, [installed, updateAvailableFor]);
 
   const openDetails = useCallback(async (id: string, isInstalled: boolean, iconUrl: string | null) => {
     setDetailsState({ id, installed: isInstalled, iconUrl, data: null, loading: true, error: null });
@@ -162,6 +183,12 @@ export function PluginsView(): React.ReactElement {
   ];
 
   const showSearch = pluginsTab === 'discover' || pluginsTab === 'installed';
+  const installTargetIsUpdate = Boolean(
+    installTarget?.entry && (
+      installedMap.has(installTarget.entry.id) ||
+      (installTarget.entry.installedVersion != null)
+    ),
+  );
 
   return (
     <div className="plugins-page" data-testid="plugins-view">
@@ -178,7 +205,9 @@ export function PluginsView(): React.ReactElement {
               data-testid={tb.testid}
             >
               {tb.label}
-              {tb.id === 'installed' && instLoaded && installed.length > 0 && <span className="kb-tab-count">{installed.length}</span>}
+              {tb.id === 'installed' && instLoaded && installed.length > 0 && (
+                <span className={`kb-tab-count ${availableUpdatesCount > 0 ? 'has-update' : ''}`} title={availableUpdatesCount > 0 ? te('plgUpdatesAvailableFmt', lang, { count: availableUpdatesCount }) : undefined}>{installed.length}</span>
+              )}
             </button>
           ))}
         </div>
@@ -265,6 +294,7 @@ export function PluginsView(): React.ReactElement {
                   const instVersion = inst?.version ?? m.installedVersion;
                   const isInstalled = Boolean(inst) || instVersion != null;
                   const hasUpdate = isInstalled && m.version != null && comparePluginVersions(instVersion, m.version) < 0;
+                  const isCurated = m.tier === 'curated' || m.classification === 'third_party';
                   return (
                     <div key={m.id} className="kb-plugin-card" data-testid={`plugin-card-${m.id}`}>
                       <div className="kb-plugin-card-head">
@@ -281,12 +311,12 @@ export function PluginsView(): React.ReactElement {
                       </div>
                       <p className="kb-plugin-desc" dir="auto">{m.shortDescription || m.description}</p>
                       <div className="kb-plugin-meta-row">
-                        <span className="kb-tier-tag">{m.tier === 'curated' ? te('plgFilterCurated', lang) : te('plgFilterOfficial', lang)}</span>
+                        <span className="kb-tier-tag">{isCurated ? te('plgFilterCurated', lang) : te('plgFilterOfficial', lang)}</span>
                         {m.billing === 'paid' && <Badge tone="warn">{te('plgPaidLabel', lang)}</Badge>}
                         {hasUpdate ? (
                           <span className="kb-state-tag update">{tr('plgUpdateAvailableBadge')}</span>
                         ) : isInstalled && inst ? (
-                          <span className={`kb-state-tag ${inst.enabled ? 'ok' : ''}`}>{inst.enabled ? te('plgEnabledLabel', lang) : te('plgDisabledLabel', lang)}</span>
+                          <span className={`kb-state-tag ${inst.enabled ? 'ok' : 'muted'}`}>{inst.enabled ? te('plgEnabledLabel', lang) : te('plgDisabledLabel', lang)}</span>
                         ) : isInstalled ? (
                           <span className="kb-state-tag ok">{tr('plgInstalledStatusBadge')}</span>
                         ) : null}
@@ -312,48 +342,63 @@ export function PluginsView(): React.ReactElement {
             {instLoaded && query.trim() !== '' && filteredInstalled.length === 0 && (
               <EmptyState title={te('plgNoResults', lang)} body={te('plgNoResultsBody', lang)} />
             )}
+            {availableUpdatesCount > 0 && query.trim() === '' && (
+              <div className="kb-plugin-update-summary" role="status" data-testid="plugins-installed-update-summary">
+                <span className="small">{te('plgUpdatesAvailableFmt', lang, { count: availableUpdatesCount })}</span>
+              </div>
+            )}
             {filteredInstalled.length > 0 && (
               <div className="kb-plugin-list" data-testid="plugins-installed-list">
-                {filteredInstalled.map((p) => (
-                  <div key={p.id} className="kb-plugin-row-card" data-testid={`installed-plugin-${p.id}`}>
-                    <div className="kb-plugin-row-main">
-                      <PluginIcon size={42} pluginId={p.id} name={p.displayName} />
-                      <div className="kb-plugin-row-info">
-                        <div className="kb-plugin-name-line">
-                          <b dir="auto">{p.displayName}</b>
-                          {p.version && <span className="mono small muted" dir="ltr">v{p.version}</span>}
-                          <Badge tone={p.enabled ? 'ok' : 'muted'}>{p.enabled ? te('plgEnabledLabel', lang) : te('plgDisabledLabel', lang)}</Badge>
+                {filteredInstalled.map((p) => {
+                  const updEntry = updateAvailableFor(p);
+                  const catEntry = marketEntryFor(p);
+                  const iconUrl = p.iconUrl || catEntry?.iconUrl || null;
+                  return (
+                    <div key={p.id} className="kb-plugin-row-card" data-testid={`installed-plugin-${p.id}`}>
+                      <div className="kb-plugin-row-main">
+                        <PluginIcon size={42} iconUrl={iconUrl} pluginId={p.id} name={p.displayName} />
+                        <div className="kb-plugin-row-info">
+                          <div className="kb-plugin-name-line">
+                            <b dir="auto">{p.displayName}</b>
+                            {p.version && <span className="mono small muted" dir="ltr">v{p.version}</span>}
+                            <Badge tone={p.enabled ? 'ok' : 'muted'}>{p.enabled ? te('plgEnabledLabel', lang) : te('plgDisabledLabel', lang)}</Badge>
+                            {!catEntry && <Badge tone="muted">{te('plgLocalTag', lang)}</Badge>}
+                          </div>
+                          <div className="small muted kb-plugin-desc-text" dir="auto">{p.shortDescription || p.description}</div>
+                          <div className="small dim kb-plugin-counts-line" dir="auto">
+                            {te('plgSkillsCountFmt', lang, { count: p.skillCount })} · {te('plgMcpCountFmt', lang, { count: p.mcpServerCount })} · {te('plgHooksFmt', lang, { count: p.hookCount })}
+                            {updEntry && <span className="kb-state-inline-update"> · {tr('plgUpdateAvailableBadge')}</span>}
+                          </div>
                         </div>
-                        <div className="small muted" dir="auto">{p.shortDescription || p.description}</div>
-                        <div className="small dim mono ltr-inline" dir="ltr">
-                          {te('plgSkillsCountFmt', lang, { count: p.skillCount })} · {te('plgMcpCountFmt', lang, { count: p.mcpServerCount })} · {te('plgHooksFmt', lang, { count: p.hookCount })}
+                        <div className="kb-plugin-row-actions">
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            className="kb-switch-input"
+                            checked={p.enabled}
+                            disabled={rowBusy[p.id]}
+                            aria-label={`${te('plgEnabledLabel', lang)} ${p.displayName}`}
+                            onChange={() => void runToggle(p)}
+                            data-testid={`plugin-toggle-${p.id}`}
+                          />
+                          {updEntry && (
+                            <button className="btn btn-sm btn-primary" onClick={() => startInstall(updEntry)} data-testid={`plugin-update-installed-${p.id}`}>{te('plgUpdate', lang)}</button>
+                          )}
+                          <button className="btn btn-sm" onClick={() => void openDetails(p.id, true, iconUrl)} data-testid={`plugin-details-${p.id}`}>{te('plgDetails', lang)}</button>
+                          <button className="kb-icon-btn danger-hover" title={te('plgRemove', lang)} aria-label={`${te('plgRemove', lang)} ${p.displayName}`} onClick={() => { setRemoveErr(null); setRemoveTarget({ id: p.id, name: p.displayName }); }} data-testid={`plugin-remove-${p.id}`}>
+                            <Trash2 size={14} />
+                          </button>
                         </div>
                       </div>
-                      <div className="kb-plugin-row-actions">
-                        <input
-                          type="checkbox"
-                          role="switch"
-                          className="kb-switch-input"
-                          checked={p.enabled}
-                          disabled={rowBusy[p.id]}
-                          aria-label={`${te('plgEnabledLabel', lang)} ${p.displayName}`}
-                          onChange={() => void runToggle(p)}
-                          data-testid={`plugin-toggle-${p.id}`}
-                        />
-                        <button className="btn btn-sm" onClick={() => void openDetails(p.id, true, null)} data-testid={`plugin-details-${p.id}`}>{te('plgDetails', lang)}</button>
-                        <button className="kb-icon-btn danger-hover" title={te('plgRemove', lang)} aria-label={`${te('plgRemove', lang)} ${p.displayName}`} onClick={() => { setRemoveErr(null); setRemoveTarget({ id: p.id, name: p.displayName }); }} data-testid={`plugin-remove-${p.id}`}>
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
+                      {(p.hasErrors || (p.state && p.state !== 'ok')) && (
+                        <div className="kb-inline-warn small">
+                          <AlertTriangle size={13} /> <span dir="auto">{te('plgDiagnosticsFound', lang)} ({p.state})</span>
+                        </div>
+                      )}
+                      {rowErr[p.id] && <div className="kb-inline-warn small red" role="alert" dir="auto">{rowErr[p.id]}</div>}
                     </div>
-                    {(p.hasErrors || (p.state && p.state !== 'ok')) && (
-                      <div className="kb-inline-warn small">
-                        <AlertTriangle size={13} /> <span dir="auto">{te('plgDiagnosticsFound', lang)} ({p.state})</span>
-                      </div>
-                    )}
-                    {rowErr[p.id] && <div className="kb-inline-warn small red" role="alert" dir="auto">{rowErr[p.id]}</div>}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
             <p className="small muted plugins-share-footnote">{te('plgShareNote', lang)}</p>
@@ -375,7 +420,7 @@ export function PluginsView(): React.ReactElement {
       {installTarget && (
         <Modal
           title={installTarget.entry
-            ? te(installTarget.entry.installedVersion && comparePluginVersions(installTarget.entry.installedVersion, installTarget.entry.version) < 0 ? 'plgUpdateTitle' : 'plgInstallTitle', lang, { name: installTarget.entry.displayName })
+            ? te(installTargetIsUpdate ? 'plgUpdateTitle' : 'plgInstallTitle', lang, { name: installTarget.entry.displayName })
             : te('plgCustomTitle', lang)}
           onClose={installBusy ? undefined : () => setInstallTarget(null)}
           testId="plugin-install-modal"
@@ -388,7 +433,7 @@ export function PluginsView(): React.ReactElement {
                 onClick={() => void runInstall()}
                 data-testid="plugin-confirm-install-btn"
               >
-                {te('plgConfirmInstall', lang)}
+                {installTarget.entry && !installTargetIsUpdate ? te('plgConfirmInstall', lang) : installTarget.entry ? te('plgConfirmUpdate', lang) : te('plgConfirmInstall', lang)}
               </button>
             </>
           }
@@ -472,43 +517,6 @@ export function PluginsView(): React.ReactElement {
   );
 }
 
-function PluginIcon({ iconUrl, pluginId, name, size }: { iconUrl?: string | null; pluginId?: string; name: string; size: number }): React.ReactElement {
-  const cacheKey = iconUrl ? `u:${iconUrl}` : pluginId ? `p:${pluginId}` : `m:${name}`;
-  const [src, setSrc] = useState<string | null>(() => iconDataCache.get(cacheKey) ?? null);
-
-  useEffect(() => {
-    let alive = true;
-    if (iconDataCache.has(cacheKey)) {
-      setSrc(iconDataCache.get(cacheKey) ?? null);
-      return () => { alive = false; };
-    }
-    if (!iconUrl && !pluginId) {
-      iconDataCache.set(cacheKey, null);
-      setSrc(null);
-      return () => { alive = false; };
-    }
-    void api('pluginIcon', iconUrl ? { iconUrl } : { pluginId })
-      .then((r: { dataUrl: string | null }) => {
-        iconDataCache.set(cacheKey, r?.dataUrl ?? null);
-        if (alive) setSrc(r?.dataUrl ?? null);
-      })
-      .catch(() => {
-        iconDataCache.set(cacheKey, null);
-      });
-    return () => { alive = false; };
-  }, [cacheKey, iconUrl, pluginId]);
-
-  if (src) {
-    return <img src={src} width={size} height={size} className="kb-plugin-icon-img" style={{ width: size, height: size }} alt="" draggable={false} />;
-  }
-  const letter = (name || 'P').trim().slice(0, 1).toUpperCase();
-  return (
-    <span className="kb-plugin-monogram" style={{ width: size, height: size, fontSize: Math.round(size * 0.42) }} aria-hidden="true">
-      {letter}
-    </span>
-  );
-}
-
 function PluginDetailsModal({
   state,
   installedMap,
@@ -529,6 +537,7 @@ function PluginDetailsModal({
   const inst = installedMap.get(state.id);
   const name = d?.displayName || inst?.displayName || state.id;
   const homepage = d?.homepage;
+  const resolvedIconUrl = d?.iconUrl || state.iconUrl || inst?.iconUrl || null;
 
   return (
     <Modal
@@ -556,11 +565,11 @@ function PluginDetailsModal({
         <div className="kb-plugin-detail-body" data-testid="plugin-details-body">
           <div className="row space-between row-wrap" style={{ gap: 12 }}>
             <div className="row" style={{ gap: 14 }}>
-              <PluginIcon size={56} iconUrl={d.iconUrl || state.iconUrl} pluginId={d.installed ? d.id : undefined} name={d.displayName} />
+              <PluginIcon size={56} iconUrl={resolvedIconUrl} pluginId={d.installed ? d.id : undefined} name={d.displayName} />
               <div>
                 <div className="row-wrap" style={{ gap: 6 }}>
                   {d.version && <Badge>v{d.version}</Badge>}
-                  <Badge tone={d.installed ? 'ok' : 'info'}>{d.installed ? te('plgInstalledBadge', lang) : te('plgDiscover', lang)}</Badge>
+                  <Badge tone={d.installed ? 'ok' : 'muted'}>{d.installed ? te('plgInstalledBadge', lang) : te('plgNotInstalledBadge', lang)}</Badge>
                   {d.enabled !== null && <Badge tone={d.enabled ? 'ok' : 'muted'}>{d.enabled ? te('plgEnabledLabel', lang) : te('plgDisabledLabel', lang)}</Badge>}
                 </div>
                 {d.skills.length > 0 && <div className="small muted mt-4">{te('plgSkillsCountFmt', lang, { count: d.skills.length })} · {te('plgMcpCountFmt', lang, { count: d.mcpServers.length })}</div>}
@@ -636,7 +645,7 @@ function PluginDetailsModal({
             <div className="kb-kv-table">
               {d.author && <div className="kb-kv-row"><span>{te('plgAuthorLabel', lang)}</span><span dir="auto">{d.author}</span></div>}
               {d.license && <div className="kb-kv-row"><span>{te('plgLicenseLabel', lang)}</span><span dir="ltr">{d.license}</span></div>}
-              <div className="kb-kv-row"><span>{te('plgTierLabel', lang)}</span><span dir="ltr">{inst?.originalSource || d.source || state.id}</span></div>
+              <div className="kb-kv-row"><span>{te('plgSourceLabel', lang)}</span><span dir="ltr" className="kb-kv-source">{inst?.originalSource || d.source || state.id}</span></div>
               {d.sha256sum && <div className="kb-kv-row"><span>{te('plgDigestLabel', lang)}</span><span className="mono small" dir="ltr">{d.sha256sum}</span></div>}
             </div>
             {homepage && homepage.startsWith('https://') && (

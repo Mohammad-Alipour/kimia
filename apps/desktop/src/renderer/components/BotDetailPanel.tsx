@@ -9,7 +9,7 @@ import { Modal, StatusBadge } from './common.js';
 import { BotAvatar } from './BotAvatar.js';
 import { WorkspaceFilesPanel, GitWorktreePanel } from './Inspector.js';
 import { useApp } from '../store.js';
-import { bi } from '../i18n.js';
+import { bi, localizeRole } from '../i18n.js';
 
 export function BotDetailPanel(): React.ReactElement | null {
   const { panel, project, agents, conversations, activeConversationId } = useApp();
@@ -113,7 +113,7 @@ function ComputerPanel({ bot, projectId }: { bot: Agent; projectId: string }): R
       setSelectedTabId(opened.id);
       await api('browserReleaseLease', { tabId: opened.id, agentId: bot.id });
     } catch (err) {
-      showToast(`Could not open browser session: ${(err as Error).message}`);
+      showToast(bi(__lang, 'Could not open browser session', 'باز کردن نشست مرورگر ناموفق بود') + ': ' + (err as Error).message);
     } finally {
       setStarting(false);
     }
@@ -124,7 +124,7 @@ function ComputerPanel({ bot, projectId }: { bot: Agent; projectId: string }): R
     try {
       setViewMode('live');
       await api('browserTakeOver', { tabId: current.id });
-      showToast('You have control of this browser session — interact directly in the live view.');
+      showToast(bi(__lang, 'You have control of this browser session — interact directly in the live view.', 'اکنون کنترل این نشست مرورگر با شماست؛ می‌توانید مستقیماً در نمای زنده تعامل کنید.'));
     } catch (err) { showToast((err as Error).message); }
   };
 
@@ -132,14 +132,14 @@ function ComputerPanel({ bot, projectId }: { bot: Agent; projectId: string }): R
     if (!current) return;
     try {
       await api('browserReleaseLease', { tabId: current.id, agentId: bot.id });
-      showToast(`Browser session handed back to ${bot.name}.`);
+      showToast(bi(__lang, `Browser session handed back to ${bot.name}.`, `نشست مرورگر به ${bot.name} بازگردانده شد.`));
     } catch (err) { showToast((err as Error).message); }
   };
 
   const userInControl = !current || current.controller === 'user';
 
   return (
-    <aside className="kb-detail-panel" aria-label="Agent computer" data-testid="computer-panel">
+    <aside className="kb-detail-panel" aria-label={bi(__lang, 'Agent computer', 'رایانهٔ ایجنت')} data-testid="computer-panel">
       <div className="kb-panel-header">
         <span className="fill" />
         <button className="kb-icon-btn" onClick={() => setPanel('profile')} aria-label={bi(__lang, 'Bot settings', 'تنظیمات ایجنت')}><Settings2 size={16} /></button>
@@ -155,40 +155,40 @@ function ComputerPanel({ bot, projectId }: { bot: Agent; projectId: string }): R
               </div>
               <div className="kb-screen-slot" ref={slotRef} data-testid="computer-screen-slot">
                 {viewMode === 'snapshot' && (snapshotImg ? (
-                  <img src={snapshotImg} className="kb-screen-img" alt={`${bot.name} screen snapshot`} onClick={() => setViewMode('live')} title="Click to switch to live interactive view" />
+                  <img src={snapshotImg} className="kb-screen-img" alt={`${bot.name} screen snapshot`} onClick={() => setViewMode('live')} title={bi(__lang, 'Click to switch to live interactive view', 'برای سوییچ به نمای زنده و تعاملی کلیک کنید')} />
                 ) : <div className="kb-screen-empty"><Monitor size={22} /><p>{bi(__lang, 'Capturing screen…', 'در حال گرفتن تصویر صفحه…')}</p></div>)}
               </div>
               <div className="kb-screen-meta">
-                <span className="small muted ellipsis">{bot.name}&apos;s screen · {current.url === 'about:blank' ? 'New tab' : safeHost(current.url)}</span>
+                <span className="small muted ellipsis">{bot.name}&apos;s screen · {current.url === 'about:blank' ? bi(__lang, 'New tab', 'تب جدید') : safeHost(current.url)}</span>
                 <StatusBadge status={current.controller === 'agent' ? 'agent control' : 'your control'} />
               </div>
             </>
           ) : (
             <div className="kb-screen-empty" ref={slotRef}>
               <Monitor size={26} />
-              <p>No browser session is open for this workspace yet.</p>
+              <p>{bi(__lang, 'No browser session is open for this workspace yet.', 'هنوز نشست مرورگری برای این فضای کاری باز نشده است.')}</p>
               <button className="btn btn-sm btn-primary" disabled={starting} onClick={() => void openSession()} data-testid="open-bot-browser-btn">
-                {starting ? 'Opening…' : `Open ${bot.name}'s browser`}
+                {starting ? bi(__lang, 'Opening…', 'در حال باز کردن…') : bi(__lang, `Open ${bot.name}'s browser`, `باز کردن مرورگر ${bot.name}`)}
               </button>
             </div>
           )}
         </div>
         {current && (
           <div className="kb-computer-actions">
-            <div className="kb-control-label">{userInControl ? 'You have control' : `${bot.name} has control`}</div>
+            <div className="kb-control-label">{userInControl ? bi(__lang, 'You have control', 'کنترل دست شماست') : bi(__lang, `${bot.name} has control`, `کنترل دست ${bot.name} است`)}</div>
             <div className="row" style={{ justifyContent: 'center', gap: 7 }}>
               {userInControl ? (
                 <button className="btn btn-soft btn-sm" onClick={() => void handBack()} disabled={securityState?.emergencyStopped} data-testid="hand-back-btn">
-                  <Monitor size={13} /> Hand back to {bot.name}
+                  <Monitor size={13} /> {bi(__lang, 'Hand back to', 'بازگرداندن کنترل به')} {bot.name}
                 </button>
               ) : (
                 <button className="btn btn-soft btn-sm" onClick={() => void takeControl()} data-testid="take-control-btn">
-                  <Maximize2 size={13} /> Take control
+                  <Maximize2 size={13} /> {bi(__lang, 'Take control', 'گرفتن کنترل')}
                 </button>
               )}
-              <button className="btn btn-sm" onClick={() => navigate('browser')} title="Open full browser workspace"><ExternalLink size={13} /></button>
+              <button className="btn btn-sm" onClick={() => navigate('browser')} title={bi(__lang, 'Open full browser workspace', 'باز کردن فضای کاری کامل مرورگر')}><ExternalLink size={13} /></button>
             </div>
-            <div className="kb-computer-note">Runs in isolated sandboxed Chromium view (no Node or app IPC). Desktop-wide mouse/keyboard control is not exposed as an untargeted tool.</div>
+            <div className="kb-computer-note">{bi(__lang, 'Runs in isolated sandboxed Chromium view (no Node or app IPC). Desktop-wide mouse/keyboard control is not exposed as an untargeted tool.', 'در نمای Chromium ایزوله و sandboxed اجرا می‌شود (بدون دسترسی Node یا IPC برنامه). کنترل سراسری ماوس/صفحه‌کلید به‌صورت ابزار بی‌هدف ارائه نمی‌شود.')}</div>
           </div>
         )}
         <BotRoutinesSection agentId={bot.id} compact />
@@ -217,6 +217,8 @@ function safeHost(u: string): string {
 export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
   const __lang = useApp().lang;
   const { setPanel, setProfileTab, profileTab, setAgentModal, showToast, refreshProjectData, activeConversationId, project, openPlugins, settings } = useApp();
+  const tOn = bi(__lang, 'on', 'روشن');
+  const tOff = bi(__lang, 'off', 'خاموش');
   const tabs = ['Overview', 'Knowledge', 'Memory', 'Routines', 'Files'];
   const [memoryItems, setMemoryItems] = useState<MemoryEntry[]>([]);
   const [policyOpen, setPolicyOpen] = useState(false);
@@ -249,7 +251,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
         <div className="kb-profile-card">
           <BotAvatar agent={bot} size={56} />
           <h2>{bot.name}</h2>
-          <p>{statusLabel(bot.role.replace('-', ' '))}</p>
+          <p>{__lang === 'fa' ? localizeRole(bot.role, __lang) : statusLabel(bot.role.replace(/-/g, ' '))}</p>
           <div className="kb-profile-actions">
             <button className="btn btn-soft btn-sm" onClick={() => setAgentModal({ open: true, agent: bot })} data-testid="edit-profile-btn"><PenTool size={12} />{bi(__lang, 'Edit profile', 'ویرایش پروفایل')}</button>
             <button className="btn btn-soft btn-sm" onClick={async () => { await api('agentUpdate', { agentId: bot.id, patch: { pinned: !bot.pinned } }); await refreshProjectData(); showToast(bot.pinned ? (bi(__lang, 'Unpinned', 'سنجاق برداشته شد')) : bi(__lang, 'Pinned to top of roster', 'در بالای فهرست سنجاق شد')); }} data-testid="pin-bot-btn">
@@ -257,9 +259,9 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
             </button>
           </div>
         </div>
-        <div className="kb-panel-tabs" role="tablist">
+        <div className="kb-panel-tabs" role="tablist" data-testid="bot-profile-tabs">
           {tabs.map((t) => (
-            <button key={t} role="tab" aria-selected={profileTab === t} className={profileTab === t ? 'active' : ''} onClick={() => setProfileTab(t)} data-testid={`profile-tab-${t.toLowerCase()}`}>{profileTabLabel(t, __lang)}</button>
+            <button key={t} role="tab" dir="auto" aria-selected={profileTab === t} className={profileTab === t ? 'active' : ''} onClick={() => setProfileTab(t)} data-testid={`profile-tab-${t.toLowerCase()}`}>{profileTabLabel(t, __lang)}</button>
           ))}
         </div>
 
@@ -272,23 +274,23 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
             </section>
             <section className="kb-panel-section">
               <h2>{bi(__lang, 'Role & responsibilities', 'نقش و مسئولیت\u200cها')}</h2>
-              <p className="kb-body-muted" dir="auto">{bot.instructions || 'No custom standing instructions.'}</p>
+              <p className="kb-body-muted" dir="auto">{bot.instructions || bi(__lang, 'No custom standing instructions.', 'دستور دائمی سفارشی ثبت نشده است.')}</p>
             </section>
             <section className="kb-panel-section">
               <h2>{bi(__lang, 'Access', 'دسترسی')}</h2>
               <button className="kb-line-item" onClick={() => setPolicyOpen(true)} data-testid="policy-row-btn">
                 <span className="ic"><ShieldCheck size={15} /></span>
-                <span className="fill"><b>{bi(__lang, 'Approval policy', 'سیاست تأیید')}</b><small>{bot.modePref === 'plan' ? 'Plan mode (read-only planning)' : 'Ask before acting (Default mode)'}</small></span>
+                <span className="fill"><b>{bi(__lang, 'Approval policy', 'سیاست تأیید')}</b><small>{bot.modePref === 'plan' ? bi(__lang, 'Plan mode (read-only planning)', 'حالت برنامه‌ریزی (فقط خواندنی)') : bi(__lang, 'Ask before acting (Default mode)', 'پرسیدن پیش از اجرا (حالت پیش‌فرض)')}</small></span>
                 <ChevronRight size={14} />
               </button>
               <button className="kb-line-item" onClick={() => { setPanel(null); openPlugins('mcp'); }} data-testid="connected-tools-row-btn">
                 <span className="ic"><Layers3 size={15} /></span>
-                <span className="fill"><b>{bi(__lang, 'Connected tools & plugins', 'ابزارها و افزونه\u200cهای متصل')}</b><small>{mcp.filter((m) => m.enabled).length} MCP enabled · {skills.filter((s) => s.enabledScopes.length > 0).length} skills active</small></span>
+                <span className="fill"><b>{bi(__lang, 'Connected tools & plugins', 'ابزارها و افزونه\u200cهای متصل')}</b><small>{bi(__lang, `${mcp.filter((m) => m.enabled).length} MCP enabled · ${skills.filter((s) => s.enabledScopes.length > 0).length} skills active`, `${mcp.filter((m) => m.enabled).length} سرور MCP فعال · ${skills.filter((s) => s.enabledScopes.length > 0).length} مهارت فعال`)}</small></span>
                 <ChevronRight size={14} />
               </button>
               <button className="kb-line-item" onClick={() => setAgentModal({ open: true, agent: bot })}>
                 <span className="ic"><Settings2 size={15} /></span>
-                <span className="fill"><b>{bi(__lang, 'Scope & permissions', 'محدوده و مجوزها')}</b><small>Delegation {bot.scope.allowDelegation ? 'on' : 'off'} · Browser {bot.scope.allowBrowser ? 'on' : 'off'} · Max depth {bot.scope.maxDelegationDepth}</small></span>
+                <span className="fill"><b>{bi(__lang, 'Scope & permissions', 'محدوده و مجوزها')}</b><small>{bi(__lang, 'Delegation', 'تفویض')} {bot.scope.allowDelegation ? tOn : tOff} · {bi(__lang, 'Browser', 'مرورگر')} {bot.scope.allowBrowser ? tOn : tOff} · {bi(__lang, 'Max depth', 'حداکثر عمق')} {bot.scope.maxDelegationDepth}</small></span>
                 <ChevronRight size={14} />
               </button>
               {project?.repos.some((r) => r.isGit) && (
@@ -307,7 +309,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
                   if (!activeConversationId) return;
                   await api('conversationUpdate', { conversationId: activeConversationId, patch: { archived: true } });
                   await refreshProjectData();
-                  showToast('Conversation archived');
+                  showToast(bi(__lang, 'Conversation archived', 'گفتگو بایگانی شد'));
                 }}>{bi(__lang, 'Archive', 'بایگانی')}</button>
               </div>
             </section>
@@ -318,7 +320,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
           <section className="kb-panel-section">
             <div className="row space-between" style={{ marginBottom: 8 }}>
               <h2 style={{ margin: 0 }}>{bi(__lang, 'Saved memory', 'حافظه\u200cهای ذخیره\u200cشده')}</h2>
-              <button className="kb-icon-btn" onClick={() => { setAddMemOpen((v) => !v); setMemBody(''); }} aria-label="Add memory" data-testid="profile-memory-add-btn"><Plus size={16} /></button>
+              <button className="kb-icon-btn" onClick={() => { setAddMemOpen((v) => !v); setMemBody(''); }} aria-label={bi(__lang, 'Add memory', 'افزودن حافظه')} data-testid="profile-memory-add-btn"><Plus size={16} /></button>
             </div>
             {addMemOpen && (
               <div className="form-grid-1" style={{ marginBottom: 10, gap: 8 }}>
@@ -341,7 +343,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
                 <div className="fill">
                   {m.title && <b>{m.title}</b>}
                   <p dir="auto">{m.body}</p>
-                  <small>{m.state === 'candidate' ? 'Candidate — needs your confirmation' : m.ownerType === 'project' ? 'Shared project memory' : 'Bot memory'}</small>
+                  <small>{m.state === 'candidate' ? bi(__lang, 'Candidate — needs your confirmation', 'پیشنهادی — نیازمند تأیید شما') : m.ownerType === 'project' ? bi(__lang, 'Shared project memory', 'حافظهٔ مشترک پروژه') : bi(__lang, 'Bot memory', 'حافظهٔ ایجنت')}</small>
                   {m.state === 'candidate' && (
                     <div className="row mt-4" style={{ gap: 6 }}>
                       <button className="btn btn-sm btn-primary" onClick={async () => { await api('memorySetState', { memoryId: m.id, state: 'confirmed' }); await loadMem(); }}>{bi(__lang, 'Confirm', 'تأیید')}</button>
@@ -349,7 +351,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
                     </div>
                   )}
                 </div>
-                <button className="kb-icon-btn" onClick={async () => { await api('memoryDelete', { memoryId: m.id }); await loadMem(); }} aria-label="Delete memory">×</button>
+                <button className="kb-icon-btn" onClick={async () => { await api('memoryDelete', { memoryId: m.id }); await loadMem(); }} aria-label={bi(__lang, 'Delete memory', 'حذف حافظه')}>×</button>
               </div>
             ))}
           </section>
@@ -403,21 +405,21 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
       {policyOpen && (
         <Modal title={bi(__lang, 'Action approval policy', 'سیاست تأیید عملیات')} onClose={() => setPolicyOpen(false)}>
           <div className="form-grid-1">
-            <p className="small muted">Always Ask is enforced for non-read-only shell commands and every file write through the client boundary. Auto and YOLO modes are blocked by app policy.</p>
+            <p className="small muted">{bi(__lang, 'Always Ask is enforced for non-read-only shell commands and every file write through the client boundary. Auto and YOLO modes are blocked by app policy.', 'برای دستورهای شل غیر فقط‌خواندنی و هر نوشتن فایل در مرز کلاینت، حالت «همیشه بپرس» اجباری است. حالت‌های Auto و YOLO توسط سیاست برنامه مسدود هستند.')}</p>
             <button className="btn" onClick={async () => {
-              if (!activeConversationId) { showToast('Open a chat with this bot first'); return; }
+              if (!activeConversationId) { showToast(bi(__lang, 'Open a chat with this bot first', 'ابتدا یک گفتگو با این ایجنت باز کنید')); return; }
               await api('conversationSetMode', { conversationId: activeConversationId, modeId: 'default' });
               await refreshProjectData();
               setPolicyOpen(false);
-              showToast('Mode set to Always Ask (Default)');
-            }}>Default · Always Ask {bot.modePref !== 'plan' ? '✓' : ''}</button>
+              showToast(bi(__lang, 'Mode set to Always Ask (Default)', 'حالت به «همیشه بپرس (پیش‌فرض)» تغییر کرد'));
+            }}>{bi(__lang, 'Default · Always Ask', 'پیش‌فرض · همیشه بپرس')} {bot.modePref !== 'plan' ? '✓' : ''}</button>
             <button className="btn" onClick={async () => {
-              if (!activeConversationId) { showToast('Open a chat with this bot first'); return; }
+              if (!activeConversationId) { showToast(bi(__lang, 'Open a chat with this bot first', 'ابتدا یک گفتگو با این ایجنت باز کنید')); return; }
               await api('conversationSetMode', { conversationId: activeConversationId, modeId: 'plan' });
               await refreshProjectData();
               setPolicyOpen(false);
-              showToast('Mode set to Plan mode');
-            }}>Plan mode (read-only planning) {bot.modePref === 'plan' ? '✓' : ''}</button>
+              showToast(bi(__lang, 'Mode set to Plan mode', 'حالت به «برنامه‌ریزی» تغییر کرد'));
+            }}>{bi(__lang, 'Plan mode (read-only planning)', 'حالت برنامه‌ریزی (فقط خواندنی)')} {bot.modePref === 'plan' ? '✓' : ''}</button>
           </div>
         </Modal>
       )}
@@ -442,18 +444,18 @@ function GroupProfilePanel({ convId }: { convId: string }): React.ReactElement {
         <div className="kb-profile-card">
           <BotAvatar group seed={conv.id} size={56} />
           <h2>{conv.title}</h2>
-          <p>{members.length} members</p>
+          <p>{bi(__lang, `${members.length} members`, `${members.length} عضو`)}</p>
         </div>
         <div className="kb-panel-tabs">
-          {(['Overview', 'Members', 'Files'] as const).map((t) => <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{profileTabLabel(t, __lang)}</button>)}
+          {(['Overview', 'Members', 'Files'] as const).map((t) => <button key={t} dir="auto" className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{profileTabLabel(t, __lang)}</button>)}
         </div>
         {tab === 'Overview' && (
           <section className="kb-panel-section">
             <h2>{bi(__lang, 'About this group', 'درباره این گروه')}</h2>
-            <p className="kb-body-muted">Bots in a group stay silent unless addressed with @Mention or delegated work. Shared history is visible to every member.</p>
+            <p className="kb-body-muted">{bi(__lang, 'Bots in a group stay silent unless addressed with @Mention or delegated work. Shared history is visible to every member.', 'ایجنت‌ها در گروه خاموش می‌مانند مگر اینکه با @ یادآوری شوند یا کاری به آن‌ها تفویض شود. تاریخچهٔ مشترک برای همهٔ اعضا قابل مشاهده است.')}</p>
             <div className="mt-8">
               <label className="field-label">{bi(__lang, 'Group name', 'نام گروه')}</label>
-              <GroupTitleEditor initial={conv.title} onSave={async (title) => { await api('conversationUpdate', { conversationId: conv.id, patch: { title } }); await refreshProjectData(); showToast('Group renamed'); }} />
+              <GroupTitleEditor initial={conv.title} onSave={async (title) => { await api('conversationUpdate', { conversationId: conv.id, patch: { title } }); await refreshProjectData(); showToast(bi(__lang, 'Group renamed', 'نام گروه تغییر کرد')); }} />
             </div>
             <button className="btn btn-sm mt-8" onClick={async () => {
               await api('conversationUpdate', { conversationId: conv.id, patch: { archived: true } });
@@ -468,7 +470,7 @@ function GroupProfilePanel({ convId }: { convId: string }): React.ReactElement {
             {members.map((m) => (
               <button key={m.id} className="kb-line-item" onClick={() => { setPanel(null); void openDirectWithAgent(m.id); }}>
                 <BotAvatar agent={m} size={30} showPresence={false} />
-                <span className="col fill"><b>{m.name}</b><small>{statusLabel(m.role)}</small></span>
+                <span className="col fill"><b>{m.name}</b><small>{__lang === 'fa' ? localizeRole(m.role, __lang) : statusLabel(m.role)}</small></span>
                 <ChevronRight size={14} />
               </button>
             ))}
@@ -511,14 +513,14 @@ function BotRoutinesSection({ agentId, compact }: { agentId: string; compact?: b
             <span className="ic"><Clock3 size={14} /></span>
             <div className="fill">
               <b>{r.name}</b>
-              <small>{r.cron} · {r.timezone} {r.enabled ? `· next ${r.nextAt ? fmtDateTime(r.nextAt) : '—'}` : '· Paused'}</small>
+              <small>{r.cron} · {r.timezone} {r.enabled ? `· ${bi(__lang, 'next', 'بعدی')} ${r.nextAt ? fmtDateTime(r.nextAt) : '—'}` : `· ${bi(__lang, 'Paused', 'متوقف')}`}</small>
             </div>
             <button
               type="button"
               role="switch"
               className="kb-switch"
               aria-checked={r.enabled}
-              aria-label={`Enable routine ${r.name}`}
+              aria-label={bi(__lang, `Enable routine ${r.name}`, `فعال‌سازی روتین ${r.name}`)}
               onClick={async () => {
                 try {
                   await api('routineUpdate', { routineId: r.id, patch: { enabled: !r.enabled } });
@@ -561,35 +563,35 @@ function RoutineFormModal({ agentId, onClose }: { agentId: string; onClose: () =
   }, [cron, tz]);
 
   return (
-    <Modal title="Create routine" onClose={onClose} footer={<><button className="btn" onClick={onClose}>{bi(__lang, 'Cancel', 'لغو')}</button><button className="btn btn-primary" disabled={busy || !name.trim() || !prompt.trim() || Boolean(previewErr)} onClick={async () => {
+    <Modal title={bi(__lang, 'Create routine', 'ساخت روتین')} onClose={onClose} footer={<><button className="btn" onClick={onClose}>{bi(__lang, 'Cancel', 'لغو')}</button><button className="btn btn-primary" disabled={busy || !name.trim() || !prompt.trim() || Boolean(previewErr)} onClick={async () => {
       if (!projectId) return;
       setBusy(true);
       try {
         await api('routineCreate', { projectId, agentId, name: name.trim(), prompt, cron, timezone: tz, missedPolicy, cooldownMinutes: 5, maxRunMinutes, enabled: false });
         await refreshProjectData();
         onClose();
-        showToast('Routine created (paused by default; enable with its switch)');
+        showToast(bi(__lang, 'Routine created (paused by default; enable with its switch)', 'روتین ساخته شد (به‌صورت پیش‌فرض متوقف است؛ با سوییچ آن فعال کنید)'));
       } catch (e) { showToast((e as Error).message); } finally { setBusy(false); }
     }} data-testid="save-routine-panel-btn">{bi(__lang, 'Create paused', 'ساخت به صورت متوقف')}</button></>}>
       <div className="form-grid-1">
-        <label className="field-label">Name<input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={bi(__lang, 'Morning code review', 'مثلاً بازبینی کد صبحگاهی')} data-testid="routine-name-panel-input" /></label>
-        <label className="field-label">Instructions<textarea className="textarea" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={bi(__lang, 'Summarize repo status and propose next tasks', 'وضعیت مخزن را خلاصه کن و تسک\u200cهای بعدی را پیشنهاد بده')} /></label>
+        <label className="field-label">{bi(__lang, 'Name', 'نام')}<input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={bi(__lang, 'Morning code review', 'مثلاً بازبینی کد صبحگاهی')} data-testid="routine-name-panel-input" /></label>
+        <label className="field-label">{bi(__lang, 'Instructions', 'دستورالعمل')}<textarea className="textarea" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={bi(__lang, 'Summarize repo status and propose next tasks', 'وضعیت مخزن را خلاصه کن و تسک\u200cهای بعدی را پیشنهاد بده')} /></label>
         <div className="form-grid">
-          <label className="field-label">Cron schedule<input className="input mono" dir="ltr" value={cron} onChange={(e) => setCron(e.target.value)} /></label>
-          <label className="field-label">Timezone<input className="input" value={tz} onChange={(e) => setTz(e.target.value)} /></label>
+          <label className="field-label">{bi(__lang, 'Cron schedule', 'زمان‌بندی Cron')}<input className="input mono" dir="ltr" value={cron} onChange={(e) => setCron(e.target.value)} /></label>
+          <label className="field-label">{bi(__lang, 'Timezone', 'منطقهٔ زمانی')}<input className="input" value={tz} onChange={(e) => setTz(e.target.value)} /></label>
         </div>
         <div className="form-grid">
-          <label className="field-label">Missed run policy<select className="select" value={missedPolicy} onChange={(e) => setMissedPolicy(e.target.value as 'skip' | 'catch_up_once')}><option value="skip">{bi(__lang, 'Skip missed', 'رد کردن اجراهای جاافتاده')}</option><option value="catch_up_once">{bi(__lang, 'Catch up once', 'یک بار جبران از دست رفته')}</option></select></label>
-          <label className="field-label">Max run minutes<input className="input" type="number" min={1} max={240} value={maxRunMinutes} onChange={(e) => setMaxRunMinutes(Number(e.target.value))} /></label>
+          <label className="field-label">{bi(__lang, 'Missed run policy', 'سیاست اجراهای جاافتاده')}<select className="select" value={missedPolicy} onChange={(e) => setMissedPolicy(e.target.value as 'skip' | 'catch_up_once')}><option value="skip">{bi(__lang, 'Skip missed', 'رد کردن اجراهای جاافتاده')}</option><option value="catch_up_once">{bi(__lang, 'Catch up once', 'یک بار جبران از دست رفته')}</option></select></label>
+          <label className="field-label">{bi(__lang, 'Max run minutes', 'حداکثر دقیقه اجرا')}<input className="input" type="number" min={1} max={240} value={maxRunMinutes} onChange={(e) => setMaxRunMinutes(Number(e.target.value))} /></label>
         </div>
-        {previewErr ? <div className="small red">{previewErr}</div> : <div className="small muted">Next runs: {preview.map((p) => fmtDateTime(p)).join(' · ') || '…'}</div>}
+        {previewErr ? <div className="small red">{previewErr}</div> : <div className="small muted">{bi(__lang, 'Next runs', 'اجراهای بعدی')}: {preview.map((p) => fmtDateTime(p)).join(' · ') || '…'}</div>}
       </div>
     </Modal>
   );
 }
 
 function profileTabLabel(key: string, lang: 'en' | 'fa'): string {
-  if (key === 'Knowledge') return lang === 'fa' ? 'دانش و قواعد' : 'Knowledge';
+  if (key === 'Knowledge') return lang === 'fa' ? 'دانش' : 'Knowledge';
   if (lang !== 'fa') return key;
   switch (key) {
     case 'Overview': return 'نمای کلی';

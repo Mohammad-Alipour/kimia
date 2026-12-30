@@ -47,6 +47,7 @@ export const InstalledPluginSchema = z.object({
   catalogId: z.string().nullable(),
   installedAt: z.string().nullable(),
   originalSource: z.string().nullable(),
+  iconUrl: z.string().nullable().default(null),
 });
 export type InstalledPlugin = z.infer<typeof InstalledPluginSchema>;
 

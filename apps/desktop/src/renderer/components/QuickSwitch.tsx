@@ -3,6 +3,7 @@ import { Modal } from './common.js';
 import { api } from '../api.js';
 import { useApp } from '../store.js';
 import { te } from '../locales-extra.js';
+import { localizeRole, localizeStatus } from '../i18n.js';
 
 interface Item {
   group: string;
@@ -60,9 +61,9 @@ export function QuickSwitch(): React.ReactElement {
       { group: settingsG, id: 'v-settings', label: te('goToSettingsItem', lang), sub: viewSub, run: () => navigate('settings') },
       { group: settingsG, id: 'v-shortcuts', label: lang === 'fa' ? 'میانبرهای کیبورد' : 'Keyboard shortcuts', sub: settingsG, run: () => openSettings('about') },
     ];
-    for (const a of agents) list.push({ group: botsG, id: `a-${a.id}`, label: a.name, sub: `${te('teammateCategoryLabel', lang)} · ${a.role}`, run: () => void openDirectWithAgent(a.id) });
+    for (const a of agents) list.push({ group: botsG, id: `a-${a.id}`, label: a.name, sub: `${te('teammateCategoryLabel', lang)} · ${localizeRole(a.role, lang)}`, run: () => void openDirectWithAgent(a.id) });
     for (const c of conversations) if (c.kind !== 'task') list.push({ group: botsG, id: `c-${c.id}`, label: c.title, sub: `${te('conversationCategoryLabel', lang)}`, run: () => openConversation(c.id) });
-    for (const taskItem of tasks.slice(0, 30)) list.push({ group: actionsG, id: `t-${taskItem.id}`, label: taskItem.brief.slice(0, 80), sub: `${te('taskCategoryLabel', lang)} · ${taskItem.status}`, run: () => { setSelectedTaskId(taskItem.id); navigate('tasks'); } });
+    for (const taskItem of tasks.slice(0, 30)) list.push({ group: actionsG, id: `t-${taskItem.id}`, label: taskItem.brief.slice(0, 80), sub: `${te('taskCategoryLabel', lang)} · ${localizeStatus(taskItem.status, lang)}`, run: () => { setSelectedTaskId(taskItem.id); navigate('tasks'); } });
     for (const p of projects) list.push({ group: settingsG, id: `p-${p.id}`, label: te('switchProjectItem', lang, { name: p.name }), sub: te('workspaceCategoryLabel', lang), run: () => selectProject(p.id) });
     void projectId;
     const q = query.trim().toLowerCase();

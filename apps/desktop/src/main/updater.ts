@@ -13,6 +13,7 @@ import {
   KIMIA_RELEASES_URL,
   RELEASE_MANIFEST_FILE_NAME,
   RELEASE_SIGNATURE_FILE_NAME,
+  classifyUpdateErrorMessage,
   evaluateDiskSpace,
   evaluateInstallGuard,
   friendlyUpdateError,
@@ -309,6 +310,7 @@ export class AppUpdateManager {
       lastCheckedAt: null,
       lastError: null,
       statusMessage: 'Automatic updates check official GitHub Releases for signed releases.',
+      statusMessageCode: 'idle',
       autoCheck: settings.autoCheckUpdates,
       autoDownload: settings.autoDownloadUpdates,
       channel: settings.betaUpdates ? 'beta' : 'stable',
@@ -322,15 +324,20 @@ export class AppUpdateManager {
     };
 
     if (isHomebrew) {
-      this.state.statusMessage = 'Installed via Homebrew. Update with: brew upgrade --cask mohammad-alipour/tap/kimia';
+      this.setStatusMessage('idle_homebrew', 'Installed via Homebrew. Update with: brew upgrade --cask mohammad-alipour/tap/kimia');
     } else if (!this.state.canGuidedInstall) {
-      this.state.statusMessage = 'Check releases here; install updates manually from GitHub Releases (DMG).';
+      this.setStatusMessage('idle_manual', 'Check releases here; install updates manually from GitHub Releases (DMG).');
     }
 
     // Surface one-time result from guided helper after restart/rollback.
     try {
       const prev = readAndConsumeInstallResult(this.userDataDir);
       if (prev) {
+        this.state.postInstallNoticeCode = prev.status === 'success' ? 'notice_success'
+          : prev.status === 'gatekeeper_pending' ? 'notice_gatekeeper'
+          : prev.status === 'rolled_back' ? 'notice_rolled_back'
+          : prev.status === 'rollback_blocked' ? 'notice_rollback_blocked' : 'notice_failed';
+        this.state.postInstallNoticeArgs = { version: prev.version, code: prev.code };
         this.state.postInstallNotice = prev.status === 'success'
           ? `Updated to Kimia ${prev.version} successfully.`
           : prev.status === 'gatekeeper_pending'
@@ -340,7 +347,7 @@ export class AppUpdateManager {
               : prev.status === 'rollback_blocked'
                 ? `Automatic rollback was held for data safety (${prev.code}); previous version backup remains available on disk.`
                 : `Update did not complete; current installation was left unchanged (${prev.code}).`;
-        this.state.statusMessage = this.state.postInstallNotice;
+        this.setStatusMessage(this.state.postInstallNoticeCode, this.state.postInstallNotice, this.state.postInstallNoticeArgs);
         this.deps.orch.store.addAudit({ actionClass: 'update_install_result', target: 'app-update', outcome: prev.status, metadata: { code: prev.code, version: prev.version } });
       }
       this.cleanupStaleBackups(prev?.code === 'INSTALLED' ? prev.version : null);
@@ -364,6 +371,12 @@ export class AppUpdateManager {
     return { ...this.state };
   }
 
+  private setStatusMessage(code: string, text: string, args?: Record<string, string | number>): void {
+    this.state.statusMessage = text;
+    this.state.statusMessageCode = code;
+    this.state.statusMessageArgs = args ?? null;
+  }
+
   private push(): void {
     if (!this.disposed) this.deps.emit(this.getState());
   }
@@ -380,7 +393,7 @@ export class AppUpdateManager {
       this.manifest = null;
       if (!this.downloadPromise && this.state.status !== 'installing') {
         this.state.status = 'idle';
-        this.state.statusMessage = 'Update channel changed. Click Check for Updates.';
+        this.setStatusMessage('channel_changed', 'Update channel changed. Click Check for Updates.');
         this.state.percent = null;
       }
     }
@@ -456,7 +469,14 @@ export class AppUpdateManager {
       httpGetBuffer(manifestUrl, { allowLoopbackTest: this.testMode, kind: 'asset', maxBytes: MAX_META_BYTES, timeoutMs: 20_000 }),
       httpGetBuffer(sigUrl, { allowLoopbackTest: this.testMode, kind: 'asset', maxBytes: MAX_SIG_BYTES, timeoutMs: 20_000 }),
     ]);
-    const manifest = verifyAndParseReleaseManifest(mRes.body, sRes.body.toString('utf8'));
+    let testKeyPem: string | undefined;
+    if (this.testMode && process.env.KIMI_TEST_RELEASE_PUBLIC_KEY_FILE) {
+      try {
+        const f = process.env.KIMI_TEST_RELEASE_PUBLIC_KEY_FILE;
+        if (fs.existsSync(f) && fs.statSync(f).size < 8192) testKeyPem = fs.readFileSync(f, 'utf8');
+      } catch { testKeyPem = undefined; }
+    }
+    const manifest = verifyAndParseReleaseManifest(mRes.body, sRes.body.toString('utf8'), testKeyPem);
     if (manifest.version !== version) {
       throw new AppError('RELEASE_MANIFEST_INVALID', `Manifest version ${manifest.version} does not match release tag ${version}`);
     }
@@ -504,14 +524,14 @@ export class AppUpdateManager {
       this.state.status = 'checking';
       this.state.lastError = null;
       this.state.retryAttempt = 0;
-      this.state.statusMessage = 'Checking GitHub Releases for the latest release…';
+      this.setStatusMessage('checking', 'Checking GitHub Releases for the latest release…');
       this.push();
       try {
         const info = await this.resolveReleaseInfo();
         const { manifest, asset } = info;
         if (!manifest || !asset) {
           this.state.status = 'not-available';
-          this.state.statusMessage = 'Only a pre-release is published; stable channel will not offer it.';
+          this.setStatusMessage('prerelease_only', 'Only a pre-release is published; stable channel will not offer it.');
           this.state.lastCheckedAt = new Date().toISOString();
           this.push();
           return this.getState();
@@ -535,16 +555,16 @@ export class AppUpdateManager {
         if (cmp > 0) {
           this.state.status = 'available';
           const mb = (asset.sizeBytes / (1024 * 1024)).toFixed(1);
-          this.state.statusMessage = `Kimia ${info.version} is available (download size ~${mb} MB).`;
+          this.setStatusMessage('available', `Kimia ${info.version} is available (download size ~${mb} MB).`, { version: info.version, mb });
           this.push();
-          if (this.state.autoDownload && !this.isHomebrew) void this.download().catch(() => undefined);
+          if (this.state.autoDownload && !this.isHomebrew && this.getState().canGuidedInstall) void this.download().catch(() => undefined);
         } else if (cmp === 0) {
           this.state.status = 'not-available';
-          this.state.statusMessage = `Kimia is up to date (${this.state.currentVersion}).`;
+          this.setStatusMessage('up_to_date', `Kimia is up to date (${this.state.currentVersion}).`, { version: this.state.currentVersion });
           this.push();
         } else {
           this.state.status = 'not-available';
-          this.state.statusMessage = `Downgrade blocked: latest listed version ${info.version} is older than installed ${this.state.currentVersion}.`;
+          this.setStatusMessage('ahead_of_latest', `You are running Kimia ${this.state.currentVersion}, which is newer than the latest published release v${info.version}. No update needed.`, { current: this.state.currentVersion, latest: info.version });
           this.push();
         }
         return this.getState();
@@ -569,6 +589,8 @@ export class AppUpdateManager {
     }
     this.state.lastError = msg;
     this.state.statusMessage = msg;
+    this.state.statusMessageCode = e?.code === 'UPGRADE_PATH_TOO_OLD' ? 'err_upgradepath' : e?.code === 'RELEASE_MANIFEST_MISSING' ? 'err_manifest' : classifyUpdateErrorMessage(msg);
+    this.state.statusMessageArgs = e?.code === 'UPGRADE_PATH_TOO_OLD' ? { min: (String(e.message || '').match(/minimum version is ([0-9.]+)/)?.[1] || '') } : null;
     this.state.lastCheckedAt = new Date().toISOString();
     if (/cancel/i.test(msg) && this.state.latestVersion) {
       this.state.status = 'available';
@@ -591,12 +613,12 @@ export class AppUpdateManager {
 
   private async performDownload(): Promise<UpdateState> {
     if (this.state.status === 'installing' || this.installPromise) {
-      this.state.statusMessage = 'Update installation is already in progress.';
+      this.setStatusMessage('updating_in_progress', 'Update installation is already in progress.');
       this.push();
       return this.getState();
     }
     if (this.isHomebrew) {
-      this.state.statusMessage = 'This copy is managed by Homebrew. Run brew upgrade --cask mohammad-alipour/tap/kimia instead.';
+      this.setStatusMessage('brew_manual_cmd', 'This copy is managed by Homebrew. Run brew upgrade --cask mohammad-alipour/tap/kimia instead.');
       this.state.postInstallNotice = null;
       this.push();
       return this.getState();
@@ -608,7 +630,7 @@ export class AppUpdateManager {
     // Re-verify version is strictly newer right before starting download (no downgrade download)
     if (!this.state.latestVersion || !semver.gt(this.state.latestVersion, this.state.currentVersion) || !this.expectedSha256 || !this.expectedSizeBytes || !this.downloadUrl || !this.expectedSizeBytes) {
       this.state.status = 'not-available';
-      this.state.statusMessage = 'No newer verified version available to download (downgrade is not permitted).';
+      this.setStatusMessage('no_verified_download', 'No newer verified version available to download (downgrade is not permitted).');
       this.push();
       return this.getState();
     }
@@ -647,7 +669,7 @@ export class AppUpdateManager {
         this.state.totalBytes = sizeBytes;
         this.state.lastError = null;
         this.state.retryAttempt = 0;
-        this.state.statusMessage = 'Downloading update package… 0%';
+        this.setStatusMessage('downloading', 'Downloading update package… 0%');
         this.push();
         try {
           const maxAttempts = 3;
@@ -663,7 +685,7 @@ export class AppUpdateManager {
                   this.state.transferredBytes = received;
                   this.state.totalBytes = total;
                   this.state.bytesPerSecond = Math.round(bps);
-                  this.state.statusMessage = `Downloading update package… ${this.state.percent ?? 0}%`;
+                  this.setStatusMessage('downloading', `Downloading update package… ${this.state.percent ?? 0}%`, { percent: this.state.percent ?? 0 });
                   if (now - this.lastProgressEmit >= 120 || (this.state.percent !== null && this.state.percent >= 100)) {
                     this.lastProgressEmit = now;
                     this.push();
@@ -677,7 +699,7 @@ export class AppUpdateManager {
               if (!transient || attempt >= maxAttempts - 1) throw dlErr;
               attempt += 1;
               this.state.retryAttempt = attempt;
-              this.state.statusMessage = `Connection interrupted — retrying download (${attempt}/${maxAttempts - 1})…`;
+              this.setStatusMessage('retrying_download', `Connection interrupted — retrying download (${attempt}/${maxAttempts - 1})…`, { attempt, max: maxAttempts - 1 });
               this.push();
               await new Promise((r) => setTimeout(r, attempt === 1 ? 2000 : 5000));
               if (abort.signal.aborted) throw new AppError('CANCELLED', 'Cancelled');
@@ -690,7 +712,7 @@ export class AppUpdateManager {
             this.state.status = 'available';
             this.state.percent = null;
             this.state.lastError = null;
-            this.state.statusMessage = 'Download cancelled. You can download again whenever ready.';
+            this.setStatusMessage('download_cancelled', 'Download cancelled. You can download again whenever ready.');
             this.push();
             return this.getState();
           }
@@ -700,7 +722,7 @@ export class AppUpdateManager {
 
       this.state.status = 'preparing';
       this.state.percent = 100;
-      this.state.statusMessage = 'Verifying archive and staging Kimia.app…';
+      this.setStatusMessage('preparing', 'Verifying archive and staging Kimia.app…');
       this.push();
 
       const stagingRoot = path.join(this.userDataDir, 'updates', 'staging');
@@ -721,7 +743,7 @@ export class AppUpdateManager {
       this.state.status = 'downloaded';
       this.state.percent = 100;
       this.state.lastError = null;
-      this.state.statusMessage = `Update ${version} verified (SHA-256 + Ed25519 signature) and ready.`;
+      this.setStatusMessage('downloaded_ready', `Update ${version} verified (SHA-256 + Ed25519 signature) and ready.`, { version });
       void info;
       this.push();
       return this.getState();
@@ -735,7 +757,7 @@ export class AppUpdateManager {
   cancelDownload(): UpdateState {
     if (this.downloadAbort) {
       try { this.downloadAbort.abort(); } catch { /* ignore */ }
-      this.state.statusMessage = 'Cancelling download…';
+      this.setStatusMessage('cancelling', 'Cancelling download…');
       this.push();
     }
     return this.getState();
@@ -752,6 +774,7 @@ export class AppUpdateManager {
 
   clearPostInstallNotice(): UpdateState {
     this.state.postInstallNotice = null;
+    this.state.postInstallNoticeCode = null;
     this.push();
     return this.getState();
   }
@@ -767,7 +790,9 @@ export class AppUpdateManager {
     if (!res.completed) return false;
     const msg = `Updated to Kimia ${this.deps.currentVersion} successfully.`;
     this.state.postInstallNotice = msg;
-    this.state.statusMessage = msg;
+    this.state.postInstallNoticeCode = 'notice_success';
+    this.state.postInstallNoticeArgs = { version: this.deps.currentVersion };
+    this.setStatusMessage('notice_success', msg, { version: this.deps.currentVersion });
     try {
       this.deps.orch.store.addAudit({ actionClass: 'update_install_result', target: 'app-update', outcome: 'success', metadata: { code: 'INSTALLED_HEALTH_VERIFIED', version: this.deps.currentVersion } });
     } catch { /* ignore audit failure */ }
@@ -896,7 +921,7 @@ export class AppUpdateManager {
 
       this.state.status = 'installing';
       this.state.percent = 100;
-      this.state.statusMessage = 'Closing Kimia gracefully to install the update and restart…';
+      this.setStatusMessage('installing', 'Closing Kimia gracefully to install the update and restart…');
       this.deps.orch.store.addAudit({ actionClass: 'update_install_start', target: 'app-update', outcome: 'handoff', metadata: { version, hasBackup: Boolean(backupPath) } });
       this.push();
 

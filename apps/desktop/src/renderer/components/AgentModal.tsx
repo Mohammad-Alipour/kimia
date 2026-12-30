@@ -65,7 +65,7 @@ export function AgentModal(): React.ReactElement {
       setTab('manual');
       showToast(te('draftGeneratedToast', lang));
     } catch (err) {
-      showToast(`Draft generation failed: ${(err as Error).message}`);
+      showToast(te('saveAgentFailedToast', lang, { msg: (err as Error).message }));
     } finally {
       setGenerating(false);
     }
@@ -108,7 +108,7 @@ export function AgentModal(): React.ReactElement {
             avatarSeed,
           },
         });
-        showToast(`Saved ${name}`);
+        showToast(lang === 'fa' ? `${name} ذخیره شد` : `Saved ${name}`);
       } else {
         const created = await api('agentCreate', {
           projectId,
@@ -196,7 +196,7 @@ export function AgentModal(): React.ReactElement {
           <div className="row space-between">
             <span className="small muted">{te('draftPlanNote', lang)}</span>
             <button className="btn btn-primary" disabled={generating} onClick={() => void generateDraft()} data-testid="agent-generate-draft-btn">
-              {generating ? 'Kimi drafting…' : 'Generate draft with Kimi'}
+              {generating ? (lang === 'fa' ? 'در حال آماده‌سازی توسط Kimi…' : 'Kimi drafting…') : (lang === 'fa' ? 'ساخت پیش‌نویس با Kimi' : 'Generate draft with Kimi')}
             </button>
           </div>
         </div>
@@ -222,10 +222,10 @@ export function AgentModal(): React.ReactElement {
                   setAvatarSeed(encodeAvatarSeed(shape, color));
                 }}
               >
-                Shuffle
+                {lang === 'fa' ? 'تصادفی' : 'Shuffle'}
               </button>
             </div>
-            <div className="kb-shape-picker" role="group" aria-label="Avatar shape">
+            <div className="kb-shape-picker" role="group" aria-label={lang === 'fa' ? 'شکل آواتار' : 'Avatar shape'}>
               {AVATAR_SHAPES.map((sh) => {
                 const cur = decodeAvatarSeed(avatarSeed, role);
                 return (
@@ -243,7 +243,7 @@ export function AgentModal(): React.ReactElement {
                 );
               })}
             </div>
-            <div className="kb-color-picker" role="group" aria-label="Avatar color">
+            <div className="kb-color-picker" role="group" aria-label={lang === 'fa' ? 'رنگ آواتار' : 'Avatar color'}>
               {AVATAR_COLORS.map((c) => {
                 const cur = decodeAvatarSeed(avatarSeed, role);
                 return (
@@ -259,7 +259,7 @@ export function AgentModal(): React.ReactElement {
                 );
               })}
               <label className="kb-color-custom" title={te('customColorTitle', lang)}>
-                <input dir="auto" type="color" value={decodeAvatarSeed(avatarSeed, role).color} onChange={(e) => setAvatarSeed(encodeAvatarSeed(decodeAvatarSeed(avatarSeed, role).shape, e.target.value))} aria-label="Custom avatar color" />
+                <input dir="auto" type="color" value={decodeAvatarSeed(avatarSeed, role).color} onChange={(e) => setAvatarSeed(encodeAvatarSeed(decodeAvatarSeed(avatarSeed, role).shape, e.target.value))} aria-label={lang === 'fa' ? 'رنگ سفارشی آواتار' : 'Custom avatar color'} />
               </label>
             </div>
             <div className="row space-between">

@@ -4,6 +4,7 @@ import { api, fmtDateTime } from '../api.js';
 import { Badge, ConfirmModal, Modal, StatusBadge } from '../components/common.js';
 import { BotAvatar } from '../components/BotAvatar.js';
 import { useApp } from '../store.js';
+import { updateMessageText, updateNoticeText, installFeedbackText } from '@kimi-bot/protocol';
 import { useUpdateState } from '../useUpdates.js';
 import { t, bi, type LanguageCode } from '../i18n.js';
 import { te } from '../locales-extra.js';
@@ -521,7 +522,7 @@ function AppIconPicker({ onSaved }: { onSaved: () => void }): React.ReactElement
         <label className="field-label" style={{ marginBottom: 0 }}>{t('appIconTitle', lang)}</label>
         <span className="small muted" data-testid="app-icon-effective" data-effective={state?.effective ?? mode}>{t('dockIcon', lang)}: {t(state?.effective === 'light' ? 'iconLight' : 'iconDark', lang)}</span>
       </div>
-      <div className="kb-icon-options mt-8" role="group" aria-label="App Icon">
+      <div className="kb-icon-options mt-8" role="group" aria-label={t('appIconTitle', lang)}>
         {options.map((opt) => (
           <button
             key={opt.id}
@@ -601,7 +602,7 @@ function UpdatesCard(): React.ReactElement {
         {t('updatesAutoCheck', lang)}
       </label>
       <label className="check-row">
-        <input type="checkbox" className="kb-switch-input" role="switch" checked={settings.autoDownloadUpdates} onChange={(e) => void setPref({ autoDownloadUpdates: e.target.checked })} data-testid="auto-download-updates-toggle" />
+        <input type="checkbox" className="kb-switch-input" role="switch" disabled={Boolean(update && !update.canGuidedInstall)} checked={Boolean(settings.autoDownloadUpdates && (update?.canGuidedInstall ?? true))} title={update && !update.canGuidedInstall ? t('manualDownloadOnlyNote', lang) : undefined} onChange={(e) => void setPref({ autoDownloadUpdates: e.target.checked })} data-testid="auto-download-updates-toggle" />
         {t('updatesAutoDownload', lang)}
       </label>
       <div className="row mt-8 update-channel-row" style={{ gap: 12, alignItems: 'center' }}>
@@ -615,7 +616,7 @@ function UpdatesCard(): React.ReactElement {
       {update?.postInstallNotice && (
         <div className="panel-banner mt-12" data-testid="post-install-notice">
           <div className="row space-between">
-            <b className="small">{update.postInstallNotice}</b>
+            <b className="small" dir="auto">{updateNoticeText(update, lang)}</b>
             <button className="btn btn-sm btn-ghost" onClick={() => void api('updatesDismissNotice')}>{t('btnDismiss', lang)}</button>
           </div>
         </div>
@@ -631,7 +632,7 @@ function UpdatesCard(): React.ReactElement {
             {t('releaseDateLabel', lang)}: {update?.releaseDate ? fmtDateTime(update.releaseDate) : '—'} · {t('downloadSizeLabel', lang)}: {fmtBytes(update?.downloadSizeBytes)}
           </div>
         )}
-        <p className="small muted mt-4">{update?.statusMessage ?? ''}</p>
+        <p className="small muted mt-4" dir="auto">{update ? updateMessageText(update, lang) : ''}</p>
         {(status === 'downloading' || status === 'preparing') && (
           <div className="mt-8" data-testid="updates-progress-wrap">
             <div className="kb-update-track"><div className="kb-update-fill" style={{ width: `${progress ?? 0}%` }} /></div>
@@ -674,19 +675,19 @@ function UpdatesCard(): React.ReactElement {
         >
           <RefreshCw size={12} /> {t('btnCheckUpdates', lang)}
         </button>
-        {status === 'available' && !update?.isHomebrewInstall && (
+        {status === 'available' && update?.canGuidedInstall && (
           <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => void run(() => api('updatesDownload'))} data-testid="updates-download-btn">
             <ArrowDownToLine size={12} /> {t('btnDownloadUpdate', lang)}
           </button>
         )}
-        {(status === 'available' && !update?.isHomebrewInstall) && (
-          <button className="btn btn-sm btn-ghost" onClick={() => void api('updatesSnooze')} data-testid="updates-later-btn">{t('btnLater', lang)}</button>
+        {(status === 'available' && update?.canGuidedInstall) && (
+          <button className="btn btn-sm btn-ghost" onClick={async () => { await api('updatesSnooze'); showToast(t('snoozedVersionToast', lang)); }} data-testid="updates-later-btn">{t('btnLater', lang)}</button>
         )}
         {status === 'downloading' && (
           <button className="btn btn-sm" onClick={() => void run(() => api('updatesCancelDownload'))} data-testid="updates-cancel-btn">{t('btnCancel', lang)}</button>
         )}
         {status === 'error' && (
-          <button className="btn btn-sm" disabled={busy} onClick={() => void run(() => update?.latestVersion ? api('updatesDownload') : api('updatesCheck', { manual: true }))} data-testid="updates-retry-btn">
+          <button className="btn btn-sm" disabled={busy} onClick={() => void run(() => update?.canGuidedInstall && update.downloadSizeBytes && update.latestVersion ? api('updatesDownload') : api('updatesCheck', { manual: true }))} data-testid="updates-retry-btn">
             <RotateCcw size={12} /> {t('btnRetry', lang)}
           </button>
         )}
@@ -696,7 +697,7 @@ function UpdatesCard(): React.ReactElement {
             disabled={busy}
             onClick={() => void run(async () => {
               const res = await api('updatesRestartAndInstall');
-              if (res && res.ok === false && res.message) setFeedback(res.message);
+              if (res && res.ok === false && res.message) setFeedback(installFeedbackText(res.code, res.message, lang));
             })}
             data-testid="updates-install-btn"
           >
@@ -708,7 +709,10 @@ function UpdatesCard(): React.ReactElement {
           <ExternalLink size={12} /> {t('btnDownloadReleases', lang)}
         </button>
       </div>
-      <div className="small muted mt-8">{t('gatekeeperNote', lang)}</div>
+      {update && !update.isHomebrewInstall && !update.canGuidedInstall && (
+        <p className="small muted mt-8" dir="auto" data-testid="manual-download-only-note">{t('manualDownloadOnlyNote', lang)}</p>
+      )}
+      <div className="small muted mt-8" dir="auto">{t('gatekeeperNote', lang)}</div>
     </div>
   );
 }
