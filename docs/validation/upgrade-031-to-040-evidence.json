@@ -1,5 +1,5 @@
 {
-  "testedAt": "2026-12-30T12:46:15.983Z",
+  "testedAt": "2026-12-30T13:27:18.596Z",
   "upgradePath": "0.3.1 -> 0.4.0",
   "bundleIds": {
     "before": "ai.kimibot.desktop",
@@ -17,7 +17,7 @@
     {
       "name": "Real packaged 0.3.1 baseline seeded with chats, project, 2 agents, memory, skill, settings and Keychain-backed MCP secret",
       "state": "PASS",
-      "detail": "baseVersion=0.3.1, schema=4, msgs=2, mcpTestOk=true, mcpServers=b52fbc81-9991-4ff1-a30f-9acec5a35074"
+      "detail": "baseVersion=0.3.1, schema=4, msgs=2, mcpTestOk=true, mcpServers=44629179-c9fa-4d76-872d-0a5e05675cab"
     },
     {
       "name": "Corrupted 0.4.0 download rejected by SHA-256 verification and partial files cleaned (no invalid package staged)",

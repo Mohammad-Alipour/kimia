@@ -1031,7 +1031,14 @@ try {
       const chat = chatEl.getBoundingClientRect();
       return { sbW: sb.width, chatW: chat.width, winW: window.innerWidth, msgCount: document.querySelectorAll('.kb-bubble').length, draft: document.querySelector('[data-testid="composer-input"]').value };
     });
-    assert(Math.abs(before.sbW - 288) <= 2, `sidebar starts at configured 288px: ${before.sbW}`);
+    assert(Math.abs(before.sbW - 288) <= 2, `sidebar starts at configured 288px: ${JSON.stringify(before)}`);
+    const winSzBeforeNarrow = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 760));
+    await page.waitForTimeout(300);
+    const narrowSbW = await page.evaluate(() => document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width);
+    assert(Math.abs(narrowSbW - 288) <= 2, `saved sidebar width respected under 1150px media query (1100px window): ${narrowSbW}`);
+    await app.evaluate(({ BrowserWindow }, sz) => BrowserWindow.getAllWindows()[0].setSize(sz[0], sz[1]), winSzBeforeNarrow);
+    await page.waitForTimeout(300);
 
     await page.click('[data-testid="sidebar-toggle-btn"]');
     await page.waitForTimeout(350);

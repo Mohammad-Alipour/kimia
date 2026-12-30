@@ -438,12 +438,12 @@ Local results for this cycle: lint & strict typecheck PASS; secret scan PASS; Vi
 Directory: `release/` (also copied to `~/Downloads/Kimia-0.4.0-release-candidate/`). `npm run preflight:release` and `verify-release-artifacts.mjs --dir` and `shasum -a 256 -c SHA256SUMS.txt` all **PASS** on both arm64 and x64 DMG/ZIP (`verify-package-arch` PASS for both arches; x64 DMG mounted read-only with `x86_64` binary and valid codesign — native Intel execution untested as this Mac is arm64 without Rosetta).
 - Signed with the **production Ed25519 signing key** matching `resources/keys/release-ed25519-public.pem` (ready to upload verbatim on owner-approved release).
 
-SHA-256 checksums (`SHA256SUMS.txt`):
+SHA-256 checksums (`SHA256SUMS.txt`, rebuilt and re-verified after narrow-window `--sidebar-w` media-query fix; isolated 0.3.1 → 0.4.0 upgrade re-run 10/10 PASS on these exact artifacts):
 ```
-43c833de2bcfe39747b5617039b2876171a6c5b9f520a41dd949f2c161781282  Kimia-0.4.0-arm64.dmg
-bf5b4612cd81bbfaa0d12edd7a4540eb3c13ff5ee20a3946cea9cb690f7a2f1a  Kimia-0.4.0-arm64.zip
-a145711c8608e00bafd6c34e926bf2fa43b99a220c8c77cb1bdff581a2a18aa5  Kimia-0.4.0-x64.dmg
-415966e1e2b623b03f634d939503551fda74fdb12597e55805064b6c021051d0  Kimia-0.4.0-x64.zip
-c00ce30d290c996a87d80f4215d77fcf820ce104e0bfaf7fa21be3805bf3760b  kimia-release.json
-57f5494db64832884b9c792665caf81c8536c8fdb0dfdef63cfe2d50bea062b0  kimia-release.json.sig
+84f55fd33ee8f744c4f26347e5c86cd8545e203ba987625ab8b0f09c09510903  Kimia-0.4.0-arm64.dmg
+9c2c4b553ce50bf599c3acf0d83a944eb95e026e0508f47a4b2db7baf87895f7  Kimia-0.4.0-arm64.zip
+c57640b955c440c90e7ee1a08504d490fa8fc6843b316f81914cb72c0a1e77a2  Kimia-0.4.0-x64.dmg
+70894c753edcd1fae075c541fd04554405e2c1b239dc99de9c9d47a351de91f4  Kimia-0.4.0-x64.zip
+bcd113aee650a8bacd96edaabb8adf69e435d3647efb07dee7e3f548b354ec71  kimia-release.json
+f72ce8dfe139103e3dfb039312860e9f4b3f9c89741b85402a160ad0f633b65b  kimia-release.json.sig
 ```
