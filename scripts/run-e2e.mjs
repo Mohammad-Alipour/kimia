@@ -1317,6 +1317,10 @@ try {
       await app.evaluate(({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh), [w, h]);
       await page.waitForTimeout(250);
       const geom = await page.evaluate(() => {
+        const ov = document.querySelector('[data-testid="overlay-plugins"]').getBoundingClientRect();
+        const ob = document.querySelector('.kb-overlay-body');
+        const sbEl = document.querySelector('[data-testid="sidebar"]');
+        const sbR = sbEl ? sbEl.getBoundingClientRect().right : 0;
         const fb = document.querySelector('.plugins-filter-bar')?.getBoundingClientRect();
         const sb = document.querySelector('.plugins-scroll-body').getBoundingClientRect();
         const cards = Array.from(document.querySelectorAll('.kb-plugin-card')).map((c) => {
@@ -1325,12 +1329,13 @@ try {
           const desc = c.querySelector('.kb-plugin-desc').getBoundingClientRect();
           return { t: r.top, b: r.bottom, l: r.left, r: r.right, ht: head.top, hb: head.bottom, dt: desc.top };
         });
-        return { fbB: fb?.bottom ?? 0, sbL: sb.left, sbR: sb.right, cards };
+        return { ovL: ov.left, ovR: ov.right, ovScrollL: ob.scrollLeft, sbR: sbR, fbL: fb?.left ?? 0, fbR: fb?.right ?? 0, fbB: fb?.bottom ?? 0, sbL: sb.left, sbR2: sb.right, sbScrollL: document.querySelector('.plugins-scroll-body').scrollLeft, cards };
       });
+      assert(geom.ovScrollL === 0 && geom.sbScrollL === 0 && geom.fbL >= geom.ovL - 1 && geom.fbR <= geom.ovR + 1, `plugins page never scrolled horizontally (${w}px): ${JSON.stringify({ ovL: geom.ovL, ovR: geom.ovR, fbL: geom.fbL, fbR: geom.fbR, ovScrollL: geom.ovScrollL })}`);
       for (const c of geom.cards) {
         assert(c.ht >= c.t + 5 && c.hb <= c.dt + 2, `card head sits inside card box (${w}px): ${JSON.stringify(c)}`);
         assert(c.t >= geom.fbB - 1, `card never overlaps filter bar (${w}px): cardTop=${c.t} filterBottom=${geom.fbB}`);
-        assert(c.l >= geom.sbL - 1 && c.r <= geom.sbR + 1, `card horizontally within scroll body (${w}px)`);
+        assert(c.l >= geom.sbR - 1 && c.r <= geom.ovR + 1, `card horizontally within overlay and NEVER under sidebar (${w}px): cardL=${c.l} sidebarR=${geom.sbR} ovR=${geom.ovR}`);
       }
       for (let i = 0; i < geom.cards.length; i++) {
         for (let j = i + 1; j < geom.cards.length; j++) {
@@ -1440,11 +1445,18 @@ try {
         faDescDir: dcs?.direction,
         faDescAlign: dcs?.textAlign,
         overflow: document.documentElement.scrollWidth > window.innerWidth + 2,
+        ovL: document.querySelector('[data-testid="overlay-plugins"]').getBoundingClientRect().left,
+        plgL: document.querySelector('.plugins-page').getBoundingClientRect().left,
+        plgR: document.querySelector('.plugins-page').getBoundingClientRect().right,
+        ovR: document.querySelector('[data-testid="overlay-plugins"]').getBoundingClientRect().right,
+        ovScrollL: document.querySelector('.kb-overlay-body').scrollLeft,
+        cardUnderSidebar: Array.from(document.querySelectorAll('.kb-plugin-card')).some((c) => c.getBoundingClientRect().left < 270),
       };
     });
     assert(plgState.htmlLang === 'fa' && plgState.dir === 'ltr' && plgState.sideLeft === 0, `Persian UI keeps left sidebar and LTR shell: ${JSON.stringify(plgState)}`);
     assert(plgState.discoverLabel === 'کشف' && plgState.skillsLabel === 'مهارت‌ها' && plgState.mcpLabel === 'سرورهای MCP' && !plgState.overflow, `Plugins tabs localized in Persian and no overflow: ${JSON.stringify(plgState)}`);
     assert(plgState.installBtnText === 'نصب' && plgState.officialPill === 'رسمی', `Install button and category pills localized in Persian: ${JSON.stringify(plgState)}`);
+    assert(plgState.ovScrollL === 0 && Math.abs(plgState.plgL - plgState.ovL) <= 1 && plgState.plgR <= plgState.ovR + 1 && !plgState.cardUnderSidebar, `Plugins container aligned with overlay, zero scrollLeft offset, zero card under sidebar in Persian: ${JSON.stringify(plgState)}`);
     assert(plgState.faDescFound && plgState.faDescDir === 'rtl' && plgState.faDescAlign !== 'left', `Persian plugin description text RTL right-aligned: ${JSON.stringify(plgState)}`);
     await invoke('settingsUpdate', { patch: { language: 'en' } });
     await page.waitForTimeout(250);

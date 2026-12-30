@@ -3740,3 +3740,55 @@ color: #ffffff;}
   .kb-panel-tabs { padding-inline: 8px !important; }
   .kb-panel-tabs button { padding: 5px 4px !important; font-size: 11.5px !important; }
 }
+
+/* Plugins page geometry: scoped border-box so percentage widths + padding never overflow & trigger hidden horizontal scroll */
+.plugins-page,
+.plugins-topbar,
+.plugins-filter-bar,
+.plugins-scroll-body,
+.plugins-search-box,
+.kb-plugin-grid,
+.kb-plugin-list,
+.kb-plugin-card,
+.kb-plugin-row-card,
+.kb-plugin-card-head,
+.kb-plugin-row-main,
+.kb-plugin-name-line,
+.kb-plugin-row-actions,
+.kb-plugin-meta-row {
+  box-sizing: border-box;
+}
+.plugins-page {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+}
+.kb-overlay-body { overflow-x: clip; }
+.plugins-topbar {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 8px 24px 0 !important;
+}
+.plugins-filter-bar {
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 12px 24px !important;
+}
+.plugins-search-box { min-width: 180px; max-width: 100%; }
+.plugins-scroll-body { width: 100%; max-width: 100%; overflow-x: hidden; }
+.kb-plugin-grid, .kb-plugin-list { width: 100% !important; max-width: 100% !important; margin: 0 !important; }
+.kb-plugin-card, .kb-plugin-row-card { width: 100%; max-width: 100%; }
+.kb-plugin-card-head .kb-plugin-title-btn { flex: 1 1 auto; }
+.kb-plugin-name-line { flex-wrap: wrap; }
+.kb-plugin-desc-text { word-break: break-word; }
+
+/* Persian line items: small & paragraph blocks render RTL with plaintext bidi so mixed numbers/separators never scramble */
+[lang='fa'] .kb-line-item small,
+[lang='fa'] .kb-line-item p {
+  direction: rtl;
+  text-align: right;
+  unicode-bidi: plaintext;
+}

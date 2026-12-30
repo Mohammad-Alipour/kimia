@@ -234,6 +234,14 @@ describe('Design tokens: pure-black #000000 dark base and WCAG AA text contrast 
     expect(tokensFor('light')['--base']).toBe('#ffffff');
   });
 
+  it('scopes border-box sizing to Plugins layout boxes and RTL bidi to Persian line-item small text', () => {
+    expect(css).toContain('.plugins-filter-bar,\n.plugins-scroll-body,');
+    const boxBlock = css.slice(css.indexOf('.plugins-page,\n.plugins-topbar,'), css.indexOf('.plugins-page {\n  width: 100%;'));
+    expect(boxBlock).toContain('box-sizing: border-box');
+    expect(css).toMatch(/\[lang='fa'\] \.kb-line-item small,[\s\S]*unicode-bidi: plaintext;/);
+    expect(css).toContain('.kb-overlay-body { overflow-x: clip; }');
+  });
+
   it('has zero undefined var(--...) references in styles.css (excluding runtime-set props)', () => {
     const defs = new Set(Array.from(css.matchAll(/(--[\w-]+)\s*:/g)).map((m) => m[1]!));
     const uses = Array.from(css.matchAll(/var\((--[\w-]+)/g)).map((m) => m[1]!);

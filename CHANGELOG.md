@@ -7,6 +7,7 @@ Historical entries refer to the previous product name **Kimi Bot**; starting in 
 ## [Unreleased]
 
 ### Release-readiness polish on `feat/ui-ux-v0.4-overhaul` (PR #18, not merged — 2026-12-30)
+- **Plugins horizontal offset under sidebar fixed (visual QA on installed app):** `box-sizing: content-box` with `width: 100%` + 24px side padding made the filter bar 48px wider than the column and triggered hidden horizontal scrolling (`scrollLeft = 48`, shifting `.plugins-page` to `x=224` behind the sidebar). Scoped `border-box` on Plugins layout boxes, unified 24px horizontal alignment and `overflow-x: clip` fix it permanently, guarded by strengthened geometric E2E.
 - **Agent Profile tabs overflow fixed:** concise localized labels (`دانش` in Persian) and flexible pill sizing (`flex: 1 1 auto; min-width: 0`) with `dir="auto"` per tab; all 5 tabs fit without clipping or container overflow across 4 language/theme combos and 3 window widths (geometric E2E step 42).
 - **Plugins catalog & official icons (real catalog verified, not only fixture):**
   - `InstalledPlugin.iconUrl` now maps from the marketplace catalog (`catalogId || id`), `pluginGetInfo` returns `iconUrl`, and `getIcon` falls back to the official marketplace `icon_url` when an installed package has no local `icon.png`. On this Mac all 8 real installed plugins now render their official PNG icons instead of grey letter monograms.
