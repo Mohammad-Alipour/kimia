@@ -27,20 +27,20 @@ Kimia یک فضای کاری دسکتاپ محلی (local-first) برای مک �
 
 ## تصاویر واقعی رابط کاربری (با دادهٔ دمو)
 
-تصاویر رابط کاربری از UI واقعی بازطراحی‌شدهٔ برنامه (شاخهٔ توسعهٔ `0.4.0`؛ نسخهٔ `0.4.0` هنوز منتشر نشده است) در محیط دمو ایزوله و با **داده‌های کاملاً ساختگی و پاسخ‌دهندهٔ آزمایشی (demo fixture)** گرفته شده‌اند؛ هیچ کلید API، ایمیل، مسیر خصوصی یا حساب حقیقی در آن‌ها دیده نمی‌شود. زبان پیش‌فرض رابط کاربری انگلیسی است و زبان کامل فارسی هم از بخش **Settings → Language** (اعمال فوری بدون راه‌اندازی مجدد و ذخیره‌شدن در تنظیمات، با حفظ سایدبار چپ، متن راست‌چین فارسی با فونت Vazirmatn و کدهای چپ‌چین LTR؛ منوهای بومی macOS انگلیسی می‌مانند) قابل انتخاب است.
+این فایل ترجمهٔ اختیاری فارسیِ مستندات پروژه است؛ خودِ **رابط کاربری برنامه Kimia به‌طور کامل و فقط انگلیسی است** (تمام صفحه‌ها، دکمه‌ها، منوها، Tooltipها، اعلان‌ها و پیام‌های سیستمی انگلیسی هستند و بخش تغییر زبان در تنظیمات وجود ندارد و تنظیمات نسخه‌های قبلی به‌صورت خودکار به انگلیسی منتقل می‌شود). با این حال **محتوای چندزبانهٔ کاربر و مدل به‌طور کامل پشتیبانی می‌شود**: پیام‌ها و پاراگراف‌های فارسی و عربی به‌صورت خودکار راست‌چین و راست به چپ با فونت Vazirmatn نمایش داده می‌شوند، جدول‌ها و لیست‌های فارسی چیدمان درست دارند و بلوک‌های کد، کد درون خطی، ترمینال و مسیر فایل‌ها همیشه چپ‌چین و LTR باقی می‌مانند. تصاویر مستندات نیز از نسخهٔ نصب‌شدهٔ واقعی با محیط ایزوله و بدون اطلاعات شخصی گرفته شده‌اند.
 
-![محیط کار کاری Kimia در تم تیره](docs/media/demo-chat-dark.png)
+![محیط کار کاری Kimia در تم تیره](docs/media/chat-dark-rtl-content.png)
 
-![رابط انگلیسی Kimia با متن فارسی راست‌چین و کد LTR](docs/media/demo-chat-persian-content.png)
+![رابط انگلیسی Kimia با متن فارسی راست‌چین و کد LTR](docs/media/chat-persian-rtl-content.png)
 
-![صفحهٔ کشف پلاگین‌های Kimia](docs/media/demo-plugins-discover.png)
+![صفحهٔ کشف پلاگین‌های Kimia](docs/media/plugins-discover.png)
 
-- فضای کاری تیره، جدول و بلوک کد: `docs/media/demo-chat-dark.png`
-- رابط انگلیسی با متن فارسی راست‌چین داخل پیام‌ها: `docs/media/demo-chat-persian-content.png`
-- تم روشن رابط کاربری: `docs/media/demo-chat-light.png`
-- بخش Appearance → App Icon (حالت‌های Dark / Light / System): `docs/media/demo-app-icon-settings.png`
-- مارکت‌پلیس پلاگین‌ها (Discover / Installed / Skills / MCP Servers): `docs/media/demo-plugins-discover.png`
-- تنظیمات About / Updates و Security: `docs/media/demo-updates-settings.png` و `docs/media/demo-security-settings.png`
+- فضای کاری تیره، جدول و بلوک کد: `docs/media/chat-dark-rtl-content.png`
+- رابط انگلیسی با متن فارسی راست‌چین داخل پیام‌ها: `docs/media/chat-persian-rtl-content.png`
+- تم روشن رابط کاربری: `docs/media/chat-light.png`
+- بخش Appearance → App Icon (حالت‌های Dark / Light / System): `docs/media/app-icon-settings.png`
+- مارکت‌پلیس پلاگین‌ها (Discover / Installed / Skills / MCP Servers): `docs/media/plugins-discover.png`
+- تنظیمات Updates و Permissions: `docs/media/updates-settings.png` و `docs/media/settings-permissions.png`
 
 ## وضعیت فعلی و دسترسی به Release
 
@@ -80,7 +80,7 @@ kimi login
 
 <div dir="rtl" lang="fa">
 
-یا می‌توانید داخل خود برنامه در **Settings → Engine → Sign in with official Kimi** این فرآیند را از طریق ترمینال داخلی برنامه انجام دهید. Kimia هرگز توکن‌های شما را نمی‌خواند، کپی نمی‌کند و فایل سراسری `~/.kimi-code/config.toml` را تغییر نمی‌دهد.
+یا می‌توانید داخل خود برنامه در **Settings → Providers → Sign in with official Kimi** این فرآیند را از طریق ترمینال داخلی برنامه انجام دهید. Kimia هرگز توکن‌های شما را نمی‌خواند، کپی نمی‌کند و فایل سراسری `~/.kimi-code/config.toml` را تغییر نمی‌دهد.
 
 3. فقط برای ساخت از سورس: **Node.js نسخهٔ `>= 24.15`**، **npm 11** و ابزارهای توسعهٔ اپل (**Xcode Command Line Tools** با دستور `xcode-select --install` برای `swiftc`، `sips` و `iconutil`).
 
@@ -90,7 +90,7 @@ kimi login
 
 1. فایل DMG مناسب معماری مک (`Kimia-0.3.1-arm64.dmg` برای Apple Silicon و `Kimia-0.3.1-x64.dmg` برای Intel) را باز کنید و **`Kimia.app`** را به پوشهٔ **`Applications`** بکشید.
 2. یک بار برنامه را اجرا کنید؛ بسته‌ها Ad-hoc امضا و بدون Notarization هستند. اگر پیام عدم تأیید امنیتی ظاهر شد روی **Done** بزنید و از مسیر **System Settings → Privacy & Security → Open Anyway** اجازهٔ اجرا بدهید (**Gatekeeper را هرگز غیرفعال نکنید**).
-3. وارد **Settings → Engine** شوید و مطمئن شوید Kimi Code CLI شناسایی شده و وارد حساب است (یا دکمهٔ **Sign in with official Kimi** را بزنید).
+3. وارد **Settings → Providers** شوید و مطمئن شوید Kimi Code CLI شناسایی شده و وارد حساب است (یا دکمهٔ **Sign in with official Kimi** را بزنید).
 4. یک پوشهٔ پروژه انتخاب یا بسازید، یک Bot بسازید و شروع به گفتگو کنید.
 
 ### نصب با Homebrew (تپ رسمی فعال و تست‌شده)

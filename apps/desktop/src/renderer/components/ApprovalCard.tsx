@@ -6,7 +6,7 @@ import { useApp } from '../store.js';
 import { RunStatusChip } from './ToolRunCard.js';
 
 export function ApprovalCard({ approval }: { approval: Approval }): React.ReactElement {
-  const { showToast, refreshAppState, t, lang } = useApp();
+  const { showToast, refreshAppState, t} = useApp();
   const [submitting, setSubmitting] = useState(false);
   const [showArgs, setShowArgs] = useState(approval.kind === 'app_action');
   const [answers, setAnswers] = useState<Record<string, string | number | boolean>>({});
@@ -62,7 +62,7 @@ export function ApprovalCard({ approval }: { approval: Approval }): React.ReactE
 
       {approval.locations.length > 0 && (
         <div className="kb-approval-paths small mono" dir="ltr" title={approval.locations.join('\n')}>
-          <span>{lang === 'fa' ? 'مسیرها: ' : 'Paths: '}</span>
+          <span>{'Paths: '}</span>
           <span>{approval.locations.map((p) => p.split('/').filter(Boolean).slice(-3).join('/')).join(', ')}</span>
         </div>
       )}
@@ -143,7 +143,7 @@ export function ApprovalCard({ approval }: { approval: Approval }): React.ReactE
                 data-option-kind={opt.kind}
               >
                 {isAllow && <Check size={13} />}
-                {submitting ? t('applyingLabel') : localizeOptName(opt.optionId, lang) || opt.name || statusLabel(opt.kind)}
+                {submitting ? t('applyingLabel') : opt.name || statusLabel(opt.kind)}
               </button>
             );
           })
@@ -161,15 +161,4 @@ export function ApprovalCard({ approval }: { approval: Approval }): React.ReactE
       </div>
     </div>
   );
-}
-
-function localizeOptName(optionId: string, lang: string): string | null {
-  if (lang !== 'fa') return null;
-  switch (optionId) {
-    case 'allow_once': return 'اجازهٔ یک‌بار';
-    case 'allow_always': return 'اجازهٔ همیشگی';
-    case 'reject_once': return 'رد یک‌بار';
-    case 'reject_always': return 'رد همیشگی';
-    default: return null;
-  }
 }

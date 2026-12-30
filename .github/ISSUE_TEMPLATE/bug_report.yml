@@ -12,6 +12,7 @@ body:
     attributes:
       label: Kimia version
       options:
+        - "0.4.x"
         - "0.3.x"
         - "0.2.x (older preview)"
         - "Legacy 0.1.x (Kimi Bot) — known unsupported"
@@ -40,5 +41,5 @@ body:
     id: logs
     attributes:
       label: Sanitized logs or diagnostics
-      description: Use Settings → Data & Backup → Export sanitized diagnostics, or paste short redacted log lines. Remove tokens and personal paths.
+      description: Use Settings → General → Data & Backup → Export sanitized diagnostics (or Settings → Permissions), or paste short redacted log lines. Remove tokens and personal paths.
       render: text

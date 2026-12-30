@@ -1,10 +1,8 @@
-import type { LanguageCode } from './i18n.js';
 import { te } from './locales-extra.js';
 
 export type SettingsSection =
   | 'general'
   | 'appearance'
-  | 'language'
   | 'providers'
   | 'agents'
   | 'permissions'
@@ -16,7 +14,6 @@ export type SettingsSection =
 export const SETTINGS_SECTION_IDS: readonly SettingsSection[] = [
   'general',
   'appearance',
-  'language',
   'providers',
   'agents',
   'permissions',
@@ -37,7 +34,7 @@ export function mapLegacySettingsTab(tab: string): SettingsSection | null {
     security: 'permissions',
     data: 'general',
     appearance: 'appearance',
-    language: 'language',
+    language: 'general',
     providers: 'providers',
     agents: 'agents',
     permissions: 'permissions',
@@ -51,11 +48,10 @@ export function mapLegacySettingsTab(tab: string): SettingsSection | null {
 
 type ExtraKey = Parameters<typeof te>[0];
 
-export function settingsSectionLabel(id: SettingsSection, lang: LanguageCode): string {
+export function settingsSectionLabel(id: SettingsSection): string {
   const map: Record<SettingsSection, ExtraKey> = {
     general: 'setSecGeneral',
     appearance: 'setSecAppearance',
-    language: 'setSecLanguage',
     providers: 'setSecProviders',
     agents: 'setSecAgents',
     permissions: 'setSecPermissions',
@@ -64,14 +60,13 @@ export function settingsSectionLabel(id: SettingsSection, lang: LanguageCode): s
     updates: 'setSecUpdates',
     about: 'setSecAbout',
   };
-  return te(map[id], lang);
+  return te(map[id]);
 }
 
-export function settingsSectionSubtitle(id: SettingsSection, lang: LanguageCode): string {
+export function settingsSectionSubtitle(id: SettingsSection): string {
   const map: Record<SettingsSection, ExtraKey> = {
     general: 'setSubGeneral',
     appearance: 'setSubAppearance',
-    language: 'setSubLanguage',
     providers: 'setSubProviders',
     agents: 'setSubAgents',
     permissions: 'setSubPermissions',
@@ -80,5 +75,5 @@ export function settingsSectionSubtitle(id: SettingsSection, lang: LanguageCode)
     updates: 'setSubUpdates',
     about: 'setSubAbout',
   };
-  return te(map[id], lang);
+  return te(map[id]);
 }

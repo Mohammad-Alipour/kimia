@@ -23,22 +23,24 @@ Kimia is a local-first macOS desktop workspace for persistent AI teammates and a
 
 **Supported platform today:** macOS with separate **Apple Silicon (`arm64`)** and **Intel (`x64`)** DMG/ZIP builds (native Swift helpers are universal `arm64`+`x86_64`). `arm64` is natively installed, launched and tested on macOS 27.2.1 (Apple M4 Pro). `x64` packages are separately verified for exact `x86_64` slices, bundle id and signature; **native execution on Intel hardware was not tested** (Rosetta is not installed on the test Mac and was not installed via `sudo`). Windows and Linux are not built or supported.
 
-## Screenshots (demo data)
+## Screenshots
 
-Interface screenshots below were captured from the real redesigned application UI (the `0.4.0` interface branch, not a separate published `0.4.0` release) in an isolated demo workspace with **synthetic demo data and a simulated demo ACP responder** (no real user account, no private paths, no API keys). The interface defaults to English and also offers full Persian UI localization via **Settings → Language** (instant apply, persisted, left sidebar fixed, Persian text RTL in Vazirmatn, code blocks LTR; native macOS menus stay English). The Persian content screenshot shows Persian messages rendered right-aligned RTL in Vazirmatn.
+All screenshots below were captured directly from the **real installed packaged `Kimia.app` (`0.4.0` arm64 build)** running with the real Kimi Code CLI engine in an isolated workspace with no personal account, email, API key or username paths. The Kimia UI is **English-only** (no UI language switcher); Persian and Arabic message content still renders right-aligned RTL in Vazirmatn, and code blocks stay LTR with Wrap and Copy controls.
 
-- Dark workspace, Markdown table and code block: `docs/media/demo-chat-dark.png`
-- English UI with RTL Persian message content (Vazirmatn) and LTR code: `docs/media/demo-chat-persian-content.png`
-- Light interface theme: `docs/media/demo-chat-light.png`
-- Appearance → App Icon (Dark / Light / System): `docs/media/demo-app-icon-settings.png`
-- Plugins marketplace (Discover / Installed / Skills / MCP Servers): `docs/media/demo-plugins-discover.png`
-- Settings → Updates (updates live in Settings navigation on the left sidebar, like all settings sections): `docs/media/demo-updates-settings.png` and Security settings: `docs/media/demo-security-settings.png`
+- Dark workspace with real Markdown table, code block and RTL Persian content: `docs/media/chat-dark-rtl-content.png`
+- Pure-black dark chat with English assistant reply: `docs/media/chat-dark.png`
+- Light interface theme: `docs/media/chat-light.png`
+- Full sidebar collapse (`0px` width, header toggle stays accessible): `docs/media/sidebar-collapsed.png` and compact 88px Icon Rail: `docs/media/sidebar-rail.png`
+- Agent Profile (clean tabs, Model/workspace/Access): `docs/media/agent-profile.png`
+- Plugins Discover and Installed (real marketplace icons and updates): `docs/media/plugins-discover.png` and `docs/media/plugins-installed-updates.png`
+- Appearance → App Icon (Dark / Light / System): `docs/media/app-icon-settings.png`
+- Settings → Updates (custom Ed25519 + SHA-256 signed GitHub Releases updater): `docs/media/updates-settings.png`
 
-![Kimia dark workspace](docs/media/demo-chat-dark.png)
+![Kimia dark workspace with Markdown and RTL Persian content](docs/media/chat-dark-rtl-content.png)
 
-![Kimia English UI with RTL Persian message content](docs/media/demo-chat-persian-content.png)
+![Kimia Plugins Installed with official icons and available updates](docs/media/plugins-installed-updates.png)
 
-![Kimia Plugins Discover marketplace](docs/media/demo-plugins-discover.png)
+![Kimia Agent Profile in Light theme](docs/media/chat-light.png)
 
 ## Current status and release availability
 
@@ -70,7 +72,7 @@ Release DMGs are Ad-hoc signed and **not** notarized. After downloading and veri
    curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash
    kimi login
    ```
-   Or install and authenticate from inside Kimia: **Settings → Engine → Sign in with official Kimi** runs the official `kimi login` device-code flow inside an app terminal and re-checks authentication. Kimia never reads, copies, or rewrites your Kimi tokens or global `~/.kimi-code/config.toml`.
+   Or install and authenticate from inside Kimia: **Settings → Providers → Sign in with official Kimi** runs the official `kimi login` device-code flow inside an app terminal and re-checks authentication. Kimia never reads, copies, or rewrites your Kimi tokens or global `~/.kimi-code/config.toml`.
 3. Only to build from source: **Node.js >= 24.15** (`engines` in `package.json`), **npm 11**, and **Xcode Command Line Tools** (`xcode-select --install`, needed for `swiftc`, `sips`, `iconutil`, and `codesign`).
 
 ## Installation and quick start
@@ -79,7 +81,7 @@ Release DMGs are Ad-hoc signed and **not** notarized. After downloading and veri
 
 1. Download `Kimia-<version>-arm64.dmg` (Apple Silicon) or `Kimia-<version>-x64.dmg` (Intel), verify `SHA256SUMS.txt`, open the DMG and drag **`Kimia.app`** to **`/Applications`** (or `~/Applications`).
 2. Launch `Kimia.app`. If macOS blocks first launch, use **System Settings → Privacy & Security → Open Anyway** as described above — never disable Gatekeeper.
-3. Open **Settings → Engine** and confirm Kimi Code CLI is detected and authenticated (or click **Sign in with official Kimi**).
+3. Open **Settings → Providers** and confirm Kimi Code CLI is detected and authenticated (or click **Sign in with official Kimi**).
 4. Pick or create a workspace project folder, create a bot, and start chatting.
 
 ### Homebrew (official tap — operational)
@@ -92,7 +94,7 @@ brew install --cask mohammad-alipour/tap/kimia
 brew upgrade --cask mohammad-alipour/tap/kimia
 ```
 
-Homebrew marks Cask downloads with macOS `quarantine`, so on first launch use **System Settings → Privacy & Security → Open Anyway** (Gatekeeper stays enabled). Kimia detects Homebrew-managed bundles automatically (`Homebrew-managed` badge in Settings → About → Updates) and disables internal in-place replacement so Homebrew and the app never conflict.
+Homebrew marks Cask downloads with macOS `quarantine`, so on first launch use **System Settings → Privacy & Security → Open Anyway** (Gatekeeper stays enabled). Kimia detects Homebrew-managed bundles automatically (`Homebrew-managed` badge in **Settings → Updates**) and disables internal in-place replacement so Homebrew and the app never conflict.
 
 ### Option B — Build and run from source (Apple Silicon)
 
@@ -123,7 +125,9 @@ npm run verify:dist   # verifies arm64, bundle id, codesign, icons, installs and
 
 `npm run dist` uses `identity: null` in `electron-builder.yml`, applies free **Ad-hoc** signing with `codesign --force --deep --sign -` in `scripts/after-pack.cjs`, verifies `codesign --verify --deep --strict`, and runs with `--publish never` — no upload and no Apple Developer certificate needed.
 
-## Upgrading from Kimi Bot (`0.1.x`) or Kimia (`0.2.x`) to Kimia (`0.3.x`)
+## Upgrading from `0.3.1` to `0.4.0` or from older `Kimi Bot` / Kimia builds
+
+Upgrading from `0.3.1` to `0.4.0` (verified end-to-end with real packaged `0.3.1` and `0.4.0` bundles in an isolated data directory) preserves all conversations, agents, projects/workspaces, memory, skills, custom MCP servers, settings and Keychain-encrypted secrets. Earlier preview builds that had Persian UI enabled are automatically switched to English UI (`settings.language` migrated to `'en'`) while Persian messages themselves remain intact and right-aligned.
 
 `Kimi Bot` was renamed to **`Kimia`** for display, while internal compatibility identifiers were deliberately kept stable so an upgrade does **not** create a fresh database:
 
@@ -139,12 +143,15 @@ npm run verify:dist   # verifies arm64, bundle id, codesign, icons, installs and
 - **Real Kimi Code sessions over ACP:** model and thinking-level selection negotiated from CLI capabilities, streaming deltas, cancel/Stop with real process cleanup, session resume/recovery and multi-session process pool bounded by concurrency settings.
 - **Always Ask permission model:** only Default (`default`) and Plan (`plan`) modes are permitted; auto/YOLO modes are rejected by app policy. File writes and non-read-only shell commands require approval cards; approval digests bind to the exact operation, path/content, and active turn, with once-only atomic consume and expiry.
 - **Browser workspace & security:** isolated `WebContentsView` tabs without app IPC access, per-agent tab leases, read snapshots, screenshots, workflow recording to draft skills, and **Always Ask gating for both `browser_click` and `browser_type`** (typing without submit is still gated because `input`/`change` events can trigger network side effects).
-- **Skills & MCP managers:** staged skill imports with explicit approval and symlink scope management; custom stdio/HTTP MCP servers with trust confirmation, API key rotation/deletion, and Keychain-backed encryption (`safeStorage`). Live MCP scopes and tokens are revoked when scopes change or servers are disabled.
+- **English-only UI with full RTL/multilingual content support:** all pages, menus, tooltips, native macOS menus, Tray menu, dialogs and system notifications are English (no language switcher; legacy Persian UI setting auto-migrates to English). Persian/Arabic user and model messages auto-align RTL in Vazirmatn with `dir="auto"` bidi handling; code blocks, inline code, terminal and file paths stay LTR.
+- **Full sidebar collapse + compact Rail mode:** the chat header Toggle Sidebar button (or `⌘B`) collapses the sidebar completely to `0px` and restores your exact previous width with a short animated transition (disabled in Reduced Motion). Compact 88px Icon Rail remains available via **View → Compact Icon Rail**.
+- **Plugins marketplace, Skills & MCP Servers:** unified **Plugins** page (`Discover`, `Installed`, `Skills`, `MCP Servers`) backed by the official local `kimi web` server. Real marketplace catalog (Cloudflare, Supabase, Superpowers, Chrome DevTools MCP, Kimi plugins and more), official icons with safe SVG sanitization, SHA-256 pinned install confirmation, enable/disable, and **Installed-tab Update buttons** when the marketplace version is newer. Full details: [Plugins, Skills & MCP guide](docs/guides/plugins-skills-mcp.md).
+- **Skills & MCP managers (advanced):** staged skill imports with explicit approval and symlink scope management; custom stdio/HTTP MCP servers with trust confirmation, API key rotation/deletion, and Keychain-backed encryption (`safeStorage`). Live MCP scopes and tokens are revoked when scopes change or servers are disabled.
 - **Tasks, delegation, git & worktrees:** durable tasks, dependency DAG, review/accept flow, bounded sub-agent fan-out and depth, worktree-isolated commits and draft PRs via `gh` with explicit confirmation.
 - **Memory, routines & terminal:** reviewed/confirmed memory with SQLite FTS5, cron-scheduled routines (`croner`) with concurrency/missed-run policies while the Mac is awake, integrated xterm PTY terminal backed by a native helper.
 - **Computer Use (opt-in, target-locked):** macOS Accessibility + Screen Recording consent, explicit lease per target window, per-action window/owner/bounds checks, in-flight helper process abort on Stop / Emergency Stop / lease expiry / window change. Native physical input requires user-granted macOS TCC permissions (not auto-granted; unverified without TCC on this machine).
 - **Lifecycle & safety tools:** Emergency Stop revoking gateway tokens, browser leases, CU leases and active turns; sanitized diagnostics export; online SQLite backups with dry-run restore; background tray mode (while Mac is awake).
-- **App Icon picker & updater UI:** Dock icon **Dark / Light / System** independent of UI theme, and Settings → About → Updates with real check/download progress via Kimia's custom Ed25519-verified updater (see below), plus English default UI with full Persian localization option and proper RTL Persian content direction preservation.
+- **App Icon picker & updater UI:** Dock icon **Dark / Light / System** independent of UI theme, and **Settings → Updates** with real check/download progress via Kimia's custom Ed25519-verified updater (see below).
 
 ## Update system reality on macOS (custom updater, no Apple Developer ID needed)
 
@@ -170,8 +177,8 @@ npm run verify:dist   # verifies arm64, bundle id, codesign, icons, installs and
 - `packages/kimi-adapter` — Kimi CLI discovery, minimal child environment (strips `*_KEY`/`*_TOKEN` secrets from tool environments), ACP `ndJsonStream` transport and per-session runtime pool.
 - `packages/storage` — `node:sqlite` WAL database, transactional migrations with pre-migration backups, FTS5, repositories.
 - `packages/core` — `Orchestrator`, `TurnEngine` scheduler, approvals, scoped team MCP gateway (Unix socket + per-session bearer tokens), tasks/worktrees, memory, routines, browser policy, MCP secret encryption/migration.
-- `apps/desktop` — Electron main (`index.ts`, `browser.ts`, `updater.ts`, `app-icon.ts`, `secrets.ts`), typed preload bridge, React + Vite renderer with pure-black dark theme and warm-ivory light theme.
-- `native/` — Swift PTY helper (`kb-pty`) and target-locked Computer Use helper (`kb-cu-helper`).
+- `apps/desktop` — Electron main (`index.ts`, `browser.ts`, `updater.ts`, `kimi-plugins.ts`, `app-icon.ts`, `secrets.ts`), typed preload bridge, React + Vite renderer with pure-black (`#000000`) dark theme, English-only UI chrome and Vazirmatn-backed RTL content.
+- `native/` — universal Swift PTY helper (`kb-pty`), target-locked Computer Use helper (`kb-cu-helper`) and native Speech recognition helper (`kb-speech`).
 
 Full details: [Architecture](docs/guides/architecture.md) and [docs/03-architecture.md](docs/03-architecture.md).
 
@@ -185,6 +192,8 @@ Full details: [Architecture](docs/guides/architecture.md) and [docs/03-architect
 | Security & privacy | [docs/guides/security-privacy.md](docs/guides/security-privacy.md) | [فارسی](docs/guides/fa/security-privacy.md) |
 | Architecture | [docs/guides/architecture.md](docs/guides/architecture.md) | — |
 | Development | [docs/guides/development.md](docs/guides/development.md) | — |
+| Plugins, Skills & MCP | [docs/guides/plugins-skills-mcp.md](docs/guides/plugins-skills-mcp.md) | [فارسی](docs/guides/fa/plugins-skills-mcp.md) |
+| 0.4.0 Release Notes (candidate, not published) | [docs/releases/RELEASE_NOTES_0.4.0.md](docs/releases/RELEASE_NOTES_0.4.0.md) | — |
 | Release & Auto Update | [docs/guides/release-update.md](docs/guides/release-update.md) | [فارسی](docs/guides/fa/release-update.md) |
 | Troubleshooting & limits | [docs/guides/troubleshooting.md](docs/guides/troubleshooting.md) | [فارسی](docs/guides/fa/troubleshooting.md) |
 | Public-release readiness checklist | [docs/guides/public-release-checklist.md](docs/guides/public-release-checklist.md) | — |

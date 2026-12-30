@@ -125,10 +125,6 @@ export interface UpdateState {
   lastCheckedAt: string | null;
   lastError: string | null;
   statusMessage: string;
-  statusMessageCode?: string | null;
-  statusMessageArgs?: Record<string, string | number> | null;
-  postInstallNoticeCode?: string | null;
-  postInstallNoticeArgs?: Record<string, string | number> | null;
   autoCheck: boolean;
   autoDownload: boolean;
   channel: 'stable' | 'beta';
@@ -142,7 +138,6 @@ export interface UpdateState {
 }
 
 export * from './update-policy.js';
-export * from './update-messages.js';
 export * from './release-manifest.js';
 
 export type ProviderCapabilitiesSummary = z.infer<typeof ProviderCapabilitiesSummarySchema>;

@@ -5,13 +5,13 @@ import { api } from '../api.js';
 import type { PresentedRunError } from '../run-error-presentation.js';
 
 export function RunErrorBanner({ err, conversationId }: { err: PresentedRunError; conversationId: string }): React.ReactElement {
-  const { t, lang, showToast, reloadActiveConversation } = useApp();
+  const { t, showToast, reloadActiveConversation } = useApp();
   const [busy, setBusy] = useState<'resume' | 'new' | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const title = err.category === 'session_stale' ? t('runErrSessionTitle') : err.category === 'auth' ? t('runErrAuthTitle') : t('runErrGenericTitle');
-  const body = err.category === 'session_stale' ? t('runErrSessionBody') : err.category === 'auth' ? t('runErrAuthBody') : (lang === 'fa' ? 'تاریخچهٔ محلی پیام‌ها سالم مانده است. می‌توانید پیام جدید بفرستید یا جزئیات فنی را بررسی کنید.' : 'Your local chat history is kept. You can send a new message or inspect the technical details below.');
+  const body = err.category === 'session_stale' ? t('runErrSessionBody') : err.category === 'auth' ? t('runErrAuthBody') : ('Your local chat history is kept. You can send a new message or inspect the technical details below.');
 
   const runRecovery = async (mode: 'resume' | 'new') => {
     setBusy(mode);

@@ -11,7 +11,7 @@ export function RunStatusChip({ kind }: { kind: RunStatusKind }): React.ReactEle
 }
 
 export function ToolRunCard({ a }: { a: Activity }): React.ReactElement {
-  const { t, lang } = useApp();
+  const { t} = useApp();
   const [open, setOpen] = useState(false);
   const [showFull, setShowFull] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -66,7 +66,7 @@ export function ToolRunCard({ a }: { a: Activity }): React.ReactElement {
               <pre className="pre-box" dir="ltr">{truncatedOut}</pre>
             </div>
           ) : !inputText && !command && (
-            <div className="small dim">{lang === 'fa' ? 'خروجی‌ای ثبت نشده است.' : 'No output recorded yet.'}</div>
+            <div className="small dim">{'No output recorded yet.'}</div>
           )}
         </div>
       )}

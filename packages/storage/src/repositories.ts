@@ -46,11 +46,21 @@ export class RepositoryStore {
   getSettings(): AppSettings {
     const row = this.db.get("SELECT value_json FROM app_settings WHERE key = 'global'");
     if (!row) return defaultSettings();
-    return AppSettingsSchema.parse({ ...defaultSettings(), ...parseJson(row.value_json, {}) });
+    const parsed = AppSettingsSchema.parse({ ...defaultSettings(), ...parseJson(row.value_json, {}) });
+    if ((parsed as { language?: string }).language !== 'en') {
+      const migrated: AppSettings = { ...parsed, language: 'en' };
+      this.db.run(
+        "INSERT INTO app_settings (key, value_json, updated_at) VALUES ('global', ?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
+        JSON.stringify(migrated),
+        nowIso(),
+      );
+      return migrated;
+    }
+    return parsed;
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {
-    const next = AppSettingsSchema.parse({ ...this.getSettings(), ...patch });
+    const next = AppSettingsSchema.parse({ ...this.getSettings(), ...patch, language: 'en' });
     this.db.run(
       "INSERT INTO app_settings (key, value_json, updated_at) VALUES ('global', ?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
       JSON.stringify(next),

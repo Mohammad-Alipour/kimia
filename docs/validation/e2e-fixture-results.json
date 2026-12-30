@@ -149,17 +149,17 @@
       "detail": ""
     },
     {
-      "name": "30 Language switching: English default, instant Persian UI with left sidebar & RTL labels, native menus English, persistence",
+      "name": "30 English-only UI: Language section removed, legacy fa migrated to en, native menus and Tray English",
       "state": "PASS",
       "detail": ""
     },
     {
-      "name": "31 Sidebar compact rail (88px), global Cmd+K palette vs filter input roles, resize and persistence",
+      "name": "31 Full Sidebar collapse (width 0) vs Rail mode (88px), Cmd+B, previous-width restore, draft/scroll preservation and restart persistence",
       "state": "PASS",
       "detail": ""
     },
     {
-      "name": "32 Persian content RTL right-aligned in English & Persian UI (bubbles, composer, code LTR non-overlap, Vazirmatn)",
+      "name": "32 Persian content RTL right-aligned in English-only UI (bubbles, composer, code LTR non-overlap, Vazirmatn)",
       "state": "PASS",
       "detail": ""
     },
@@ -169,7 +169,7 @@
       "detail": ""
     },
     {
-      "name": "34 Settings live inside the main left sidebar (10 real sections incl. Language, search filter, no inner tabs, New Agent design preserved)",
+      "name": "34 Settings live inside the main left sidebar (9 real English sections without Language, search filter, New Agent preserved)",
       "state": "PASS",
       "detail": ""
     },
@@ -179,7 +179,7 @@
       "detail": ""
     },
     {
-      "name": "36 Plugins page in Persian UI localizes all chrome and keeps Persian plugin descriptions RTL with zero overflow",
+      "name": "36 Plugins chrome always English (legacy fa request ignored) with Persian plugin descriptions RTL and strict overlay geometry",
       "state": "PASS",
       "detail": ""
     },
@@ -204,12 +204,12 @@
       "detail": ""
     },
     {
-      "name": "41 Four combos (English/Persian × Dark/Light) & 3 sizes geometry, Tray status icon live menu & native menus",
+      "name": "41 English UI in Dark/Light themes & 3 sizes geometry, Tray status icon live menu & native menus",
       "state": "PASS",
       "detail": ""
     },
     {
-      "name": "42 Agent Profile tabs have zero overflow/clipping across 4 language/theme combos, 3 widths and all 5 tabs",
+      "name": "42 Agent Profile tabs fit & Persian message edges never clip with profile open across Dark/Light and widths",
       "state": "PASS",
       "detail": ""
     },
@@ -224,7 +224,7 @@
       "detail": ""
     },
     {
-      "name": "45 macOS Tray real close/activate lifecycle, Persian Tray menu, and Updater operational gating with verified GitHub-style signed feed",
+      "name": "45 macOS Tray real close/activate lifecycle, English-only Tray & updater, and Updater gating with signed feed",
       "state": "PASS",
       "detail": ""
     },

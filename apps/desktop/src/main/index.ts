@@ -12,7 +12,7 @@ import { DockIconController } from './app-icon.js';
 import { AppUpdateManager } from './updater.js';
 import { KimiPluginManager } from './kimi-plugins.js';
 import { shouldHideWindowOnClose, shouldKeepRunningOnWindowAllClosed } from './lifecycle-policy.js';
-import { quitDialogContent, systemNotificationTitle, toNativeUiLang, trayMenuLabels } from './native-i18n.js';
+import { quitDialogContent, systemNotificationTitle, trayMenuLabels } from './native-i18n.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..', '..');
@@ -169,6 +169,7 @@ function buildAppMenu(): void {
       label: L.viewMenu,
       submenu: [
         { label: L.toggleSidebar, accelerator: 'CmdOrCtrl+B', click: sendMenu('toggle-sidebar') },
+        { label: 'Compact Icon Rail', click: sendMenu('toggle-rail') },
         { label: 'Show Agent Details', click: sendMenu('toggle-agent-details') },
         { type: 'separator' },
         { label: L.chatWorkspace, click: sendMenu('nav-chat') },
@@ -221,7 +222,6 @@ function scheduleTrayUpdate(): void {
 function updateTray(): void {
   if (!orch) return;
   const settings = orch.settingsGet();
-  const lang = toNativeUiLang(settings.language);
   const shouldShow = Boolean(settings.trayEnabled || settings.backgroundModeEnabled || keepAliveInBackground);
   if (shouldShow && !tray) {
     const p = iconPath('trayTemplate.png');
@@ -236,7 +236,7 @@ function updateTray(): void {
   if (tray) {
     const activeJobs = orch.turnEngine.activeJobSummaries();
     const pending = orch.store.listApprovals({ status: 'pending' }).length;
-    const L = trayMenuLabels(lang, { active: activeJobs.length, running: activeJobs.length, pending });
+    const L = trayMenuLabels({ active: activeJobs.length, running: activeJobs.length, pending });
     trayToolTipValue = L.tooltip;
     tray.setToolTip(L.tooltip);
 
@@ -246,7 +246,7 @@ function updateTray(): void {
       if (seenAgents.has(j.agentId)) continue;
       seenAgents.add(j.agentId);
       const ag = orch.store.getAgent(j.agentId);
-      const fallbackName = lang === 'fa' ? 'ایجنت' : 'Agent';
+      const fallbackName = 'Agent';
       agentMenuItems.push({
         label: `${ag?.name ?? fallbackName} — ${L.runningSuffix}`,
         click: () => { dispatchMenuAction(`open-conv:${j.conversationId}`); },
@@ -297,7 +297,7 @@ async function handleQuitRequest(forceQuit = false): Promise<void> {
   const settings = orch.settingsGet();
 
   if (hasActive || forceQuit) {
-    const opts = quitDialogContent(toNativeUiLang(settings.language), {
+    const opts = quitDialogContent({
       hasActive,
       backgroundModeEnabled: settings.backgroundModeEnabled,
       forceQuit,
@@ -457,7 +457,7 @@ if (!gotLock) {
       if (kind === 'approval' && !settings.notifyOnApproval) return;
       if (kind === 'complete' && !settings.notifyOnTaskComplete) return;
       if (Notification.isSupported()) {
-        const n = new Notification({ title: systemNotificationTitle(title, kind, toNativeUiLang(settings.language)), body: body.slice(0, 200) });
+        const n = new Notification({ title: systemNotificationTitle(title, kind), body: body.slice(0, 200) });
         n.on('click', () => {
           showMainWindow();
           if (kind === 'approval') sendToRenderer('kb:menu', 'nav-approvals');

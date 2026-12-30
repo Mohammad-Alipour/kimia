@@ -13,7 +13,6 @@ import { FileCard } from './FileCard.js';
 import { FilePreviewView } from './FilePreviewView.js';
 import { ToolRunCard, RunStatusChip } from './ToolRunCard.js';
 import { isStructuredContent } from '../code-highlight.js';
-import { bi , localizeSystemNotice } from '../i18n.js';
 import { presentRunError } from '../run-error-presentation.js';
 import { BotAvatar } from './BotAvatar.js';
 import { GitWorktreePanel } from './Inspector.js';
@@ -30,7 +29,7 @@ export function ChatView(): React.ReactElement {
     project, projectId, agents, conversations, activeConversationId, messages, activities, pendingApprovals,
     engineStatus, settings, activeJobs, sessionConfigRevision, setAgentModal, setLoginModalOpen, openConversation,
     openDirectWithAgent, refreshProjects, refreshProjectData, refreshEngine, selectProject, showToast,
-    panel, togglePanel, setPanel, setProfileTab, navigate, setSelectedTaskId, refreshAppState, securityState, artifacts, refreshArtifacts, t, lang, sidebarCollapsed, toggleSidebar,
+    panel, togglePanel, setPanel, setProfileTab, navigate, setSelectedTaskId, refreshAppState, securityState, artifacts, refreshArtifacts, t, sidebarHidden, toggleSidebar,
   } = useApp();
 
   const conversation = conversations.find((c) => c.id === activeConversationId) ?? null;
@@ -276,7 +275,7 @@ export function ChatView(): React.ReactElement {
     } catch (err) {
       setText(prevText);
       setAttachments(prevAtt);
-      const msg = (err as Error).message || (lang === 'fa' ? 'ارسال پیام ناموفق بود' : 'Send failed');
+      const msg = (err as Error).message || ('Send failed');
       setComposerErr(msg.replace(/sessionId[:=]\s*\S+/gi, '').replace(/fake-sess-[a-z0-9-]+/gi, '').slice(0, 300));
       showToast(msg.replace(/sessionId[:=]\s*\S+/gi, '[session]').slice(0, 160));
     }
@@ -367,19 +366,19 @@ export function ChatView(): React.ReactElement {
       if (a.archivedAt) continue;
       if (isGroup && !conversation.agentIds.includes(a.id)) continue;
       if (q && !a.name.toLowerCase().includes(q)) continue;
-      out.push({ key: `a:${a.id}`, kind: 'agent', label: a.name, value: `@${a.name.replace(/\s+/g, '')}`, kindLabel: bi(lang, 'Bot', 'ایجنت'), agent: a });
+      out.push({ key: `a:${a.id}`, kind: 'agent', label: a.name, value: `@${a.name.replace(/\s+/g, '')}`, kindLabel: 'Bot', agent: a });
     }
     for (const plg of mentionPlugins) {
       if (q && !plg.displayName.toLowerCase().includes(q)) continue;
-      out.push({ key: `p:${plg.id}`, kind: 'plugin', label: plg.displayName, value: plg.displayName, statusText: plg.enabled ? t('pluginStatusEnabled') : t('pluginStatusDisabled'), kindLabel: bi(lang, 'Plugin', 'پلاگین') });
+      out.push({ key: `p:${plg.id}`, kind: 'plugin', label: plg.displayName, value: plg.displayName, statusText: plg.enabled ? t('pluginStatusEnabled') : t('pluginStatusDisabled'), kindLabel: 'Plugin' });
     }
     for (const sk of mentionSkills) {
       if (q && !sk.name.toLowerCase().includes(q)) continue;
       const enabled = Array.isArray(sk.enabledScopes) && sk.enabledScopes.length > 0;
-      out.push({ key: `s:${sk.id}`, kind: 'skill', label: sk.name, value: sk.name, statusText: enabled ? t('pluginStatusEnabled') : t('pluginStatusDisabled'), kindLabel: bi(lang, 'Skill', 'مهارت') });
+      out.push({ key: `s:${sk.id}`, kind: 'skill', label: sk.name, value: sk.name, statusText: enabled ? t('pluginStatusEnabled') : t('pluginStatusDisabled'), kindLabel: 'Skill' });
     }
     return out.slice(0, 10);
-  }, [mentionFilter, conversation, agents, mentionPlugins, mentionSkills, isGroup, t, lang]);
+  }, [mentionFilter, conversation, agents, mentionPlugins, mentionSkills, isGroup, t]);
 
   const insertTextToken = (token: string) => {
     const el = textareaRef.current;
@@ -523,7 +522,7 @@ export function ChatView(): React.ReactElement {
   return (
     <div className="kb-chat-column" data-testid="chat-view">
       <header className="kb-chat-head">
-        <button className={`kb-icon-btn kb-side-toggle-in-head ${sidebarCollapsed ? 'active' : ''}`} onClick={toggleSidebar} aria-label={sidebarCollapsed ? t('sidebarCollapsedLabel') : t('sidebarExpandedLabel')} aria-expanded={!sidebarCollapsed} title={`${t('toggleSidebarAction')} (⌘B)`} data-testid="sidebar-toggle-btn">
+        <button className="kb-icon-btn kb-side-toggle-in-head" onClick={toggleSidebar} aria-label={sidebarHidden ? 'Show Sidebar' : 'Hide Sidebar'} aria-expanded={!sidebarHidden} title={sidebarHidden ? 'Show Sidebar' : 'Hide Sidebar'} data-testid="sidebar-toggle-btn">
           <PanelLeft size={17} />
         </button>
         <button className="kb-bot-title" onClick={() => { setProfileTab('Overview'); togglePanel('profile'); }} aria-label={t('openBotProfile')} data-testid="bot-title-btn">
@@ -618,7 +617,7 @@ export function ChatView(): React.ReactElement {
             }}
           >
             <div className="kb-transcript">
-              <div className="kb-date">{timelineDateLabel(messages, lang, t)}</div>
+              <div className="kb-date">{timelineDateLabel(messages, t)}</div>
               {messages.length === 0 && (
                 <div className="kb-day-intro">
                   <BotAvatar agent={primaryBot} seed={isGroup ? conversation.id : undefined} group={isGroup} size={40} />
@@ -797,7 +796,7 @@ export function ChatView(): React.ReactElement {
       )}
       {delegateOpen && conversation && isGroup && <DelegateModal conversation={conversation} agents={agents} onClose={() => setDelegateOpen(false)} />}
       {gitOpen && (
-        <Modal title={lang === 'fa' ? 'Git و worktreeهای ایزوله' : 'Git & isolated worktrees'} onClose={() => setGitOpen(false)} wide testId="git-modal">
+        <Modal title={'Git & isolated worktrees'} onClose={() => setGitOpen(false)} wide testId="git-modal">
           <GitWorktreePanel />
         </Modal>
       )}
@@ -873,13 +872,13 @@ function saveDraft(convId: string, value: string): void {
   } catch { /* ignore */ }
 }
 
-function timelineDateLabel(messages: Message[], lang: string, t: TranslateFn): string {
+function timelineDateLabel(messages: Message[], t: TranslateFn): string {
   const iso = messages[0]?.createdAt;
   const d = iso ? new Date(iso) : new Date();
   if (Number.isNaN(d.getTime())) return t('todayLabel');
   const now = new Date();
   if (d.toDateString() === now.toDateString()) return `${t('todayLabel')} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-  return d.toLocaleDateString(lang === 'fa' ? 'fa-IR' : undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
 function ModelSelect({ cfgId, label, snapshot, engineModels, engineThinking, conversationId, onUpdated }: {
@@ -917,7 +916,7 @@ function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTa
   onOpenArtifact: (id: string) => void | Promise<void>;
   onOpenTask: (taskId: string) => void;
 }): React.ReactElement {
-  const { t, lang, showToast } = useApp();
+  const { t, showToast } = useApp();
   if (m.kind === 'notice') {
     const runErr = presentRunError(m.content, m.metadata);
     if (runErr) return <RunErrorBanner err={runErr} conversationId={m.conversationId} />;
@@ -925,7 +924,7 @@ function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTa
       const txt = m.metadata.mode === 'new' ? t('sessionRecoveryNewNotice') : m.metadata.mode === 'resume' ? t('sessionRecoveryResumeNotice') : t('sessionRecoveryNoIdNotice');
       return <div className="kb-notice-line" data-testid="message-notice" dir="auto">{txt}</div>;
     }
-    return <div className="kb-notice-line" data-testid="message-notice" dir="auto">{localizeSystemNotice(m.content, m.metadata, lang)}</div>;
+    return <div className="kb-notice-line" data-testid="message-notice" dir="auto">{m.content}</div>;
   }
   if (m.kind === 'task_receipt') {
     const st = String(m.metadata?.status ?? '');

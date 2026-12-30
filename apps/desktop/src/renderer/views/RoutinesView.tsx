@@ -4,14 +4,7 @@ import type { Routine } from '@kimi-bot/protocol';
 import { api, fmtDateTime } from '../api.js';
 import { Badge, EmptyState, Modal } from '../components/common.js';
 import { useApp } from '../store.js';
-import { bi } from '../i18n.js';
 
-const CRON_PRESET_FA: Record<string, string> = {
-  'Every 15 minutes': 'هر ۱۵ دقیقه',
-  'Every hour': 'هر ساعت',
-  'Daily at 9:00': 'روزانه ساعت ۹:۰۰',
-  'Weekdays at 9:00': 'روزهای کاری ساعت ۹:۰۰',
-};
 const CRON_PRESETS = [
   { label: 'Every 15 minutes', cron: '*/15 * * * *' },
   { label: 'Every hour', cron: '0 * * * *' },
@@ -20,12 +13,11 @@ const CRON_PRESETS = [
 ];
 
 export function RoutinesView(): React.ReactElement {
-  const __lang = useApp().lang;
   const { routines, projectId, agents, appState, showToast, refreshProjectData } = useApp();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Routine | null>(null);
 
-  if (!projectId) return <EmptyState title={bi(__lang, 'Select a workspace first', 'ابتدا یک فضای کاری انتخاب کنید')} />;
+  if (!projectId) return <EmptyState title={'Select a workspace first'} />;
 
   const toggleEnabled = async (r: Routine) => {
     try {
@@ -39,22 +31,22 @@ export function RoutinesView(): React.ReactElement {
     <div className="center-pane" data-testid="routines-view">
       <div className="view-header">
         <div>
-          <strong style={{ fontSize: 16 }}>{bi(__lang, 'Routines & Schedules', 'روتین\u200cها و زمان\u200cبندی\u200cها')}</strong>
-          <div className="small muted">{bi(__lang, 'Opt-in scheduled tasks. Occurrences are durable and deduplicated by schedule timestamp.', 'تسک\u200cهای زمان\u200cبندی\u200cشده با فعال\u200cسازی صریح. اجراها ماندگار و بر اساس زمان برنامه بدون تکرار هستند.')}</div>
+          <strong style={{ fontSize: 16 }}>{'Routines & Schedules'}</strong>
+          <div className="small muted">{'Opt-in scheduled tasks. Occurrences are durable and deduplicated by schedule timestamp.'}</div>
         </div>
         <button className="btn btn-primary btn-sm" disabled={agents.length === 0} onClick={() => { setEditing(null); setModalOpen(true); }}>
-          <Plus size={13} /> {bi(__lang, 'New Routine', 'روتین جدید')}
+          <Plus size={13} /> {'New Routine'}
         </button>
       </div>
 
       <div className="view-body">
         <div className="content-wrap">
           <div className="banner accent small">
-            <strong>{bi(__lang, 'Host sleep & background policy:', 'سیاست خواب سیستم و اجرای پس\u200cزمینه:')}</strong> {bi(__lang, String(appState?.sleepDisclosure ?? 'Routines run only while this Mac and app are awake.'), 'اجرای پس‌زمینه و روتین‌ها فقط تا وقتی این مک بیدار و روشن است انجام می‌شود. خواب یا خاموش شدن سیستم اجرای موتور محلی را متوقف می‌کند؛ اجراهای جاافتاده طبق سیاست اجرای جاافتادهٔ هر روتین مدیریت می‌شوند.')}
-            {appState && <div className="mt-4">{bi(__lang, 'Background mode:', 'حالت پس‌زمینه:')} {appState.backgroundModeEnabled ? bi(__lang, 'Enabled (window close keeps app in menu bar)', 'فعال (بستن پنجره برنامه را در نوار منو نگه می‌دارد)') : bi(__lang, 'Disabled (closing all windows stops app)', 'غیرفعال (بستن همهٔ پنجره‌ها برنامه را متوقف می‌کند)')} · {bi(__lang, 'configure in Settings → General.', 'تنظیم در بخش «تنظیمات ← عمومی».')}</div>}
+            <strong>{'Host sleep & background policy:'}</strong> {String(appState?.sleepDisclosure ?? 'Routines run only while this Mac and app are awake.')}
+            {appState && <div className="mt-4">{'Background mode:'} {appState.backgroundModeEnabled ? 'Enabled (window close keeps app in menu bar)' : 'Disabled (closing all windows stops app)'} · {'configure in Settings → General.'}</div>}
           </div>
 
-          {routines.length === 0 && <EmptyState title={bi(__lang, 'No routines yet', 'هنوز روتینی نیست')} body={bi(__lang, 'Create a routine, review its next occurrences and timezone, then enable it explicitly.', 'یک روتین بسازید، زمان‌های بعدی و منطقهٔ زمانی آن را بررسی کنید و سپس آن را صریحاً فعال کنید.')} />}
+          {routines.length === 0 && <EmptyState title={'No routines yet'} body={'Create a routine, review its next occurrences and timezone, then enable it explicitly.'} />}
 
           {routines.map((r) => {
             const agent = agents.find((a) => a.id === r.agentId);
@@ -64,35 +56,35 @@ export function RoutinesView(): React.ReactElement {
                   <div className="card-title">
                     <Clock size={15} />
                     {r.name}
-                    <Badge tone={r.enabled ? 'ok' : 'muted'}>{r.enabled ? bi(__lang, 'Enabled', 'فعال') : bi(__lang, 'Paused', 'متوقف')}</Badge>
+                    <Badge tone={r.enabled ? 'ok' : 'muted'}>{r.enabled ? 'Enabled' : 'Paused'}</Badge>
                   </div>
                   <div className="row">
                     <button className="btn btn-sm" onClick={() => void toggleEnabled(r)}>
-                      {r.enabled ? <Pause size={12} /> : <Play size={12} />} {r.enabled ? bi(__lang, 'Pause', 'توقف موقت') : bi(__lang, 'Enable', 'فعال‌سازی')}
+                      {r.enabled ? <Pause size={12} /> : <Play size={12} />} {r.enabled ? 'Pause' : 'Enable'}
                     </button>
                     <button
                       className="btn btn-sm btn-primary"
                       onClick={async () => {
                         try {
                           await api('routineRunNow', { routineId: r.id });
-                          showToast(bi(__lang, `Started manual run of ${r.name}`, `اجرای دستی «${r.name}» آغاز شد`));
+                          showToast(`Started manual run of ${r.name}`);
                         } catch (err) {
-                          showToast(bi(__lang, 'Run failed', 'اجرای روتین ناموفق بود') + ': ' + (err as Error).message);
+                          showToast('Run failed' + ': ' + (err as Error).message);
                         }
                       }}
                     >
-                      {bi(__lang, 'Run now', 'اجرای فوری')}
+                      {'Run now'}
                     </button>
                     <button className="btn btn-sm" onClick={() => { setEditing(r); setModalOpen(true); }}>
-                      {bi(__lang, 'Edit', 'ویرایش')}
+                      {'Edit'}
                     </button>
                     <button
                       className="icon-btn"
-                      aria-label={bi(__lang, 'Delete routine', 'حذف روتین')}
+                      aria-label={'Delete routine'}
                       onClick={async () => {
-                        if (!window.confirm(bi(__lang, `Delete routine ${r.name}? History occurrences are removed.`, `روتین «${r.name}» حذف شود؟ تاریخچهٔ اجراهای آن نیز پاک می‌شود.`))) return;
+                        if (!window.confirm(`Delete routine ${r.name}? History occurrences are removed.`)) return;
                         await api('routineDelete', { routineId: r.id });
-                        showToast(bi(__lang, 'Routine deleted', 'روتین حذف شد'));
+                        showToast('Routine deleted');
                         await refreshProjectData();
                       }}
                     >
@@ -128,7 +120,6 @@ export function RoutinesView(): React.ReactElement {
 }
 
 function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: () => void }): React.ReactElement {
-  const __lang = useApp().lang;
   const { projectId, agents, showToast, refreshProjectData } = useApp();
   const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const [name, setName] = useState(initial?.name ?? '');
@@ -176,10 +167,10 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
         await api('routineCreate', { projectId, agentId, name, prompt, cron, timezone, missedPolicy, cooldownMinutes: cooldown, maxRunMinutes: maxRun, enabled });
       }
       await refreshProjectData();
-      showToast(initial ? bi(__lang, 'Routine updated', 'روتین به‌روزرسانی شد') : enabled ? bi(__lang, 'Routine created and enabled', 'روتین ساخته و فعال شد') : bi(__lang, 'Routine saved (paused)', 'روتین ذخیره شد (متوقف)'));
+      showToast(initial ? 'Routine updated' : enabled ? 'Routine created and enabled' : 'Routine saved (paused)');
       onClose();
     } catch (err) {
-      showToast(bi(__lang, 'Save routine failed', 'ذخیرهٔ روتین ناموفق بود') + ': ' + (err as Error).message);
+      showToast('Save routine failed' + ': ' + (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -187,14 +178,14 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
 
   return (
     <Modal
-      title={initial ? bi(__lang, `Edit routine: ${initial.name}`, `ویرایش روتین: ${initial.name}`) : bi(__lang, 'Create routine', 'ساخت روتین')}
+      title={initial ? `Edit routine: ${initial.name}` : 'Create routine'}
       onClose={onClose}
       wide
       footer={
         <>
-          <button className="btn" onClick={onClose}>{bi(__lang, 'Cancel', 'لغو')}</button>
+          <button className="btn" onClick={onClose}>{'Cancel'}</button>
           <button className="btn btn-primary" disabled={busy || !name.trim() || !prompt.trim() || Boolean(previewErr)} onClick={() => void save()} data-testid="save-routine-btn">
-            {busy ? bi(__lang, 'Saving…', 'در حال ذخیره…') : bi(__lang, 'Save routine', 'ذخیرهٔ روتین')}
+            {busy ? 'Saving…' : 'Save routine'}
           </button>
         </>
       }
@@ -202,11 +193,11 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
       <div className="form-grid-1">
         <div className="form-grid">
           <div>
-            <label className="field-label">{bi(__lang, 'Routine name', 'نام روتین')}</label>
-            <input dir="auto" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={bi(__lang, 'Morning repo triage', 'بررسی صبحگاهی مخزن')} data-testid="routine-name-input" />
+            <label className="field-label">{'Routine name'}</label>
+            <input dir="auto" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={'Morning repo triage'} data-testid="routine-name-input" />
           </div>
           <div>
-            <label className="field-label">{bi(__lang, 'Assigned teammate', 'ایجنت مسئول')}</label>
+            <label className="field-label">{'Assigned teammate'}</label>
             <select className="select" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -218,16 +209,16 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
         </div>
 
         <div>
-          <label className="field-label">{bi(__lang, 'Prompt executed on each run', 'دستوری که در هر اجرا فرستاده می\u200cشود')}</label>
-          <textarea dir="auto" className="textarea" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={bi(__lang, 'Inspect git status and summarize changed files and failing checks…', 'وضعیت Git را بررسی کن و فایل\u200cهای تغییرکرده و خطاها را خلاصه کن…')} />
+          <label className="field-label">{'Prompt executed on each run'}</label>
+          <textarea dir="auto" className="textarea" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={'Inspect git status and summarize changed files and failing checks…'} />
         </div>
 
         <div>
-          <div className="field-label">{bi(__lang, 'Schedule presets', 'زمان\u200cبندی\u200cهای آماده')}</div>
+          <div className="field-label">{'Schedule presets'}</div>
           <div className="row-wrap">
             {CRON_PRESETS.map((p) => (
               <button key={p.cron} className={`pill-btn ${cron === p.cron ? 'active' : ''}`} onClick={() => setCron(p.cron)}>
-                {__lang === 'fa' ? (CRON_PRESET_FA[p.label] ?? p.label) : p.label}
+                {p.label}
               </button>
             ))}
           </div>
@@ -235,11 +226,11 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
 
         <div className="form-grid">
           <div>
-            <label className="field-label">{bi(__lang, 'Cron expression (5-field)', 'عبارت Cron (۵ فیلدی)')}</label>
+            <label className="field-label">{'Cron expression (5-field)'}</label>
             <input className="input mono" value={cron} onChange={(e) => setCron(e.target.value)} data-testid="routine-cron-input" />
           </div>
           <div>
-            <label className="field-label">{bi(__lang, 'IANA timezone', 'منطقهٔ زمانی IANA')}</label>
+            <label className="field-label">{'IANA timezone'}</label>
             <input dir="auto" className="input" value={timezone} onChange={(e) => setTimezone(e.target.value)} list="tz-list" />
             <datalist id="tz-list">
               {zones.map((z) => (
@@ -268,19 +259,19 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
 
         <div className="form-grid">
           <div>
-            <label className="field-label">{bi(__lang, 'Missed-run policy (after sleep/offline)', 'سیاست اجراهای جاافتاده (پس از خواب یا آفلاین)')}</label>
+            <label className="field-label">{'Missed-run policy (after sleep/offline)'}</label>
             <select className="select" value={missedPolicy} onChange={(e) => setMissedPolicy(e.target.value as 'skip' | 'catch_up_once')}>
-              <option value="skip">{bi(__lang, 'Skip missed runs (no surprise catch-up)', 'رد کردن اجراهای جاافتاده (بدون اجرای غافلگیرانه در اولین باز شدن)')}</option>
-              <option value="catch_up_once">{bi(__lang, 'Catch up once when awake', 'یک بار جبران هنگام بیداری مک')}</option>
+              <option value="skip">{'Skip missed runs (no surprise catch-up)'}</option>
+              <option value="catch_up_once">{'Catch up once when awake'}</option>
             </select>
           </div>
           <div className="row" style={{ gap: 10 }}>
             <div className="grow">
-              <label className="field-label">{bi(__lang, 'Cooldown (min)', 'فاصلهٔ زمانی بین اجرا (دقیقه)')}</label>
+              <label className="field-label">{'Cooldown (min)'}</label>
               <input dir="auto" className="input" type="number" min={0} value={cooldown} onChange={(e) => setCooldown(Number(e.target.value))} />
             </div>
             <div className="grow">
-              <label className="field-label">{bi(__lang, 'Budget (min)', 'بودجهٔ زمان (دقیقه)')}</label>
+              <label className="field-label">{'Budget (min)'}</label>
               <input dir="auto" className="input" type="number" min={1} value={maxRun} onChange={(e) => setMaxRun(Number(e.target.value))} />
             </div>
           </div>

@@ -244,12 +244,19 @@ export class Orchestrator {
   // ---------------------------------------------------------------- Settings & engine
 
   settingsGet() {
-    return this.store.getSettings();
+    const s = this.store.getSettings();
+    if ((s as { language?: string }).language && (s as { language?: string }).language !== 'en') {
+      // One-time self-healing migration from earlier builds that allowed Persian UI language.
+      return this.store.updateSettings({ language: 'en' } as Partial<AppSettings>);
+    }
+    return s;
   }
 
   settingsUpdate(patch: Partial<AppSettings>) {
     const cur = this.store.getSettings();
-    const next = this.store.updateSettings(patch);
+    // UI language is permanently English; ignore legacy or caller-supplied UI language values.
+    const cleanPatch = { ...(patch as Record<string, unknown>), language: 'en' } as Partial<AppSettings>;
+    const next = this.store.updateSettings(cleanPatch);
     if (patch.launchAtLogin !== undefined && patch.launchAtLogin !== cur.launchAtLogin) {
       // Handled by Electron main listener via stream; keep value persisted.
     }

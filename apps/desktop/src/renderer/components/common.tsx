@@ -3,13 +3,12 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Copy, Check, X, WrapText } from 'lucide-react';
 import { tokenizeCode, langDisplayName } from '../code-highlight.js';
-import { statusLabel, statusTone, api } from '../api.js';
-import { localizeStatus, bi } from '../i18n.js';
+import { statusTone, api } from '../api.js';
+import { localizeStatus} from '../i18n.js';
 import { useApp } from '../store.js';
 
 export function StatusDot({ status }: { status: string }): React.ReactElement {
-  const { lang } = useApp();
-  const lbl = localizeStatus(status, lang, statusLabel(status));
+  const lbl = localizeStatus(status);
   return <span className={`status-dot ${status}`} aria-label={lbl} title={lbl} />;
 }
 
@@ -18,8 +17,7 @@ export function Badge({ children, tone }: { children: React.ReactNode; tone?: 'o
 }
 
 export function StatusBadge({ status }: { status: string }): React.ReactElement {
-  const { lang } = useApp();
-  return <Badge tone={statusTone(status)}>{localizeStatus(status, lang, statusLabel(status))}</Badge>;
+  return <Badge tone={statusTone(status)}>{localizeStatus(status)}</Badge>;
 }
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
@@ -136,7 +134,7 @@ function extractCodeText(node: unknown): string {
 }
 
 function CodeBlock({ children }: { children?: React.ReactNode }): React.ReactElement {
-  const { t, lang } = useApp();
+  const { t} = useApp();
   const [wrap, setWrap] = useState(false);
   const raw = extractCodeText(children).replace(/\n$/, '');
   let langTag = '';
@@ -156,12 +154,12 @@ function CodeBlock({ children }: { children?: React.ReactNode }): React.ReactEle
             type="button"
             className={`btn btn-sm code-wrap-toggle ${wrap ? 'active' : ''}`}
             aria-pressed={wrap}
-            aria-label={wrap ? bi(lang, 'Disable line wrap', 'غیرفعال کردن چینش خط') : bi(lang, 'Wrap long lines', 'شکستن خطوط بلند')}
-            title={bi(lang, 'Wrap long lines', 'شکستن خطوط بلند')}
+            aria-label={wrap ? 'Disable line wrap' : 'Wrap long lines'}
+            title={'Wrap long lines'}
             onClick={() => setWrap((v) => !v)}
           >
             <WrapText size={13} />
-            <span>{bi(lang, 'Wrap', 'چینش')}</span>
+            <span>{'Wrap'}</span>
           </button>
           <CopyButton text={raw} label={t('copyAction')} />
         </div>
@@ -187,7 +185,7 @@ export function Markdown({ content }: { content: string }): React.ReactElement {
           table({ children }: { children?: React.ReactNode }) {
             return (
               <div className="md-table-wrap">
-                <table>{children}</table>
+                <table dir="auto">{children}</table>
               </div>
             );
           },

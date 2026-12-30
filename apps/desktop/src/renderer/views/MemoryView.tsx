@@ -4,10 +4,9 @@ import type { MemoryEntry } from '@kimi-bot/protocol';
 import { api, fmtDateTime } from '../api.js';
 import { Badge, EmptyState, Modal } from '../components/common.js';
 import { useApp } from '../store.js';
-import { bi, localizeStatus } from '../i18n.js';
+import { localizeStatus } from '../i18n.js';
 
 export function MemoryView({ embedded = false }: { embedded?: boolean } = {}): React.ReactElement {
-  const __lang = useApp().lang;
   const { projectId, project, agents, showToast } = useApp();
   const [items, setItems] = useState<MemoryEntry[]>([]);
   const [query, setQuery] = useState('');
@@ -42,7 +41,7 @@ export function MemoryView({ embedded = false }: { embedded?: boolean } = {}): R
     return unsub;
   }, [projectId, query, stateFilter, ownerFilter]);
 
-  if (!projectId || !project) return <EmptyState title={bi(__lang, 'Select a workspace first', 'ابتدا یک فضای کاری انتخاب کنید')} body={bi(__lang, 'Memory is strictly scoped per project and never leaks across projects.', 'حافظه دقیقاً به هر پروژه محدود است و هرگز بین پروژه‌ها مشترک نمی‌شود.')} />;
+  if (!projectId || !project) return <EmptyState title={'Select a workspace first'} body={'Memory is strictly scoped per project and never leaks across projects.'} />;
 
   const candidates = items.filter((i) => i.state === 'candidate').length;
 
@@ -50,45 +49,45 @@ export function MemoryView({ embedded = false }: { embedded?: boolean } = {}): R
     <div className={embedded ? 'kb-embedded-pane' : 'center-pane'} data-testid="memory-view">
       {!embedded && (<div className="view-header">
         <div>
-          <strong style={{ fontSize: 16 }}>{bi(__lang, 'Project Memory', 'حافظهٔ پروژه')}</strong>
+          <strong style={{ fontSize: 16 }}>{'Project Memory'}</strong>
           <div className="small muted">
-            {bi(__lang, `Full-text search · ${candidates} candidate(s) awaiting confirmation · only confirmed memories enter agent context`, `جستجوی متنی کامل · ${candidates} مورد در انتظار تأیید · فقط حافظه‌های تأییدشده وارد زمینهٔ ایجنت می‌شوند`)}
+            {`Full-text search · ${candidates} candidate(s) awaiting confirmation · only confirmed memories enter agent context`}
           </div>
         </div>
         <button className="btn btn-primary btn-sm" onClick={() => setAddOpen(true)}>
-          <Plus size={13} />{bi(__lang, 'Add memory', 'افزودن حافظه')}</button>
+          <Plus size={13} />{'Add memory'}</button>
       </div>
       )}
 
       <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)' }} className="row-wrap">
         <div className="row grow" style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 8px', minWidth: 220, maxWidth: 440 }}>
           <Search size={14} className="muted" />
-          <input dir="auto" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={bi(__lang, 'Search memories (FTS)…', 'جستجو در حافظه\u200cها…')} style={{ border: 'none', background: 'transparent', outline: 'none', padding: '6px 4px', width: '100%' }} />
+          <input dir="auto" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={'Search memories (FTS)…'} style={{ border: 'none', background: 'transparent', outline: 'none', padding: '6px 4px', width: '100%' }} />
         </div>
-        <select className="select" style={{ width: 'auto' }} value={stateFilter} onChange={(e) => setStateFilter(e.target.value)} aria-label={bi(__lang, 'State filter', 'فیلتر وضعیت')}>
-          <option value="">{bi(__lang, 'All states', 'همهٔ وضعیت\u200cها')}</option>
-          <option value="confirmed">{bi(__lang, 'Confirmed', 'تأییدشده')}</option>
-          <option value="candidate">{bi(__lang, 'Candidates', 'کاندیداها')}</option>
-          <option value="rejected">{bi(__lang, 'Rejected', 'ردشده')}</option>
+        <select className="select" style={{ width: 'auto' }} value={stateFilter} onChange={(e) => setStateFilter(e.target.value)} aria-label={'State filter'}>
+          <option value="">{'All states'}</option>
+          <option value="confirmed">{'Confirmed'}</option>
+          <option value="candidate">{'Candidates'}</option>
+          <option value="rejected">{'Rejected'}</option>
         </select>
-        <select className="select" style={{ width: 'auto' }} value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)} aria-label={bi(__lang, 'Scope filter', 'فیلتر محدوده')}>
-          <option value="">{bi(__lang, 'All scopes', 'همهٔ محدوده\u200cها')}</option>
-          <option value="agent">{bi(__lang, 'Agent private', 'خصوصی ایجنت')}</option>
-          <option value="project">{bi(__lang, 'Project shared', 'اشتراکی پروژه')}</option>
-          <option value="user">{bi(__lang, 'User global', 'سراسری کاربر')}</option>
+        <select className="select" style={{ width: 'auto' }} value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)} aria-label={'Scope filter'}>
+          <option value="">{'All scopes'}</option>
+          <option value="agent">{'Agent private'}</option>
+          <option value="project">{'Project shared'}</option>
+          <option value="user">{'User global'}</option>
         </select>
       </div>
 
       <div className="view-body">
         <div className="content-wrap">
-          {items.length === 0 && <EmptyState title={bi(__lang, 'No memories found', 'حافظه‌ای یافت نشد')} body={bi(__lang, 'Add a project convention manually, or agents can propose memory candidates for your confirmation.', 'یک قرارداد پروژه را دستی اضافه کنید یا اجازه دهید ایجنت‌ها حافظهٔ پیشنهادی برای تأیید شما ارائه دهند.')} />}
+          {items.length === 0 && <EmptyState title={'No memories found'} body={'Add a project convention manually, or agents can propose memory candidates for your confirmation.'} />}
           {items.map((m) => {
-            const agentName = m.ownerType === 'agent' ? agents.find((a) => a.id === m.ownerId)?.name ?? bi(__lang, 'Agent', 'ایجنت') : m.ownerType === 'project' ? bi(__lang, 'Project shared', 'اشتراکی پروژه') : bi(__lang, 'User preference', 'ترجیح کاربر');
+            const agentName = m.ownerType === 'agent' ? agents.find((a) => a.id === m.ownerId)?.name ?? 'Agent' : m.ownerType === 'project' ? 'Project shared' : 'User preference';
             return (
               <div key={m.id} className="card" data-testid={`memory-item-${m.id.slice(0, 8)}`} style={m.state === 'candidate' ? { borderColor: 'rgba(225,180,94,0.45)' } : undefined}>
                 <div className="row space-between row-wrap">
                   <div className="row-wrap">
-                    <Badge tone={m.state === 'confirmed' ? 'ok' : m.state === 'candidate' ? 'warn' : 'muted'}>{localizeStatus(m.state, __lang)}</Badge>
+                    <Badge tone={m.state === 'confirmed' ? 'ok' : m.state === 'candidate' ? 'warn' : 'muted'}>{localizeStatus(m.state)}</Badge>
                     <Badge>{agentName}</Badge>
                     {m.title && <strong>{m.title}</strong>}
                   </div>
@@ -123,7 +122,7 @@ export function MemoryView({ embedded = false }: { embedded?: boolean } = {}): R
                       setEditBody(m.body);
                       setEditTitle(m.title);
                     }}
-                  >{bi(__lang, 'Edit', 'ویرایش')}</button>
+                  >{'Edit'}</button>
                   <button className="btn btn-sm btn-danger" onClick={async () => { await api('memoryDelete', { memoryId: m.id }); await load(); }}>
                     <Trash2 size={12} /> Delete
                   </button>
@@ -148,17 +147,17 @@ export function MemoryView({ embedded = false }: { embedded?: boolean } = {}): R
 
       {editItem && (
         <Modal
-          title={bi(__lang, 'Edit memory', 'ویرایش حافظه')}
+          title={'Edit memory'}
           onClose={() => setEditItem(null)}
           footer={
             <>
-              <button className="btn" onClick={() => setEditItem(null)}>{bi(__lang, 'Cancel', 'لغو')}</button>
-              <button className="btn btn-primary" onClick={async () => { await api('memoryUpdate', { memoryId: editItem.id, body: editBody, title: editTitle }); setEditItem(null); await load(); showToast(bi(__lang, 'Memory updated (search index refreshed)', 'حافظه به‌روزرسانی شد')); }}>{bi(__lang, 'Save', 'ذخیره')}</button>
+              <button className="btn" onClick={() => setEditItem(null)}>{'Cancel'}</button>
+              <button className="btn btn-primary" onClick={async () => { await api('memoryUpdate', { memoryId: editItem.id, body: editBody, title: editTitle }); setEditItem(null); await load(); showToast('Memory updated (search index refreshed)'); }}>{'Save'}</button>
             </>
           }
         >
           <div className="form-grid-1">
-            <input dir="auto" className="input" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} placeholder={bi(__lang, 'Title', 'عنوان')} />
+            <input dir="auto" className="input" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} placeholder={'Title'} />
             <textarea dir="auto" className="textarea" rows={5} value={editBody} onChange={(e) => setEditBody(e.target.value)} />
           </div>
         </Modal>
@@ -168,7 +167,6 @@ export function MemoryView({ embedded = false }: { embedded?: boolean } = {}): R
 }
 
 function AddMemoryModal({ projectId, agents, onClose, onSaved }: { projectId: string; agents: { id: string; name: string }[]; onClose: () => void; onSaved: () => void }): React.ReactElement {
-  const __lang = useApp().lang;
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [ownerType, setOwnerType] = useState<'project' | 'agent' | 'user'>('project');
@@ -177,11 +175,11 @@ function AddMemoryModal({ projectId, agents, onClose, onSaved }: { projectId: st
 
   return (
     <Modal
-      title={bi(__lang, 'Add memory', 'افزودن حافظه')}
+      title={'Add memory'}
       onClose={onClose}
       footer={
         <>
-          <button className="btn" onClick={onClose}>{bi(__lang, 'Cancel', 'لغو')}</button>
+          <button className="btn" onClick={onClose}>{'Cancel'}</button>
           <button
             className="btn btn-primary"
             disabled={!body.trim()}
@@ -204,13 +202,13 @@ function AddMemoryModal({ projectId, agents, onClose, onSaved }: { projectId: st
       }
     >
       <div className="form-grid-1">
-        <input dir="auto" className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={bi(__lang, 'Short title (e.g. Test command convention)', 'عنوان کوتاه (مثلاً قرارداد دستور تست)')} />
-        <textarea dir="auto" className="textarea" rows={5} value={body} onChange={(e) => setBody(e.target.value)} placeholder={bi(__lang, 'Fact, decision or preference to remember…', 'واقعیت، تصمیم یا ترجیحی که باید به خاطر بماند…')} />
+        <input dir="auto" className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={'Short title (e.g. Test command convention)'} />
+        <textarea dir="auto" className="textarea" rows={5} value={body} onChange={(e) => setBody(e.target.value)} placeholder={'Fact, decision or preference to remember…'} />
         <div className="form-grid">
           <select className="select" value={ownerType} onChange={(e) => setOwnerType(e.target.value as 'project' | 'agent' | 'user')}>
-            <option value="project">{bi(__lang, 'Project shared (all teammates in project)', 'اشتراکی پروژه (همهٔ ایجنت\u200cهای پروژه)')}</option>
-            <option value="agent">{bi(__lang, 'Private to one agent', 'خصوصی یک ایجنت')}</option>
-            <option value="user">{bi(__lang, 'User preference (this project)', 'ترجیح کاربر (این پروژه)')}</option>
+            <option value="project">{'Project shared (all teammates in project)'}</option>
+            <option value="agent">{'Private to one agent'}</option>
+            <option value="user">{'User preference (this project)'}</option>
           </select>
           {ownerType === 'agent' && (
             <select className="select" value={agentId} onChange={(e) => setAgentId(e.target.value)}>

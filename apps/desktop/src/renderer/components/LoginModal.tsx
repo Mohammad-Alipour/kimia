@@ -6,7 +6,7 @@ import { te } from '../locales-extra.js';
 import type { TerminalOutputEvent, UiStreamEvent } from '@kimi-bot/protocol';
 
 export function LoginModal(): React.ReactElement {
-  const { setLoginModalOpen, refreshEngine, showToast, lang, t } = useApp();
+  const { setLoginModalOpen, refreshEngine, showToast, t } = useApp();
   const [lines, setLines] = useState('');
   const [terminalId, setTerminalId] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -28,7 +28,7 @@ export function LoginModal(): React.ReactElement {
           await refreshEngine();
           const st = await api('engineGetStatus');
           if (mounted && st.authState === 'authenticated') {
-            showToast(te('signedInToast', lang));
+            showToast(te('signedInToast'));
             setTimeout(() => setLoginModalOpen(false), 900);
           }
         })();
@@ -51,7 +51,7 @@ export function LoginModal(): React.ReactElement {
       mounted = false;
       unsub();
     };
-  }, [lang, refreshEngine, setLoginModalOpen, showToast]);
+  }, [refreshEngine, setLoginModalOpen, showToast]);
 
   const clean = lines.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
   const urls = Array.from(new Set((clean.match(/https:\/\/[^\s'"<>)\]]+/g) ?? []).filter((u) => u.includes('kimi') || u.includes('moonshot'))));
@@ -63,33 +63,33 @@ export function LoginModal(): React.ReactElement {
 
   return (
     <Modal
-      title={te('officialLoginTitle', lang)}
+      title={te('officialLoginTitle')}
       onClose={() => void close()}
       testId="login-modal"
       footer={
         <>
           {!done && (
             <button className="btn btn-danger" onClick={() => void close()}>
-              {te('cancelLoginBtn', lang)}
+              {te('cancelLoginBtn')}
             </button>
           )}
           <button className="btn" onClick={() => setLoginModalOpen(false)}>
-            {done ? t('closeAction') : te('hideKeepWaitingBtn', lang)}
+            {done ? t('closeAction') : te('hideKeepWaitingBtn')}
           </button>
         </>
       }
     >
       <p className="small muted login-flow-desc" dir="auto">
-        {te('loginFlowFullDesc', lang)}
+        {te('loginFlowFullDesc')}
       </p>
 
       {urls.length > 0 && (
         <div className="banner accent mt-8">
-          <div className="small muted mb-8">{te('verificationFoundLabel', lang)}</div>
+          <div className="small muted mb-8">{te('verificationFoundLabel')}</div>
           <div className="row-wrap">
             {urls.map((u) => (
               <button key={u} className="btn btn-primary" onClick={() => api('openExternalUrl', { url: u })} data-testid="login-open-url">
-                {lang === 'fa' ? te('openHostLabel', lang, { host: new URL(u).host }) : `Open ${new URL(u).host}`}
+                {`Open ${new URL(u).host}`}
               </button>
             ))}
           </div>
@@ -97,10 +97,10 @@ export function LoginModal(): React.ReactElement {
       )}
 
       <pre className="pre-box login-pre" style={{ maxHeight: 340, minHeight: 140 }} data-testid="login-output" dir="ltr">
-        {clean || te('startingLoginText', lang)}
+        {clean || te('startingLoginText')}
       </pre>
-      {done && <div className="small muted mt-8">{te('loginFinishedText', lang)}</div>}
-      {terminalId && !done && <div className="small dim mt-8">{te('pollingLoginText', lang)}</div>}
+      {done && <div className="small muted mt-8">{te('loginFinishedText')}</div>}
+      {terminalId && !done && <div className="small dim mt-8">{te('pollingLoginText')}</div>}
     </Modal>
   );
 }

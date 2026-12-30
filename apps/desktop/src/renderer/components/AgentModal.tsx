@@ -11,7 +11,7 @@ import { te } from '../locales-extra.js';
 const ROLES: AgentRole[] = ['tech-lead', 'backend', 'frontend', 'qa', 'devops', 'general'];
 
 export function AgentModal(): React.ReactElement {
-  const { agentModal, setAgentModal, projectId, project, agents, engineStatus, refreshProjectData, showToast, openDirectWithAgent, lang, t: tr } = useApp();
+  const { agentModal, setAgentModal, projectId, project, agents, engineStatus, refreshProjectData, showToast, openDirectWithAgent, t: tr } = useApp();
   const existing = agentModal?.agent ?? null;
   const [tab, setTab] = useState<'template' | 'describe' | 'manual'>(existing ? 'manual' : 'template');
   const [name, setName] = useState(existing?.name ?? '');
@@ -51,7 +51,7 @@ export function AgentModal(): React.ReactElement {
 
   const generateDraft = async () => {
     if (description.trim().length < 3) {
-      showToast(te('describeFirstToast', lang));
+      showToast(te('describeFirstToast'));
       return;
     }
     setGenerating(true);
@@ -63,9 +63,9 @@ export function AgentModal(): React.ReactElement {
       if (draft.modelPref) setModelPref(draft.modelPref);
       setAllowDelegation(draft.role === 'tech-lead');
       setTab('manual');
-      showToast(te('draftGeneratedToast', lang));
+      showToast(te('draftGeneratedToast'));
     } catch (err) {
-      showToast(te('saveAgentFailedToast', lang, { msg: (err as Error).message }));
+      showToast(te('saveAgentFailedToast', { msg: (err as Error).message }));
     } finally {
       setGenerating(false);
     }
@@ -73,7 +73,7 @@ export function AgentModal(): React.ReactElement {
 
   const save = async () => {
     if (!name.trim()) {
-      showToast(te('agentNameRequiredToast', lang));
+      showToast(te('agentNameRequiredToast'));
       return;
     }
     setSaving(true);
@@ -108,7 +108,7 @@ export function AgentModal(): React.ReactElement {
             avatarSeed,
           },
         });
-        showToast(lang === 'fa' ? `${name} ذخیره شد` : `Saved ${name}`);
+        showToast(`Saved ${name}`);
       } else {
         const created = await api('agentCreate', {
           projectId,
@@ -121,7 +121,7 @@ export function AgentModal(): React.ReactElement {
           toolSettings,
           avatarSeed,
         });
-        showToast(te('createdTeammateToast', lang, { name }));
+        showToast(te('createdTeammateToast', { name }));
         setAgentModal(null);
         await refreshProjectData();
         void openDirectWithAgent(created.id);
@@ -130,7 +130,7 @@ export function AgentModal(): React.ReactElement {
       await refreshProjectData();
       setAgentModal(null);
     } catch (err) {
-      showToast(te('saveAgentFailedToast', lang, { msg: (err as Error).message }));
+      showToast(te('saveAgentFailedToast', { msg: (err as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -138,7 +138,7 @@ export function AgentModal(): React.ReactElement {
 
   return (
     <Modal
-      title={existing ? te('editNamedTitle', lang, { name: existing.name }) : te('createTeammateTitle', lang)}
+      title={existing ? te('editNamedTitle', { name: existing.name }) : te('createTeammateTitle')}
       onClose={() => setAgentModal(null)}
       wide
       testId="agent-modal"
@@ -148,7 +148,7 @@ export function AgentModal(): React.ReactElement {
             {tr('cancelAction')}
           </button>
           <button className="btn btn-primary" disabled={saving || generating} onClick={() => void save()} data-testid="agent-save-btn">
-            {saving ? tr('savingAction') : existing ? tr('saveAction') : te('saveTeammateBtn', lang)}
+            {saving ? tr('savingAction') : existing ? tr('saveAction') : te('saveTeammateBtn')}
           </button>
         </>
       }
@@ -156,13 +156,13 @@ export function AgentModal(): React.ReactElement {
       {!existing && (
         <div className="tabs-bar" style={{ margin: '-16px -18px 14px' }}>
           <button className={`tab-btn ${tab === 'template' ? 'active' : ''}`} onClick={() => setTab('template')}>
-            {te('templatesTabLabel', lang)}
+            {te('templatesTabLabel')}
           </button>
           <button className={`tab-btn ${tab === 'describe' ? 'active' : ''}`} onClick={() => setTab('describe')}>
-            {te('describeAiTabLabel', lang)}
+            {te('describeAiTabLabel')}
           </button>
           <button className={`tab-btn ${tab === 'manual' ? 'active' : ''}`} onClick={() => setTab('manual')}>
-            {te('manualProfileTabLabel', lang)}
+            {te('manualProfileTabLabel')}
           </button>
         </div>
       )}
@@ -184,19 +184,19 @@ export function AgentModal(): React.ReactElement {
       {tab === 'describe' && (
         <div className="form-grid-1">
           <div>
-            <label className="field-label">{te('describeFieldLabel', lang)}</label>
+            <label className="field-label">{te('describeFieldLabel')}</label>
             <textarea
               className="textarea"
               rows={5}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder={te('describeExamplePh', lang)}
+              placeholder={te('describeExamplePh')}
             />
           </div>
           <div className="row space-between">
-            <span className="small muted">{te('draftPlanNote', lang)}</span>
+            <span className="small muted">{te('draftPlanNote')}</span>
             <button className="btn btn-primary" disabled={generating} onClick={() => void generateDraft()} data-testid="agent-generate-draft-btn">
-              {generating ? (lang === 'fa' ? 'در حال آماده‌سازی توسط Kimi…' : 'Kimi drafting…') : (lang === 'fa' ? 'ساخت پیش‌نویس با Kimi' : 'Generate draft with Kimi')}
+              {generating ? ('Kimi drafting…') : ('Generate draft with Kimi')}
             </button>
           </div>
         </div>
@@ -209,8 +209,8 @@ export function AgentModal(): React.ReactElement {
               <div className="row" style={{ gap: 12 }}>
                 <BotAvatar seed={avatarSeed} role={role} size={48} showPresence={false} />
                 <div className="col">
-                  <span className="small" style={{ fontWeight: 600 }}>{te('pictureShapeColorTitle', lang)}</span>
-                  <span className="small dim">{te('avatarGlanceHint', lang)}</span>
+                  <span className="small" style={{ fontWeight: 600 }}>{te('pictureShapeColorTitle')}</span>
+                  <span className="small dim">{te('avatarGlanceHint')}</span>
                 </div>
               </div>
               <button
@@ -222,10 +222,10 @@ export function AgentModal(): React.ReactElement {
                   setAvatarSeed(encodeAvatarSeed(shape, color));
                 }}
               >
-                {lang === 'fa' ? 'تصادفی' : 'Shuffle'}
+                {'Shuffle'}
               </button>
             </div>
-            <div className="kb-shape-picker" role="group" aria-label={lang === 'fa' ? 'شکل آواتار' : 'Avatar shape'}>
+            <div className="kb-shape-picker" role="group" aria-label={'Avatar shape'}>
               {AVATAR_SHAPES.map((sh) => {
                 const cur = decodeAvatarSeed(avatarSeed, role);
                 return (
@@ -243,7 +243,7 @@ export function AgentModal(): React.ReactElement {
                 );
               })}
             </div>
-            <div className="kb-color-picker" role="group" aria-label={lang === 'fa' ? 'رنگ آواتار' : 'Avatar color'}>
+            <div className="kb-color-picker" role="group" aria-label={'Avatar color'}>
               {AVATAR_COLORS.map((c) => {
                 const cur = decodeAvatarSeed(avatarSeed, role);
                 return (
@@ -258,12 +258,12 @@ export function AgentModal(): React.ReactElement {
                   />
                 );
               })}
-              <label className="kb-color-custom" title={te('customColorTitle', lang)}>
-                <input dir="auto" type="color" value={decodeAvatarSeed(avatarSeed, role).color} onChange={(e) => setAvatarSeed(encodeAvatarSeed(decodeAvatarSeed(avatarSeed, role).shape, e.target.value))} aria-label={lang === 'fa' ? 'رنگ سفارشی آواتار' : 'Custom avatar color'} />
+              <label className="kb-color-custom" title={te('customColorTitle')}>
+                <input dir="auto" type="color" value={decodeAvatarSeed(avatarSeed, role).color} onChange={(e) => setAvatarSeed(encodeAvatarSeed(decodeAvatarSeed(avatarSeed, role).shape, e.target.value))} aria-label={'Custom avatar color'} />
               </label>
             </div>
             <div className="row space-between">
-              <span className="small dim">{te('shapePresetsHint', lang, { role: ROLE_DEFAULT_SHAPE[role] })}</span>
+              <span className="small dim">{te('shapePresetsHint', { role: ROLE_DEFAULT_SHAPE[role] })}</span>
               <Badge tone="muted">{AGENT_ROLE_TEMPLATES[role].name}</Badge>
             </div>
           </div>
@@ -271,10 +271,10 @@ export function AgentModal(): React.ReactElement {
           <div className="form-grid">
             <div>
               <label className="field-label">{tr('nameLabelField')}</label>
-              <input dir="auto" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={te('teammateNamePh', lang)} data-testid="agent-name-input" />
+              <input dir="auto" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={te('teammateNamePh')} data-testid="agent-name-input" />
             </div>
             <div>
-              <label className="field-label">{te('roleFieldLabel', lang)}</label>
+              <label className="field-label">{te('roleFieldLabel')}</label>
               <select
                 className="select"
                 value={role}
@@ -296,25 +296,25 @@ export function AgentModal(): React.ReactElement {
           </div>
 
           <div>
-            <label className="field-label">{te('instructionsFieldLabel', lang)}</label>
+            <label className="field-label">{te('instructionsFieldLabel')}</label>
             <textarea dir="auto" className="textarea" rows={5} value={instructions} onChange={(e) => setInstructions(e.target.value)} />
           </div>
 
           <div className="form-grid">
             <div>
-              <label className="field-label">{te('modelNegotiatedLabel', lang)}</label>
+              <label className="field-label">{te('modelNegotiatedLabel')}</label>
               <select className="select" value={modelPref} onChange={(e) => setModelPref(e.target.value)}>
-                <option value="">{te('projectDefaultOptLabel', lang)}</option>
+                <option value="">{te('projectDefaultOptLabel')}</option>
                 {(engineStatus?.availableModels ?? []).map((m) => (
                   <option key={m.value} value={m.value}>
                     {m.name} ({m.value.split('/').pop()})
                   </option>
                 ))}
-                {modelPref && !(engineStatus?.availableModels ?? []).some((m) => m.value === modelPref) && <option value={modelPref}>{modelPref} {te('savedPrefSuffix', lang)}</option>}
+                {modelPref && !(engineStatus?.availableModels ?? []).some((m) => m.value === modelPref) && <option value={modelPref}>{modelPref} {te('savedPrefSuffix')}</option>}
               </select>
             </div>
             <div>
-              <label className="field-label">{te('thinkingLevelLabel', lang)}</label>
+              <label className="field-label">{te('thinkingLevelLabel')}</label>
               <select className="select" value={thinkingPref} onChange={(e) => setThinkingPref(e.target.value)}>
                 <option value="">{tr('defaultOptionLabel')}</option>
                 {(engineStatus?.availableThinking ?? []).map((m) => (
@@ -327,35 +327,35 @@ export function AgentModal(): React.ReactElement {
           </div>
 
           <div className="card" style={{ marginBottom: 0 }}>
-            <div className="card-title">{te('scopeAuthorityTitle', lang)}</div>
-            <div className="small muted mt-4">{te('agentsNeverGrantNote', lang)}</div>
+            <div className="card-title">{te('scopeAuthorityTitle')}</div>
+            <div className="small muted mt-4">{te('agentsNeverGrantNote')}</div>
             <div className="form-grid mt-8">
               <label className="check-row">
                 <input dir="auto" type="checkbox" checked={allowDelegation} onChange={(e) => setAllowDelegation(e.target.checked)} />
-                {te('allowDelegateLabel', lang)}
+                {te('allowDelegateLabel')}
               </label>
               <label className="check-row">
                 <input dir="auto" type="checkbox" checked={allowBrowser} onChange={(e) => setAllowBrowser(e.target.checked)} />
-                {te('allowBrowserLabel', lang)}
+                {te('allowBrowserLabel')}
               </label>
               <label className="check-row">
                 <input dir="auto" type="checkbox" checked={allowTerminal} onChange={(e) => setAllowTerminal(e.target.checked)} />
-                {te('enableTermHintLabel', lang)}
+                {te('enableTermHintLabel')}
               </label>
               <label className="check-row">
                 <input dir="auto" type="checkbox" checked={allowMemoryWrite} onChange={(e) => setAllowMemoryWrite(e.target.checked)} />
-                {te('allowMemCandLabel', lang)}
+                {te('allowMemCandLabel')}
               </label>
             </div>
 
             {allowDelegation && (
               <div className="form-grid mt-8">
                 <div>
-                  <label className="field-label">{te('maxDepthLabel', lang)}</label>
+                  <label className="field-label">{te('maxDepthLabel')}</label>
                   <input dir="auto" className="input" type="number" min={1} max={4} value={maxDepth} onChange={(e) => setMaxDepth(Math.max(1, Math.min(4, Number(e.target.value))))} />
                 </div>
                 <div>
-                  <label className="field-label">{te('maxFanOutLabel', lang)}</label>
+                  <label className="field-label">{te('maxFanOutLabel')}</label>
                   <input dir="auto" className="input" type="number" min={1} max={16} value={maxFanOut} onChange={(e) => setMaxFanOut(Math.max(1, Math.min(16, Number(e.target.value))))} />
                 </div>
               </div>
@@ -363,7 +363,7 @@ export function AgentModal(): React.ReactElement {
 
             {project && project.repos.length > 0 && (
               <div className="mt-8">
-                <div className="field-label">{te('authReposLabel', lang)}</div>
+                <div className="field-label">{te('authReposLabel')}</div>
                 <div className="row-wrap">
                   {project.repos.map((r) => (
                     <label key={r.id} className="chip check-row" title={r.canonicalPath}>
@@ -381,7 +381,7 @@ export function AgentModal(): React.ReactElement {
 
             {mcpServers.length > 0 && (
               <div className="mt-8">
-                <div className="field-label">{te('allowedMcpLabel', lang)}</div>
+                <div className="field-label">{te('allowedMcpLabel')}</div>
                 <div className="row-wrap">
                   {mcpServers
                     .filter((m) => m.enabled)

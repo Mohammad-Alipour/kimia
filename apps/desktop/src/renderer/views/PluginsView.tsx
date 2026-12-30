@@ -5,14 +5,13 @@ import { api } from '../api.js';
 import { Badge, EmptyState, LoadingLine, Modal } from '../components/common.js';
 import { PluginIcon } from '../components/PluginIcon.js';
 import { useApp, type PluginsTab } from '../store.js';
-import { bi } from '../i18n.js';
 import { te } from '../locales-extra.js';
 import { SkillsPane, McpPane } from './SkillsMcpView.js';
 
 type FilterKind = 'all' | 'official' | 'curated' | 'installed';
 
 export function PluginsView(): React.ReactElement {
-  const { pluginsTab, setPluginsTab, lang, t: tr, showToast } = useApp();
+  const { pluginsTab, setPluginsTab, t: tr, showToast } = useApp();
   const [market, setMarket] = useState<PluginMarketplaceEntry[] | null>(null);
   const [marketErr, setMarketErr] = useState<string | null>(null);
   const [installed, setInstalled] = useState<InstalledPlugin[]>([]);
@@ -135,7 +134,7 @@ export function PluginsView(): React.ReactElement {
       setInstallTarget(null);
       setCustomSource('');
       await loadAll(true);
-      showToast(bi(lang, 'Plugin installed', 'پلاگین نصب شد'));
+      showToast('Plugin installed');
     } catch (e) {
       setInstallErr((e as Error).message);
     } finally {
@@ -167,7 +166,7 @@ export function PluginsView(): React.ReactElement {
       setRemoveTarget(null);
       if (detailsState?.id === id) setDetailsState(null);
       await loadAll(true);
-      showToast(bi(lang, 'Plugin removed', 'پلاگین حذف شد'));
+      showToast('Plugin removed');
     } catch (e) {
       setRemoveErr((e as Error).message);
     } finally {
@@ -176,8 +175,8 @@ export function PluginsView(): React.ReactElement {
   };
 
   const tabs: Array<{ id: PluginsTab; label: string; testid: string }> = [
-    { id: 'discover', label: te('plgDiscover', lang), testid: 'plugins-tab-discover' },
-    { id: 'installed', label: te('plgInstalledTab', lang), testid: 'plugins-tab-installed' },
+    { id: 'discover', label: te('plgDiscover'), testid: 'plugins-tab-discover' },
+    { id: 'installed', label: te('plgInstalledTab'), testid: 'plugins-tab-installed' },
     { id: 'skills', label: tr('skillsTabLabel'), testid: 'plugins-tab-skills' },
     { id: 'mcp', label: tr('mcpServersTabLabel'), testid: 'plugins-tab-mcp' },
   ];
@@ -193,7 +192,7 @@ export function PluginsView(): React.ReactElement {
   return (
     <div className="plugins-page" data-testid="plugins-view">
       <div className="plugins-topbar">
-        <div className="tabs-bar plugins-tabs-bar" role="tablist" aria-label={te('plgTablistAria', lang)}>
+        <div className="tabs-bar plugins-tabs-bar" role="tablist" aria-label={te('plgTablistAria')}>
           {tabs.map((tb) => (
             <button
               key={tb.id}
@@ -206,7 +205,7 @@ export function PluginsView(): React.ReactElement {
             >
               {tb.label}
               {tb.id === 'installed' && instLoaded && installed.length > 0 && (
-                <span className={`kb-tab-count ${availableUpdatesCount > 0 ? 'has-update' : ''}`} title={availableUpdatesCount > 0 ? te('plgUpdatesAvailableFmt', lang, { count: availableUpdatesCount }) : undefined}>{installed.length}</span>
+                <span className={`kb-tab-count ${availableUpdatesCount > 0 ? 'has-update' : ''}`} title={availableUpdatesCount > 0 ? te('plgUpdatesAvailableFmt', { count: availableUpdatesCount }) : undefined}>{installed.length}</span>
               )}
             </button>
           ))}
@@ -214,8 +213,8 @@ export function PluginsView(): React.ReactElement {
         <div className="plugins-topbar-actions">
           <button
             className="kb-icon-btn"
-            title={te('plgRefreshCatalog', lang)}
-            aria-label={te('plgRefreshCatalog', lang)}
+            title={te('plgRefreshCatalog')}
+            aria-label={te('plgRefreshCatalog')}
             disabled={refreshing}
             onClick={async () => {
               setRefreshing(true);
@@ -236,18 +235,18 @@ export function PluginsView(): React.ReactElement {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={te('plgSearchPh', lang)}
-              aria-label={te('plgSearchPh', lang)}
+              placeholder={te('plgSearchPh')}
+              aria-label={te('plgSearchPh')}
               data-testid="plugins-search-input"
             />
           </label>
           {pluginsTab === 'discover' && (
-            <div className="kb-filter-pills" role="group" aria-label={lang === 'fa' ? 'دسته‌بندی‌ها' : 'Categories'}>
+            <div className="kb-filter-pills" role="group" aria-label={'Categories'}>
               {([
-                ['all', te('plgFilterAll', lang)],
-                ['official', te('plgFilterOfficial', lang)],
-                ['curated', te('plgFilterCurated', lang)],
-                ['installed', te('plgFilterInstalled', lang)],
+                ['all', te('plgFilterAll')],
+                ['official', te('plgFilterOfficial')],
+                ['curated', te('plgFilterCurated')],
+                ['installed', te('plgFilterInstalled')],
               ] as Array<[FilterKind, string]>).map(([id, label]) => (
                 <button
                   key={id}
@@ -263,7 +262,7 @@ export function PluginsView(): React.ReactElement {
           )}
           {pluginsTab === 'installed' && (
             <button className="btn btn-sm btn-primary" onClick={() => { setInstallErr(null); setCustomSource(''); setInstallTarget({ custom: true }); }} data-testid="plugin-custom-install-btn">
-              <Plug size={13} /> {te('plgCustomInstall', lang)}
+              <Plug size={13} /> {te('plgCustomInstall')}
             </button>
           )}
         </div>
@@ -273,19 +272,19 @@ export function PluginsView(): React.ReactElement {
         {pluginsTab === 'discover' && (
           <>
             {market === null && marketErr === null && (
-              <div className="plugins-loading-box"><LoadingLine label={lang === 'fa' ? 'در حال بارگذاری فهرست رسمی پلاگین‌ها…' : 'Loading official plugin catalog…'} /></div>
+              <div className="plugins-loading-box"><LoadingLine label={'Loading official plugin catalog…'} /></div>
             )}
             {marketErr !== null && (
               <div className="plugins-error-state" data-testid="plugins-market-error">
                 <EmptyState
-                  title={te('plgLoadErrorTitle', lang)}
+                  title={te('plgLoadErrorTitle')}
                   body={marketErr}
                   action={<button className="btn btn-sm btn-primary" onClick={() => void loadAll(true)}>{tr('retryAction')}</button>}
                 />
               </div>
             )}
             {market !== null && filteredMarket.length === 0 && marketErr === null && (
-              <EmptyState title={te('plgNoResults', lang)} body={te('plgNoResultsBody', lang)} />
+              <EmptyState title={te('plgNoResults')} body={te('plgNoResultsBody')} />
             )}
             {market !== null && filteredMarket.length > 0 && (
               <div className="kb-plugin-grid" data-testid="plugins-discover-grid">
@@ -304,19 +303,19 @@ export function PluginsView(): React.ReactElement {
                           {m.version && <span className="mono kb-ver-inline" dir="ltr">v{m.version}</span>}
                         </button>
                         {hasUpdate ? (
-                          <button className="btn btn-sm btn-primary kb-plugin-cta-btn" onClick={() => startInstall(m)} data-testid={`plugin-update-${m.id}`}>{te('plgUpdate', lang)}</button>
+                          <button className="btn btn-sm btn-primary kb-plugin-cta-btn" onClick={() => startInstall(m)} data-testid={`plugin-update-${m.id}`}>{te('plgUpdate')}</button>
                         ) : !isInstalled ? (
-                          <button className="btn btn-sm kb-plugin-install-cta" onClick={() => startInstall(m)} data-testid={`plugin-install-${m.id}`}>{te('plgInstall', lang)}</button>
+                          <button className="btn btn-sm kb-plugin-install-cta" onClick={() => startInstall(m)} data-testid={`plugin-install-${m.id}`}>{te('plgInstall')}</button>
                         ) : null}
                       </div>
                       <p className="kb-plugin-desc" dir="auto">{m.shortDescription || m.description}</p>
                       <div className="kb-plugin-meta-row">
-                        <span className="kb-tier-tag">{isCurated ? te('plgFilterCurated', lang) : te('plgFilterOfficial', lang)}</span>
-                        {m.billing === 'paid' && <Badge tone="warn">{te('plgPaidLabel', lang)}</Badge>}
+                        <span className="kb-tier-tag">{isCurated ? te('plgFilterCurated') : te('plgFilterOfficial')}</span>
+                        {m.billing === 'paid' && <Badge tone="warn">{te('plgPaidLabel')}</Badge>}
                         {hasUpdate ? (
                           <span className="kb-state-tag update">{tr('plgUpdateAvailableBadge')}</span>
                         ) : isInstalled && inst ? (
-                          <span className={`kb-state-tag ${inst.enabled ? 'ok' : 'muted'}`}>{inst.enabled ? te('plgEnabledLabel', lang) : te('plgDisabledLabel', lang)}</span>
+                          <span className={`kb-state-tag ${inst.enabled ? 'ok' : 'muted'}`}>{inst.enabled ? te('plgEnabledLabel') : te('plgDisabledLabel')}</span>
                         ) : isInstalled ? (
                           <span className="kb-state-tag ok">{tr('plgInstalledStatusBadge')}</span>
                         ) : null}
@@ -334,17 +333,17 @@ export function PluginsView(): React.ReactElement {
             {!instLoaded && <div className="plugins-loading-box"><LoadingLine /></div>}
             {instLoaded && filteredInstalled.length === 0 && query.trim() === '' && (
               <EmptyState
-                title={te('plgEmptyInstalled', lang)}
-                body={te('plgEmptyInstalledBody', lang)}
-                action={<button className="btn btn-primary btn-sm" onClick={() => setPluginsTab('discover')}>{te('plgBrowseDiscover', lang)}</button>}
+                title={te('plgEmptyInstalled')}
+                body={te('plgEmptyInstalledBody')}
+                action={<button className="btn btn-primary btn-sm" onClick={() => setPluginsTab('discover')}>{te('plgBrowseDiscover')}</button>}
               />
             )}
             {instLoaded && query.trim() !== '' && filteredInstalled.length === 0 && (
-              <EmptyState title={te('plgNoResults', lang)} body={te('plgNoResultsBody', lang)} />
+              <EmptyState title={te('plgNoResults')} body={te('plgNoResultsBody')} />
             )}
             {availableUpdatesCount > 0 && query.trim() === '' && (
               <div className="kb-plugin-update-summary" role="status" data-testid="plugins-installed-update-summary">
-                <span className="small">{te('plgUpdatesAvailableFmt', lang, { count: availableUpdatesCount })}</span>
+                <span className="small">{te('plgUpdatesAvailableFmt', { count: availableUpdatesCount })}</span>
               </div>
             )}
             {filteredInstalled.length > 0 && (
@@ -361,12 +360,12 @@ export function PluginsView(): React.ReactElement {
                           <div className="kb-plugin-name-line">
                             <b dir="auto">{p.displayName}</b>
                             {p.version && <span className="mono small muted" dir="ltr">v{p.version}</span>}
-                            <Badge tone={p.enabled ? 'ok' : 'muted'}>{p.enabled ? te('plgEnabledLabel', lang) : te('plgDisabledLabel', lang)}</Badge>
-                            {!catEntry && <Badge tone="muted">{te('plgLocalTag', lang)}</Badge>}
+                            <Badge tone={p.enabled ? 'ok' : 'muted'}>{p.enabled ? te('plgEnabledLabel') : te('plgDisabledLabel')}</Badge>
+                            {!catEntry && <Badge tone="muted">{te('plgLocalTag')}</Badge>}
                           </div>
                           <div className="small muted kb-plugin-desc-text" dir="auto">{p.shortDescription || p.description}</div>
                           <div className="small dim kb-plugin-counts-line" dir="auto">
-                            {te('plgSkillsCountFmt', lang, { count: p.skillCount })} · {te('plgMcpCountFmt', lang, { count: p.mcpServerCount })} · {te('plgHooksFmt', lang, { count: p.hookCount })}
+                            {te('plgSkillsCountFmt', { count: p.skillCount })} · {te('plgMcpCountFmt', { count: p.mcpServerCount })} · {te('plgHooksFmt', { count: p.hookCount })}
                             {updEntry && <span className="kb-state-inline-update"> · {tr('plgUpdateAvailableBadge')}</span>}
                           </div>
                         </div>
@@ -377,22 +376,22 @@ export function PluginsView(): React.ReactElement {
                             className="kb-switch-input"
                             checked={p.enabled}
                             disabled={rowBusy[p.id]}
-                            aria-label={`${te('plgEnabledLabel', lang)} ${p.displayName}`}
+                            aria-label={`${te('plgEnabledLabel')} ${p.displayName}`}
                             onChange={() => void runToggle(p)}
                             data-testid={`plugin-toggle-${p.id}`}
                           />
                           {updEntry && (
-                            <button className="btn btn-sm btn-primary" onClick={() => startInstall(updEntry)} data-testid={`plugin-update-installed-${p.id}`}>{te('plgUpdate', lang)}</button>
+                            <button className="btn btn-sm btn-primary" onClick={() => startInstall(updEntry)} data-testid={`plugin-update-installed-${p.id}`}>{te('plgUpdate')}</button>
                           )}
-                          <button className="btn btn-sm" onClick={() => void openDetails(p.id, true, iconUrl)} data-testid={`plugin-details-${p.id}`}>{te('plgDetails', lang)}</button>
-                          <button className="kb-icon-btn danger-hover" title={te('plgRemove', lang)} aria-label={`${te('plgRemove', lang)} ${p.displayName}`} onClick={() => { setRemoveErr(null); setRemoveTarget({ id: p.id, name: p.displayName }); }} data-testid={`plugin-remove-${p.id}`}>
+                          <button className="btn btn-sm" onClick={() => void openDetails(p.id, true, iconUrl)} data-testid={`plugin-details-${p.id}`}>{te('plgDetails')}</button>
+                          <button className="kb-icon-btn danger-hover" title={te('plgRemove')} aria-label={`${te('plgRemove')} ${p.displayName}`} onClick={() => { setRemoveErr(null); setRemoveTarget({ id: p.id, name: p.displayName }); }} data-testid={`plugin-remove-${p.id}`}>
                             <Trash2 size={14} />
                           </button>
                         </div>
                       </div>
                       {(p.hasErrors || (p.state && p.state !== 'ok')) && (
                         <div className="kb-inline-warn small">
-                          <AlertTriangle size={13} /> <span dir="auto">{te('plgDiagnosticsFound', lang)} ({p.state})</span>
+                          <AlertTriangle size={13} /> <span dir="auto">{te('plgDiagnosticsFound')} ({p.state})</span>
                         </div>
                       )}
                       {rowErr[p.id] && <div className="kb-inline-warn small red" role="alert" dir="auto">{rowErr[p.id]}</div>}
@@ -401,7 +400,7 @@ export function PluginsView(): React.ReactElement {
                 })}
               </div>
             )}
-            <p className="small muted plugins-share-footnote">{te('plgShareNote', lang)}</p>
+            <p className="small muted plugins-share-footnote">{te('plgShareNote')}</p>
           </>
         )}
 
@@ -420,8 +419,8 @@ export function PluginsView(): React.ReactElement {
       {installTarget && (
         <Modal
           title={installTarget.entry
-            ? te(installTargetIsUpdate ? 'plgUpdateTitle' : 'plgInstallTitle', lang, { name: installTarget.entry.displayName })
-            : te('plgCustomTitle', lang)}
+            ? te(installTargetIsUpdate ? 'plgUpdateTitle' : 'plgInstallTitle', { name: installTarget.entry.displayName })
+            : te('plgCustomTitle')}
           onClose={installBusy ? undefined : () => setInstallTarget(null)}
           testId="plugin-install-modal"
           footer={
@@ -433,7 +432,7 @@ export function PluginsView(): React.ReactElement {
                 onClick={() => void runInstall()}
                 data-testid="plugin-confirm-install-btn"
               >
-                {installTarget.entry && !installTargetIsUpdate ? te('plgConfirmInstall', lang) : installTarget.entry ? te('plgConfirmUpdate', lang) : te('plgConfirmInstall', lang)}
+                {installTarget.entry && !installTargetIsUpdate ? te('plgConfirmInstall') : installTarget.entry ? te('plgConfirmUpdate') : te('plgConfirmInstall')}
               </button>
             </>
           }
@@ -448,23 +447,23 @@ export function PluginsView(): React.ReactElement {
                     <div className="small muted mono" dir="ltr">v{installTarget.entry.version ?? '—'}</div>
                   </div>
                 </div>
-                <div className="small muted">{te('plgInstallBody', lang)}</div>
+                <div className="small muted">{te('plgInstallBody')}</div>
                 <div className="pre-box small" dir="ltr">
-                  {te('plgSourceLabel', lang)}: {installTarget.entry.source || installTarget.entry.id}
-                  {installTarget.entry.sha256sum ? `\n${te('plgDigestLabel', lang)}:\n${installTarget.entry.sha256sum}` : ''}
+                  {te('plgSourceLabel')}: {installTarget.entry.source || installTarget.entry.id}
+                  {installTarget.entry.sha256sum ? `\n${te('plgDigestLabel')}:\n${installTarget.entry.sha256sum}` : ''}
                 </div>
               </>
             ) : (
               <>
-                <div className="small muted">{te('plgInstallBody', lang)}</div>
+                <div className="small muted">{te('plgInstallBody')}</div>
                 <label className="field-label">
-                  {te('plgCustomLabel', lang)}
+                  {te('plgCustomLabel')}
                   <input
                     className="input mono"
                     style={{ direction: 'ltr' }}
                     value={customSource}
                     onChange={(e) => setCustomSource(e.target.value)}
-                    placeholder={te('plgCustomPh', lang)}
+                    placeholder={te('plgCustomPh')}
                     data-testid="plugin-custom-source-input"
                     autoFocus
                   />
@@ -478,17 +477,17 @@ export function PluginsView(): React.ReactElement {
 
       {removeTarget && (
         <Modal
-          title={te('plgRemoveTitle', lang, { name: removeTarget.name })}
+          title={te('plgRemoveTitle', { name: removeTarget.name })}
           onClose={removeBusy ? undefined : () => setRemoveTarget(null)}
           testId="plugin-remove-modal"
           footer={
             <>
               <button className="btn" disabled={removeBusy} onClick={() => setRemoveTarget(null)}>{tr('cancelAction')}</button>
-              <button className="btn btn-danger" disabled={removeBusy} onClick={() => void runRemove()} data-testid="plugin-confirm-remove-btn">{te('plgRemove', lang)}</button>
+              <button className="btn btn-danger" disabled={removeBusy} onClick={() => void runRemove()} data-testid="plugin-confirm-remove-btn">{te('plgRemove')}</button>
             </>
           }
         >
-          <p className="small muted">{te('plgRemoveBody', lang)}</p>
+          <p className="small muted">{te('plgRemoveBody')}</p>
           {removeErr && <div className="panel-banner small mt-8" role="alert" dir="auto">{removeErr}</div>}
         </Modal>
       )}
@@ -532,7 +531,7 @@ function PluginDetailsModal({
   onToggle: () => void;
   onRemove: (id: string, name: string) => void;
 }): React.ReactElement {
-  const { lang, t: tr } = useApp();
+  const { t: tr } = useApp();
   const d = state.data;
   const inst = installedMap.get(state.id);
   const name = d?.displayName || inst?.displayName || state.id;
@@ -549,15 +548,15 @@ function PluginDetailsModal({
         <>
           <button className="btn" onClick={onClose}>{tr('closeAction')}</button>
           {!inst && !state.installed && (
-            <button className="btn btn-primary" onClick={() => onInstall({ id: state.id })} data-testid="details-install-btn">{te('plgInstall', lang)}</button>
+            <button className="btn btn-primary" onClick={() => onInstall({ id: state.id })} data-testid="details-install-btn">{te('plgInstall')}</button>
           )}
           {inst && (
-            <button className="btn btn-danger" onClick={() => onRemove(inst.id, inst.displayName)}>{te('plgRemove', lang)}</button>
+            <button className="btn btn-danger" onClick={() => onRemove(inst.id, inst.displayName)}>{te('plgRemove')}</button>
           )}
         </>
       }
     >
-      {state.loading && <div className="plugins-loading-box"><LoadingLine label={te('plgPreviewLoading', lang)} /></div>}
+      {state.loading && <div className="plugins-loading-box"><LoadingLine label={te('plgPreviewLoading')} /></div>}
       {state.error && (
         <div className="panel-banner small" role="alert" dir="auto">{state.error}</div>
       )}
@@ -569,22 +568,22 @@ function PluginDetailsModal({
               <div>
                 <div className="row-wrap" style={{ gap: 6 }}>
                   {d.version && <Badge>v{d.version}</Badge>}
-                  <Badge tone={d.installed ? 'ok' : 'muted'}>{d.installed ? te('plgInstalledBadge', lang) : te('plgNotInstalledBadge', lang)}</Badge>
-                  {d.enabled !== null && <Badge tone={d.enabled ? 'ok' : 'muted'}>{d.enabled ? te('plgEnabledLabel', lang) : te('plgDisabledLabel', lang)}</Badge>}
+                  <Badge tone={d.installed ? 'ok' : 'muted'}>{d.installed ? te('plgInstalledBadge') : te('plgNotInstalledBadge')}</Badge>
+                  {d.enabled !== null && <Badge tone={d.enabled ? 'ok' : 'muted'}>{d.enabled ? te('plgEnabledLabel') : te('plgDisabledLabel')}</Badge>}
                 </div>
-                {d.skills.length > 0 && <div className="small muted mt-4">{te('plgSkillsCountFmt', lang, { count: d.skills.length })} · {te('plgMcpCountFmt', lang, { count: d.mcpServers.length })}</div>}
+                {d.skills.length > 0 && <div className="small muted mt-4">{te('plgSkillsCountFmt', { count: d.skills.length })} · {te('plgMcpCountFmt', { count: d.mcpServers.length })}</div>}
               </div>
             </div>
             {inst && (
-              <button className={`btn btn-sm ${d.enabled ? '' : 'btn-primary'}`} onClick={onToggle}>{d.enabled ? te('plgDisableAction', lang) : te('plgEnableAction', lang)}</button>
+              <button className={`btn btn-sm ${d.enabled ? '' : 'btn-primary'}`} onClick={onToggle}>{d.enabled ? te('plgDisableAction') : te('plgEnableAction')}</button>
             )}
           </div>
 
           <p className="kb-plugin-long-desc" dir="auto">{d.longDescription || d.description}</p>
 
           <section className="kb-detail-sec">
-            <h4 className="kb-detail-sec-title">{te('plgSkillsSection', lang)} ({d.skills.length})</h4>
-            {d.skills.length === 0 && <div className="small muted">{te('plgNoPreviewSkills', lang)}</div>}
+            <h4 className="kb-detail-sec-title">{te('plgSkillsSection')} ({d.skills.length})</h4>
+            {d.skills.length === 0 && <div className="small muted">{te('plgNoPreviewSkills')}</div>}
             <div className="kb-detail-list">
               {d.skills.map((s) => (
                 <div key={s.name} className="kb-detail-item">
@@ -597,8 +596,8 @@ function PluginDetailsModal({
           </section>
 
           <section className="kb-detail-sec">
-            <h4 className="kb-detail-sec-title">{te('plgMcpSection', lang)} ({d.mcpServers.length})</h4>
-            {d.mcpServers.length === 0 && <div className="small muted">{te('plgNoPreviewMcp', lang)}</div>}
+            <h4 className="kb-detail-sec-title">{te('plgMcpSection')} ({d.mcpServers.length})</h4>
+            {d.mcpServers.length === 0 && <div className="small muted">{te('plgNoPreviewMcp')}</div>}
             <div className="kb-detail-list">
               {d.mcpServers.map((m) => (
                 <div key={m.name} className="kb-detail-item">
@@ -606,7 +605,7 @@ function PluginDetailsModal({
                     <b>{m.displayName || m.name}</b>
                     <span className="row" style={{ gap: 6 }}>
                       <Badge>{m.transport}</Badge>
-                      <Badge tone={m.enabled ? 'ok' : 'muted'}>{m.enabled ? te('plgEnabledLabel', lang) : te('plgDisabledLabel', lang)}</Badge>
+                      <Badge tone={m.enabled ? 'ok' : 'muted'}>{m.enabled ? te('plgEnabledLabel') : te('plgDisabledLabel')}</Badge>
                     </span>
                   </div>
                   {m.description && <div className="small dim" dir="auto">{m.description}</div>}
@@ -622,15 +621,15 @@ function PluginDetailsModal({
           </section>
 
           <section className="kb-detail-sec">
-            <h4 className="kb-detail-sec-title">{te('plgSecuritySection', lang)}</h4>
-            <p className="small muted">{te('plgSecurityNote', lang)}</p>
+            <h4 className="kb-detail-sec-title">{te('plgSecuritySection')}</h4>
+            <p className="small muted">{te('plgSecurityNote')}</p>
             <div className="row-wrap mt-4">
-              {d.hookCount !== null ? <Badge tone={d.hookCount > 0 ? 'warn' : 'muted'}>{te('plgHooksFmt', lang, { count: d.hookCount })}</Badge> : <span className="small dim">{te('plgUnknownBeforeInstall', lang)}</span>}
-              {d.commandCount !== null && d.commandCount > 0 && <Badge>{te('plgCommandsFmt', lang, { count: d.commandCount })}</Badge>}
+              {d.hookCount !== null ? <Badge tone={d.hookCount > 0 ? 'warn' : 'muted'}>{te('plgHooksFmt', { count: d.hookCount })}</Badge> : <span className="small dim">{te('plgUnknownBeforeInstall')}</span>}
+              {d.commandCount !== null && d.commandCount > 0 && <Badge>{te('plgCommandsFmt', { count: d.commandCount })}</Badge>}
             </div>
             {d.diagnostics.length > 0 && (
               <div className="mt-8">
-                <div className="small muted mb-8">{te('plgDiagnosticsFound', lang)}</div>
+                <div className="small muted mb-8">{te('plgDiagnosticsFound')}</div>
                 {d.diagnostics.map((dg, i) => (
                   <div key={i} className={`small ${dg.severity === 'error' ? 'red' : 'warn'}`} style={{ padding: '4px 0' }} dir="auto">
                     [{dg.severity}] {dg.message}
@@ -641,16 +640,16 @@ function PluginDetailsModal({
           </section>
 
           <section className="kb-detail-sec">
-            <h4 className="kb-detail-sec-title">{te('plgInfoSection', lang)}</h4>
+            <h4 className="kb-detail-sec-title">{te('plgInfoSection')}</h4>
             <div className="kb-kv-table">
-              {d.author && <div className="kb-kv-row"><span>{te('plgAuthorLabel', lang)}</span><span dir="auto">{d.author}</span></div>}
-              {d.license && <div className="kb-kv-row"><span>{te('plgLicenseLabel', lang)}</span><span dir="ltr">{d.license}</span></div>}
-              <div className="kb-kv-row"><span>{te('plgSourceLabel', lang)}</span><span dir="ltr" className="kb-kv-source">{inst?.originalSource || d.source || state.id}</span></div>
-              {d.sha256sum && <div className="kb-kv-row"><span>{te('plgDigestLabel', lang)}</span><span className="mono small" dir="ltr">{d.sha256sum}</span></div>}
+              {d.author && <div className="kb-kv-row"><span>{te('plgAuthorLabel')}</span><span dir="auto">{d.author}</span></div>}
+              {d.license && <div className="kb-kv-row"><span>{te('plgLicenseLabel')}</span><span dir="ltr">{d.license}</span></div>}
+              <div className="kb-kv-row"><span>{te('plgSourceLabel')}</span><span dir="ltr" className="kb-kv-source">{inst?.originalSource || d.source || state.id}</span></div>
+              {d.sha256sum && <div className="kb-kv-row"><span>{te('plgDigestLabel')}</span><span className="mono small" dir="ltr">{d.sha256sum}</span></div>}
             </div>
             {homepage && homepage.startsWith('https://') && (
               <button className="btn btn-sm btn-ghost mt-8" onClick={() => void api('openExternalUrl', { url: homepage })}>
-                <ExternalLink size={13} /> {te('plgWebsiteLabel', lang)}
+                <ExternalLink size={13} /> {te('plgWebsiteLabel')}
               </button>
             )}
           </section>

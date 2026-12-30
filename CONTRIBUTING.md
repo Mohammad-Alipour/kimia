@@ -1,4 +1,7 @@
-# Contributing to Kimia
+# Contributing
+
+> **UI language & content rule:** Kimia's interface is strictly English-only (no UI language switcher; all labels, tooltips, notifications and errors are English). Do not add UI translation layers. Multilingual **user/model content** (Persian, Arabic, etc.) must keep `dir="auto"` bidi support, Vazirmatn RTL rendering and LTR code/path blocks.
+ to Kimia
 
 Thank you for helping improve **Kimia** (`Mohammad-Alipour/kimia`). Kimia is an independent, unofficial macOS desktop workspace powered by the official Kimi Code CLI over ACP.
 

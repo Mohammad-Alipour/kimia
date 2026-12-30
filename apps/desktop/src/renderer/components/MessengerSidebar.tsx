@@ -1,13 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Plus, Plug, ChevronRight, Settings2, Layers3, Activity,
-  Languages, PanelLeft, Pencil, Pin, ArrowUp, ArrowDown, EyeOff, Users, Trash2, ShieldCheck, Terminal, Cpu, ListChecks, ShieldAlert, Database, Download, Palette, Bot, Info, MoreHorizontal,
+  PanelLeft, Pencil, Pin, ArrowUp, ArrowDown, EyeOff, Users, Trash2, ShieldCheck, Terminal, Cpu, ListChecks, ShieldAlert, Database, Download, Palette, Bot, Info, MoreHorizontal,
 } from 'lucide-react';
 import type { Agent, Conversation, Project } from '../types.js';
 import { api } from '../api.js';
 import { Modal, ConfirmModal } from './common.js';
 import { BotAvatar } from './BotAvatar.js';
-import { bi } from '../i18n.js';
 import { useApp, type ViewKey } from '../store.js';
 import { FloatingMenu } from './MenuOverlay.js';
 import { SETTINGS_SECTION_IDS, settingsSectionLabel, type SettingsSection } from '../settings-sections.js';
@@ -26,22 +25,22 @@ function saveJson(key: string, val: unknown): void {
   try { localStorage.setItem(key, JSON.stringify(val)); } catch { /* ignore */ }
 }
 
-export function formatClock(iso: string | undefined, lang = 'en'): string {
+export function formatClock(iso: string | undefined): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   const now = new Date();
   if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
   const yesterday = new Date(now.getTime() - 86_400_000);
-  if (d.toDateString() === yesterday.toDateString()) return lang === 'fa' ? 'دیروز' : 'Yesterday';
-  return d.toLocaleDateString(lang === 'fa' ? 'fa-IR' : undefined, { month: 'short', day: 'numeric' });
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 export function MessengerSidebar(): React.ReactElement {
   const {
     project, projects, projectId, agents, conversations, activeConversationId, previews, unread,
     openConversation, openDirectWithAgent, selectProject, setAgentModal, setPanel,
-    navigate, showToast, refreshProjects, refreshProjectData, engineStatus, securityState, refreshAppState, t, lang,
+    navigate, showToast, refreshProjects, refreshProjectData, engineStatus, securityState, refreshAppState, t,
     activeView, settingsSection, setSettingsSection, openSettings, openPlugins, sidebarCollapsed, setQuickSwitchOpen, pendingApprovals, refreshSettings,
   } = useApp();
 
@@ -153,7 +152,7 @@ export function MessengerSidebar(): React.ReactElement {
           <span className="kb-entry-top">
             <span className="kb-entry-name ellipsis" dir="auto">{it.name}</span>
             {it.pinned && <Pin size={11} className="kb-pin-indicator" aria-label={t('pinnedLabel')} />}
-            <time dir="ltr">{formatClock(it.time, lang)}</time>
+            <time dir="ltr">{formatClock(it.time)}</time>
           </span>
           <span className="kb-entry-bottom">
             {(() => {
@@ -250,7 +249,6 @@ export function MessengerSidebar(): React.ReactElement {
   const workspaceLabel = project?.name ?? t('selectWorkspaceLabel');
   const sectionIcons: Record<SettingsSection, React.ComponentType<{ size?: number }>> = {
     general: Settings2,
-    language: Languages,
     appearance: Palette,
     providers: Cpu,
     agents: Bot,
@@ -262,7 +260,7 @@ export function MessengerSidebar(): React.ReactElement {
   };
   const visibleSettingsSections = SETTINGS_SECTION_IDS.filter((id) => {
     const q = settingsFilter.trim().toLowerCase();
-    return !q || settingsSectionLabel(id, lang).toLowerCase().includes(q);
+    return !q || settingsSectionLabel(id).toLowerCase().includes(q);
   });
 
   if (sidebarCollapsed) {
@@ -311,8 +309,8 @@ export function MessengerSidebar(): React.ReactElement {
                 type="search"
                 value={settingsFilter}
                 onChange={(e) => setSettingsFilter(e.target.value)}
-                placeholder={te('setSearchPh', lang)}
-                aria-label={te('setSearchPh', lang)}
+                placeholder={te('setSearchPh')}
+                aria-label={te('setSearchPh')}
                 data-testid="settings-search-input"
               />
             </label>
@@ -331,12 +329,12 @@ export function MessengerSidebar(): React.ReactElement {
                   data-testid={`settings-nav-${id}`}
                 >
                   <Icon size={15} />
-                  <span className="fill" dir="auto">{settingsSectionLabel(id, lang)}</span>
+                  <span className="fill" dir="auto">{settingsSectionLabel(id)}</span>
                 </button>
               );
             })}
             {visibleSettingsSections.length === 0 && (
-              <div className="kb-settings-no-match small muted">{te('setNoMatch', lang)}</div>
+              <div className="kb-settings-no-match small muted">{te('setNoMatch')}</div>
             )}
           </nav>
         </div>
@@ -521,7 +519,7 @@ export function MessengerSidebar(): React.ReactElement {
         className="kb-sidebar-resizer"
         role="separator"
         aria-orientation="vertical"
-        aria-label={bi(lang, 'Resize sidebar', 'تغییر عرض سایدبار')}
+        aria-label={'Resize sidebar'}
         data-testid="sidebar-resizer"
         onMouseDown={(e) => startSidebarResize(e, refreshSettings)}
       />
@@ -631,7 +629,7 @@ function RenameModal({ title, initial, onClose, onSave }: { title: string; initi
 
 function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
   const app = useApp();
-  const { toggleSidebar, openPlugins, t, openConversation, openDirectWithAgent, activeConversationId } = app;
+  const { openPlugins, t, openConversation, openDirectWithAgent, activeConversationId } = app;
   const [railNewOpen, setRailNewOpen] = useState(false);
   const [railAccOpen, setRailAccOpen] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
@@ -683,7 +681,7 @@ function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
       </div>
 
       <div className="kb-rail-bottom">
-        <button type="button" className="kb-rail-icon-btn" onClick={toggleSidebar} title={t('toggleSidebarAction')} aria-label={t('sidebarCollapsedLabel')} data-testid="rail-expand-btn">
+        <button type="button" className="kb-rail-icon-btn" onClick={() => app.setSidebarRailMode(false)} title="Show full sidebar" aria-label="Show full sidebar" data-testid="rail-expand-btn">
           <PanelLeft size={18} />
         </button>
         <button
@@ -728,7 +726,7 @@ function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
             className="kb-rail-avatar-account"
             onClick={() => { setRailAccOpen((v) => !v); setRailNewOpen(false); }}
             aria-expanded={railAccOpen}
-            aria-label={app.lang === 'fa' ? 'منوی فضای کاری' : 'Workspace menu'}
+            aria-label={'Workspace menu'}
             data-testid="account-menu-btn"
           >
             <span className="kb-user-avatar">{((app.project?.name || 'K').slice(0, 2)).toUpperCase()}</span>
@@ -773,9 +771,11 @@ function startSidebarResize(e: React.MouseEvent, refreshSettings: () => Promise<
   const onUp = () => {
     window.removeEventListener('mousemove', onMove);
     window.removeEventListener('mouseup', onUp);
+    if (appEl) appEl.classList.remove('sidebar-resizing');
     document.body.style.cursor = '';
     void api('settingsUpdate', { patch: { sidebarWidth: latest } }).then(() => refreshSettings()).catch(() => undefined);
   };
+  if (appEl) appEl.classList.add('sidebar-resizing');
   document.body.style.cursor = 'col-resize';
   window.addEventListener('mousemove', onMove);
   window.addEventListener('mouseup', onUp);

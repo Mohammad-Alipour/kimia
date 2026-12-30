@@ -5,18 +5,17 @@ import { api, fmtDateTime, fmtTime } from '../api.js';
 import { Badge, EmptyState, Markdown, Modal, StatusBadge } from '../components/common.js';
 import { BotAvatar } from '../components/BotAvatar.js';
 import { useApp } from '../store.js';
-import { bi, localizeStatus } from '../i18n.js';
+import { localizeStatus } from '../i18n.js';
 
-const STATUS_FILTERS: Array<{ key: string; label: string; labelFa: string; statuses?: TaskStatus[] }> = [
-  { key: 'all', label: 'All', labelFa: 'همه' },
-  { key: 'needs_you', label: 'Needs You', labelFa: 'نیازمند شما', statuses: ['WAITING_FOR_APPROVAL', 'WAITING_FOR_USER', 'NEEDS_REVIEW', 'RATE_LIMITED'] },
-  { key: 'active', label: 'Running / Queued', labelFa: 'در حال اجرا / صف', statuses: ['RUNNING', 'QUEUED', 'CANCEL_REQUESTED', 'WAITING_FOR_DEPENDENCY'] },
-  { key: 'done', label: 'Completed', labelFa: 'تکمیل‌شده', statuses: ['COMPLETED'] },
-  { key: 'issues', label: 'Failed / Interrupted', labelFa: 'ناموفق / متوقف‌شده', statuses: ['FAILED', 'INTERRUPTED', 'CANCELLED'] },
+const STATUS_FILTERS: Array<{ key: string; label: string; statuses?: TaskStatus[] }> = [
+  { key: 'all', label: 'All', },
+  { key: 'needs_you', label: 'Needs You', statuses: ['WAITING_FOR_APPROVAL', 'WAITING_FOR_USER', 'NEEDS_REVIEW', 'RATE_LIMITED'] },
+  { key: 'active', label: 'Running / Queued', statuses: ['RUNNING', 'QUEUED', 'CANCEL_REQUESTED', 'WAITING_FOR_DEPENDENCY'] },
+  { key: 'done', label: 'Completed', statuses: ['COMPLETED'] },
+  { key: 'issues', label: 'Failed / Interrupted', statuses: ['FAILED', 'INTERRUPTED', 'CANCELLED'] },
 ];
 
 export function TasksView(): React.ReactElement {
-  const __lang = useApp().lang;
   const { tasks, agents, project, projectId, selectedTaskId, setSelectedTaskId, taskDetailRevision, refreshTasks, showToast } = useApp();
   const [filter, setFilter] = useState('all');
   const [agentFilter, setAgentFilter] = useState('');
@@ -45,7 +44,7 @@ export function TasksView(): React.ReactElement {
     <div className="center-pane">
       <div className="view-header">
         <div>
-          <strong style={{ fontSize: 16 }}>{bi(__lang, 'Task Center', 'مرکز تسک\u200cها')}</strong>
+          <strong style={{ fontSize: 16 }}>{'Task Center'}</strong>
           <div className="small muted">Durable tasks and handoffs — status comes from real engine runs; review before accepting results.</div>
         </div>
         <div className="row">
@@ -62,12 +61,12 @@ export function TasksView(): React.ReactElement {
         <div className="filter-pills">
           {STATUS_FILTERS.map((f) => (
             <button key={f.key} className={`pill-btn ${filter === f.key ? 'active' : ''}`} onClick={() => setFilter(f.key)}>
-              {__lang === 'fa' ? f.labelFa : f.label}
+              {f.label}
             </button>
           ))}
         </div>
-        <select className="select" style={{ width: 'auto', minWidth: 150 }} value={agentFilter} onChange={(e) => setAgentFilter(e.target.value)} aria-label={bi(__lang, 'Filter by agent', 'فیلتر بر اساس ایجنت')}>
-          <option value="">{bi(__lang, 'All agents', 'همهٔ ایجنت\u200cها')}</option>
+        <select className="select" style={{ width: 'auto', minWidth: 150 }} value={agentFilter} onChange={(e) => setAgentFilter(e.target.value)} aria-label={'Filter by agent'}>
+          <option value="">{'All agents'}</option>
           {agents.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}
@@ -79,7 +78,7 @@ export function TasksView(): React.ReactElement {
       <div className="split-row">
         <div className="view-body" style={{ flex: detail ? '0 0 46%' : 1 }}>
           {filtered.length === 0 ? (
-            <EmptyState title={bi(__lang, 'No tasks match this filter', 'تسکی با این فیلتر یافت نشد')} body={bi(__lang, 'Tasks are created when you assign work, delegate from a group, schedule a routine, or click New Task.', 'هنگام تخصیص کار، تفویض از گروه، زمان‌بندی روتین یا کلیک روی تسک جدید، تسک ساخته می‌شود.')} />
+            <EmptyState title={'No tasks match this filter'} body={'Tasks are created when you assign work, delegate from a group, schedule a routine, or click New Task.'} />
           ) : (
             filtered.map((t) => {
               const a = agents.find((x) => x.id === t.agentId);
@@ -93,8 +92,8 @@ export function TasksView(): React.ReactElement {
                           {t.brief}
                         </div>
                         <div className="small muted">
-                          {a?.name ?? bi(__lang, 'Agent', 'ایجنت')} · {bi(__lang, 'attempt', 'تلاش')} {t.attempt} · {fmtDateTime(t.updatedAt)}
-                          {t.depth > 0 ? ` · ${bi(__lang, 'delegated depth', 'عمق تفویض')} ${t.depth}` : ''}
+                          {a?.name ?? 'Agent'} · {'attempt'} {t.attempt} · {fmtDateTime(t.updatedAt)}
+                          {t.depth > 0 ? ` · ${'delegated depth'} ${t.depth}` : ''}
                         </div>
                       </div>
                     </div>
@@ -111,7 +110,7 @@ export function TasksView(): React.ReactElement {
           <div className="view-body" style={{ flex: 1, borderLeft: '1px solid var(--border)' }} data-testid="task-detail">
             <div className="row space-between mb-8">
               <StatusBadge status={detail.task.status} />
-              <button className="icon-btn" onClick={() => setSelectedTaskId(null)} aria-label={bi(__lang, 'Close task detail', 'بستن جزئیات تسک')}>
+              <button className="icon-btn" onClick={() => setSelectedTaskId(null)} aria-label={'Close task detail'}>
                 <X size={15} />
               </button>
             </div>
@@ -131,7 +130,7 @@ export function TasksView(): React.ReactElement {
                     setDetail(await api('taskDetail', { taskId: detail.task.id }));
                   }}
                 >
-                  <Square size={11} />{bi(__lang, 'Cancel', 'لغو')}</button>
+                  <Square size={11} />{'Cancel'}</button>
               )}
               {detail.task.status === 'NEEDS_REVIEW' && (
                 <button
@@ -139,16 +138,16 @@ export function TasksView(): React.ReactElement {
                   onClick={async () => {
                     await api('taskAcceptReview', { taskId: detail.task.id });
                     setDetail(await api('taskDetail', { taskId: detail.task.id }));
-                    showToast(bi(__lang, 'Task accepted as completed', 'نتیجهٔ تسک به‌عنوان تکمیل‌شده پذیرفته شد'));
+                    showToast('Task accepted as completed');
                   }}
                   data-testid="accept-review-btn"
                 >
-                  <Check size={12} /> {bi(__lang, 'Accept result', 'پذیرش نتیجه')}
+                  <Check size={12} /> {'Accept result'}
                 </button>
               )}
               {['FAILED', 'INTERRUPTED', 'CANCELLED', 'RATE_LIMITED'].includes(detail.task.status) && (
                 <button className="btn btn-sm" onClick={() => setRetryTarget(detail.task)}>
-                  <RotateCw size={12} /> {bi(__lang, 'Retry (new attempt)', 'تلاش مجدد (اجرای تازه)')}
+                  <RotateCw size={12} /> {'Retry (new attempt)'}
                 </button>
               )}
             </div>
@@ -164,7 +163,7 @@ export function TasksView(): React.ReactElement {
 
             {detail.task.resultSummary && (
               <div className="card">
-                <div className="card-title">{bi(__lang, 'Result summary', 'خلاصهٔ نتیجه')}</div>
+                <div className="card-title">{'Result summary'}</div>
                 <div className="mt-8">
                   <Markdown content={detail.task.resultSummary} />
                 </div>
@@ -172,13 +171,13 @@ export function TasksView(): React.ReactElement {
             )}
             {detail.task.error && (
               <div className="banner danger small">
-                <strong>{bi(__lang, 'Last error / note:', 'آخرین خطا / یادداشت:')}</strong> {detail.task.error}
+                <strong>{'Last error / note:'}</strong> {detail.task.error}
               </div>
             )}
 
             {detail.parent && (
               <div className="small mb-8">
-                <span className="muted">{bi(__lang, 'Parent task:', 'تسک والد:')}</span>
+                <span className="muted">{'Parent task:'}</span>
                 <button className="btn btn-sm btn-ghost" onClick={() => setSelectedTaskId(detail.parent.id)}>
                   {detail.parent.brief.slice(0, 50)} ({detail.parent.status})
                 </button>
@@ -199,7 +198,7 @@ export function TasksView(): React.ReactElement {
             )}
             {detail.dependsOn.length > 0 && (
               <div className="small mb-12">
-                <span className="muted">{bi(__lang, 'Depends on:', 'وابسته به:')}</span>
+                <span className="muted">{'Depends on:'}</span>
                 {detail.dependsOn.map((d: Task) => `${d.status} (${d.brief.slice(0, 25)})`).join(', ')}
               </div>
             )}
@@ -221,7 +220,7 @@ export function TasksView(): React.ReactElement {
 
             {detail.messages.length > 0 && (
               <div className="mt-12">
-                <div className="field-label">{bi(__lang, 'Task thread transcript', 'متن گفتگوی تسک')}</div>
+                <div className="field-label">{'Task thread transcript'}</div>
                 <div className="card" style={{ maxHeight: 300, overflowY: 'auto', padding: 10 }}>
                   {detail.messages.map((m: any) => (
                     <div key={m.id} className="small mb-8">
@@ -243,11 +242,11 @@ export function TasksView(): React.ReactElement {
       {createOpen && project && <CreateTaskModal projectId={project.id} onClose={() => setCreateOpen(false)} />}
       {retryTarget && (
         <Modal
-          title={bi(__lang, 'Retry task (explicit new attempt)', 'تلاش مجدد تسک (تلاش تازه و صریح)')}
+          title={'Retry task (explicit new attempt)'}
           onClose={() => setRetryTarget(null)}
           footer={
             <>
-              <button className="btn" onClick={() => setRetryTarget(null)}>{bi(__lang, 'Cancel', 'لغو')}</button>
+              <button className="btn" onClick={() => setRetryTarget(null)}>{'Cancel'}</button>
               <button
                 className="btn btn-primary"
                 onClick={async () => {
@@ -274,7 +273,6 @@ export function TasksView(): React.ReactElement {
 }
 
 function CreateTaskModal({ projectId, onClose }: { projectId: string; onClose: () => void }): React.ReactElement {
-  const __lang = useApp().lang;
   const { agents, tasks, project, showToast } = useApp();
   const [agentId, setAgentId] = useState(agents[0]?.id ?? '');
   const [brief, setBrief] = useState('');
@@ -288,10 +286,10 @@ function CreateTaskModal({ projectId, onClose }: { projectId: string; onClose: (
     setBusy(true);
     try {
       await api('taskCreate', { projectId, agentId, brief, priority, repoId: repoId || null, dependsOnIds: deps, useWorktree });
-      showToast(bi(__lang, 'Task created and queued', 'تسک ساخته و در صف قرار گرفت'));
+      showToast('Task created and queued');
       onClose();
     } catch (err) {
-      showToast(bi(__lang, 'Task create failed', 'ساخت تسک ناموفق بود') + ': ' + (err as Error).message);
+      showToast('Task create failed' + ': ' + (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -299,45 +297,45 @@ function CreateTaskModal({ projectId, onClose }: { projectId: string; onClose: (
 
   return (
     <Modal
-      title={bi(__lang, 'New durable task', 'تسک ماندگار جدید')}
+      title={'New durable task'}
       onClose={onClose}
       wide
       footer={
         <>
-          <button className="btn" onClick={onClose}>{bi(__lang, 'Cancel', 'لغو')}</button>
+          <button className="btn" onClick={onClose}>{'Cancel'}</button>
           <button className="btn btn-primary" disabled={busy || !agentId || !brief.trim()} onClick={() => void create()}>
-            {busy ? bi(__lang, 'Creating…', 'در حال ساخت…') : bi(__lang, 'Create & queue', 'ساخت و افزودن به صف')}
+            {busy ? 'Creating…' : 'Create & queue'}
           </button>
         </>
       }
     >
       <div className="form-grid-1">
         <div>
-          <label className="field-label">{bi(__lang, 'Task brief', 'شرح تسک')}</label>
-          <textarea dir="auto" className="textarea" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder={bi(__lang, 'Describe the concrete outcome and where to work…', 'نتیجهٔ مشخص و محل انجام کار را توصیف کنید…')} />
+          <label className="field-label">{'Task brief'}</label>
+          <textarea dir="auto" className="textarea" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder={'Describe the concrete outcome and where to work…'} />
         </div>
         <div className="form-grid">
           <div>
-            <label className="field-label">{bi(__lang, 'Assignee', 'مسئول اجرا')}</label>
+            <label className="field-label">{'Assignee'}</label>
             <select className="select" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.name} ({__lang === 'fa' ? ({ 'tech-lead': 'مسئول فنی', backend: 'بک‌اند', frontend: 'فرانت‌اند', qa: 'کنترل کیفیت', devops: 'دواپس', general: 'عمومی' } as Record<string, string>)[a.role] ?? a.role : a.role})
+                  {a.name} ({a.role})
                 </option>
               ))}
             </select>
           </div>
           <div>
-            <label className="field-label">{bi(__lang, 'Priority (0–100)', 'اولویت (۰ تا ۱۰۰)')}</label>
+            <label className="field-label">{'Priority (0–100)'}</label>
             <input dir="auto" className="input" type="number" min={0} max={100} value={priority} onChange={(e) => setPriority(Number(e.target.value))} />
           </div>
         </div>
         {project && (
           <div className="form-grid">
             <div>
-              <label className="field-label">{bi(__lang, 'Repository target', 'مخزن مقصد')}</label>
+              <label className="field-label">{'Repository target'}</label>
               <select className="select" value={repoId} onChange={(e) => setRepoId(e.target.value)}>
-                <option value="">{bi(__lang, 'Project default', 'پیش\u200cفرض پروژه')}</option>
+                <option value="">{'Project default'}</option>
                 {project.repos.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.canonicalPath.split('/').pop()}
@@ -347,18 +345,18 @@ function CreateTaskModal({ projectId, onClose }: { projectId: string; onClose: (
             </div>
             <label className="check-row" style={{ alignSelf: 'end', paddingBottom: 8 }}>
               <input dir="auto" type="checkbox" checked={useWorktree} onChange={(e) => setUseWorktree(e.target.checked)} />
-              {bi(__lang, 'Isolate in new git worktree', 'ایزوله در worktree جدید Git')}
+              {'Isolate in new git worktree'}
             </label>
           </div>
         )}
         {tasks.length > 0 && (
           <div>
-            <div className="field-label">{bi(__lang, 'Depends on tasks (must be completed first; cycles blocked)', 'وابسته به تسک\u200cها (باید ابتدا تکمیل شوند؛ چرخه مسدود است)')}</div>
+            <div className="field-label">{'Depends on tasks (must be completed first; cycles blocked)'}</div>
             <div style={{ maxHeight: 130, overflowY: 'auto' }}>
               {tasks.map((t) => (
                 <label key={t.id} className="check-row">
                   <input dir="auto" type="checkbox" checked={deps.includes(t.id)} onChange={(e) => setDeps((prev) => (e.target.checked ? [...prev, t.id] : prev.filter((x) => x !== t.id)))} />
-                  <span className="truncate">{t.brief}</span> <Badge>{localizeStatus(t.status, __lang)}</Badge>
+                  <span className="truncate">{t.brief}</span> <Badge>{localizeStatus(t.status)}</Badge>
                 </label>
               ))}
             </div>

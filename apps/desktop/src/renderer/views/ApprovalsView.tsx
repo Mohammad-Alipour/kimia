@@ -5,10 +5,8 @@ import { api, fmtDateTime } from '../api.js';
 import { ApprovalCard } from '../components/ApprovalCard.js';
 import { Badge, EmptyState, Modal, StatusBadge } from '../components/common.js';
 import { useApp } from '../store.js';
-import { bi } from '../i18n.js';
 
 export function ApprovalsView(): React.ReactElement {
-  const __lang = useApp().lang;
   const { pendingApprovals, projects, securityState, refreshAppState, showToast } = useApp();
   const [tab, setTab] = useState<'pending' | 'history'>('pending');
   const [history, setHistory] = useState<Approval[]>([]);
@@ -30,9 +28,9 @@ export function ApprovalsView(): React.ReactElement {
     try {
       await api('securityEmergencyStop', { reason: 'User emergency stop from Approvals view' });
       await refreshAppState();
-      showToast(bi(__lang, 'Emergency stop active. In-flight turns cancelled and new runs blocked.', 'توقف اضطراری فعال شد. اجراهای جاری لغو و اجراهای جدید مسدود شدند.'));
+      showToast('Emergency stop active. In-flight turns cancelled and new runs blocked.');
     } catch (err) {
-      showToast(bi(__lang, 'Emergency stop error', 'خطای توقف اضطراری') + ': ' + (err as Error).message);
+      showToast('Emergency stop error' + ': ' + (err as Error).message);
     }
   };
 
@@ -40,7 +38,7 @@ export function ApprovalsView(): React.ReactElement {
     <div className="center-pane" data-testid="approvals-view">
       <div className="view-header">
         <div>
-          <strong style={{ fontSize: 16 }}>{bi(__lang, 'Approvals & Safety', 'تأییدها و ایمنی')}</strong>
+          <strong style={{ fontSize: 16 }}>{'Approvals & Safety'}</strong>
           <div className="small muted">Every sensitive tool action waits here until you choose an explicit option. Decisions are once-only and digest-bound.</div>
         </div>
         <div className="row">
@@ -71,7 +69,7 @@ export function ApprovalsView(): React.ReactElement {
             <div className="banner danger">
               <div className="row">
                 <ShieldAlert size={18} />
-                <strong>{bi(__lang, 'Emergency stop is ACTIVE', 'توقف اضطراری فعال است')}</strong>
+                <strong>{'Emergency stop is ACTIVE'}</strong>
               </div>
               <div className="small mt-4">
                 Scheduled routines, new agent turns and app-owned actions are blocked until you click Resume. External side effects completed before stopping remain on disk/services.
@@ -81,7 +79,7 @@ export function ApprovalsView(): React.ReactElement {
 
           {tab === 'pending' ? (
             pendingApprovals.length === 0 ? (
-              <EmptyState title={bi(__lang, 'No pending approvals', 'درخواست تأییدی در انتظار نیست')} body={bi(__lang, 'When Kimi needs permission for a write, command or tool, the request appears here and in the conversation.', 'وقتی Kimi برای نوشتن فایل، دستور یا ابزاری نیاز به مجوز داشته باشد، درخواست اینجا و در گفتگو نمایش داده می‌شود.')} />
+              <EmptyState title={'No pending approvals'} body={'When Kimi needs permission for a write, command or tool, the request appears here and in the conversation.'} />
             ) : (
               pendingApprovals.map((a) => (
                 <div key={a.id}>
@@ -95,7 +93,7 @@ export function ApprovalsView(): React.ReactElement {
             )
           ) : (
             history.length === 0 ? (
-              <EmptyState title={bi(__lang, 'No decided approvals yet', 'هنوز تصمیمی ثبت نشده است')} />
+              <EmptyState title={'No decided approvals yet'} />
             ) : (
               history.map((h) => (
                 <div key={h.id} className="card">
@@ -116,7 +114,7 @@ export function ApprovalsView(): React.ReactElement {
 
       {confirmEmergency && (
         <Modal
-          title={bi(__lang, 'Confirm emergency stop', 'تأیید توقف اضطراری')}
+          title={'Confirm emergency stop'}
           onClose={() => setConfirmEmergency(false)}
           footer={
             <>

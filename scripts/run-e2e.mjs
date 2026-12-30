@@ -45,8 +45,7 @@ run(workspace, ['commit', '-m', 'init']);
 let feedScenario = 'bad-signature';
 const e2eUntrustedKeys = crypto.generateKeyPairSync('ed25519');
 const e2eDummyZip = Buffer.from('KIMIA_E2E_DUMMY_ZIP_PAYLOAD_NOT_A_REAL_UPDATE');
-let currentManifestBytes = Buffer.alloc(0);
-let currentSig = '';
+let feedSnapshot = { scenario: null, version: '0.9.0', sha256: '', manifest: null, manifestBytes: Buffer.alloc(0), sig: '' };
 let serverClickHits = 0;
 let serverInputHits = 0;
 let serverChangeHits = 0;
@@ -58,26 +57,30 @@ const server = http.createServer((req, res) => {
       req.socket.destroy();
       return;
     }
-    const version = feedScenario === 'downgrade' ? '0.1.0' : '0.9.0';
-    const sha256 = crypto.createHash('sha256').update(e2eDummyZip).digest('hex');
-    const manifest = {
-      schemaVersion: 1,
-      product: 'Kimia',
-      appId: 'ai.kimibot.desktop',
-      version,
-      channel: 'stable',
-      platform: 'darwin',
-      publishedAt: new Date().toISOString(),
-      releaseNotes: '<script>window.__xssPwned=true</script><h2>Security</h2> Signed release notes',
-      assets: [
-        { platform: 'darwin', arch: 'arm64', format: 'zip', fileName: `Kimia-${version}-arm64.zip`, sizeBytes: e2eDummyZip.length, sha256 },
-        { platform: 'darwin', arch: 'x64', format: 'zip', fileName: `Kimia-${version}-x64.zip`, sizeBytes: e2eDummyZip.length, sha256 },
-      ],
-    };
-    currentManifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
-    currentSig = feedScenario === 'unsigned'
-      ? 'invalid-signature'
-      : crypto.sign(null, currentManifestBytes, e2eUntrustedKeys.privateKey).toString('base64');
+    if (feedSnapshot.scenario !== feedScenario) {
+      const version = feedScenario === 'downgrade' ? '0.1.0' : '0.9.0';
+      const sha256 = crypto.createHash('sha256').update(e2eDummyZip).digest('hex');
+      const manifest = {
+        schemaVersion: 1,
+        product: 'Kimia',
+        appId: 'ai.kimibot.desktop',
+        version,
+        channel: 'stable',
+        platform: 'darwin',
+        publishedAt: new Date().toISOString(),
+        releaseNotes: '<script>window.__xssPwned=true</script><h2>Security</h2> Signed release notes',
+        assets: [
+          { platform: 'darwin', arch: 'arm64', format: 'zip', fileName: `Kimia-${version}-arm64.zip`, sizeBytes: e2eDummyZip.length, sha256 },
+          { platform: 'darwin', arch: 'x64', format: 'zip', fileName: `Kimia-${version}-x64.zip`, sizeBytes: e2eDummyZip.length, sha256 },
+        ],
+      };
+      const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
+      const sig = feedScenario === 'unsigned'
+        ? 'invalid-signature'
+        : crypto.sign(null, manifestBytes, e2eUntrustedKeys.privateKey).toString('base64');
+      feedSnapshot = { scenario: feedScenario, version, sha256, manifest, manifestBytes, sig };
+    }
+    const { version, sha256, manifest, manifestBytes: currentManifestBytes, sig: currentSig } = feedSnapshot;
 
     if (pathname === '/test-feed/release') {
       const fileAssets = feedScenario === 'missing-manifest' ? [] : [
@@ -208,7 +211,7 @@ async function launchApp() {
   page.on('console', (m) => {
     if (m.type() === 'error' && !m.text().includes('net::ERR_')) pageErrors.push(`console.error: ${m.text()}`);
   });
-  await page.waitForSelector('[data-testid="sidebar"]', { timeout: 20000 });
+  await page.waitForSelector('[data-testid="sidebar"]', { state: 'attached', timeout: 20000 });
 }
 
 async function invoke(method, payload = {}) {
@@ -252,7 +255,7 @@ async function step(name, fn) {
     const detail = `${err && err.message ? err.message : String(err)}${toastInfo ? ` | toast: ${toastInfo}` : ''}`.slice(0, 600);
     record(name, 'FAIL', detail);
     try { await page.screenshot({ path: path.join(evidenceDir, `e2e-fail-${results.length}.png`) }); } catch {}
-    try { if (app) { await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } }); await closeOverlays(); await page.reload({ timeout: 15000 }); await page.waitForSelector('[data-testid="app-shell"]', { timeout: 15000 }); await page.waitForTimeout(300); } } catch {}
+    try { if (app) { await page.evaluate(() => { try { localStorage.removeItem('kb.sidebarHidden.v2'); localStorage.setItem('kb.sidebarCollapsed.v1', '0'); } catch {} }).catch(() => {}); await invoke('settingsUpdate', { patch: { theme: 'dark' } }).catch(() => {}); await closeOverlays(); await page.reload({ timeout: 15000 }); await page.waitForSelector('[data-testid="app-shell"]', { timeout: 15000 }); await page.waitForTimeout(300); } } catch {}
   }
 }
 
@@ -273,9 +276,26 @@ async function openAccountNav(testId, overlayId) {
   await page.waitForSelector(`[data-testid="${overlayId}"]`, { timeout: 8000 });
 }
 
+
+async function clickNativeMenuItem(label) {
+  await app.evaluate(({ Menu }, lbl) => {
+    for (const top of Menu.getApplicationMenu().items) {
+      for (const item of (top.submenu?.items || [])) {
+        if (item.label === lbl && item.click) { item.click(); return; }
+      }
+    }
+  }, label);
+  await page.waitForTimeout(350);
+}
+
 async function ensureExpandedSidebar() {
   const cls = (await page.locator('.kb-app').getAttribute('class').catch(() => '')) || '';
-  if (cls.includes('sidebar-collapsed')) {
+  if (cls.includes('sidebar-hidden')) {
+    await page.click('[data-testid="sidebar-toggle-btn"]').catch(() => undefined);
+    await page.waitForTimeout(260);
+  }
+  const cls2 = (await page.locator('.kb-app').getAttribute('class').catch(() => '')) || '';
+  if (cls2.includes('sidebar-collapsed')) {
     await page.click('[data-testid="rail-expand-btn"]').catch(() => undefined);
     await page.waitForTimeout(250);
   }
@@ -962,135 +982,153 @@ try {
     assert((await page.locator('[data-testid="app-shell"]').count()) === 1, 'app never quit during blocked install check');
   });
 
-  await step('30 Language switching: English default, instant Persian UI with left sidebar & RTL labels, native menus English, persistence', async () => {
+  await step('30 English-only UI: Language section removed, legacy fa migrated to en, native menus and Tray English', async () => {
     await closeOverlays();
-    await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
+    await ensureExpandedSidebar();
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    const resFa = await invoke('settingsUpdate', { patch: { language: 'fa' } });
+    assert(resFa.language === 'en', `settingsUpdate rejects fa and stores en: ${resFa.language}`);
+    const stGet = await invoke('settingsGet');
+    assert(stGet.language === 'en', 'settingsGet returns English');
     await page.reload();
     await page.waitForSelector('[data-testid="app-shell"]');
-    await page.waitForTimeout(500);
-
-    const enState = await page.evaluate(() => ({
+    await page.waitForTimeout(400);
+    const ui = await page.evaluate(() => ({
       lang: document.documentElement.getAttribute('lang'),
       dir: document.documentElement.getAttribute('dir'),
       sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left,
       filterPh: document.querySelector('[data-testid="sidebar-search"]')?.getAttribute('placeholder'),
+      toggleTitle: document.querySelector('[data-testid="sidebar-toggle-btn"]')?.getAttribute('title'),
     }));
-    assert(enState.lang === 'en' && enState.dir === 'ltr' && enState.sideLeft === 0 && enState.filterPh === 'Filter agents…', `default English UI state: ${JSON.stringify(enState)}`);
-
-    // Switch to Persian via real Settings → Language selector
-    await openSettingsNav('language');
-    await page.waitForSelector('[data-testid="ui-language-select"]');
-    await page.selectOption('[data-testid="ui-language-select"]', 'fa');
-    await page.waitForTimeout(400);
-
-    const faState = await page.evaluate(() => {
-      const navLabels = Array.from(document.querySelectorAll('.kb-settings-nav-item')).map((b) => b.textContent?.trim() || '');
-      const backText = document.querySelector('[data-testid="close-workspace-overlay-btn"]')?.textContent?.trim() || '';
-      return {
-        lang: document.documentElement.getAttribute('lang'),
-        dir: document.documentElement.getAttribute('dir'),
-        sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left,
-        sideW: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().width,
-        navLabels,
-        allNavPersian: navLabels.length === 10 && navLabels.every((x) => /[\u0600-\u06FF]/.test(x)),
-        backText,
-        filterPh: document.querySelector('[data-testid="settings-search-input"]')?.getAttribute('placeholder'),
-      };
-    });
-    assert(faState.lang === 'fa' && faState.dir === 'ltr' && faState.sideLeft === 0, `Persian UI applied immediately with left LTR sidebar: ${JSON.stringify({ lang: faState.lang, dir: faState.dir, left: faState.sideLeft })}`);
-    assert(faState.allNavPersian && /[\u0600-\u06FF]/.test(faState.backText), `Persian settings nav & buttons translated: ${JSON.stringify(faState.navLabels)}`);
-
-    // Persian labels inside nav items align RTL (right) while sidebar stays left
-    const navTextAlign = await page.evaluate(() => {
-      const first = document.querySelector('.kb-settings-nav-item span.fill');
-      return first ? getComputedStyle(first).textAlign : null;
-    });
-    assert(navTextAlign === 'right' || navTextAlign === 'start', `Persian nav label RTL alignment: ${navTextAlign}`);
-
-    // Native macOS menus stay English (File, Edit, View, Window, Help)
+    assert(ui.lang === 'en' && ui.dir === 'ltr' && ui.sideLeft === 0 && ui.filterPh === 'Filter agents…', `English-only root and left sidebar: ${JSON.stringify(ui)}`);
+    assert(ui.toggleTitle === 'Hide Sidebar', `sidebar toggle tooltip English 'Hide Sidebar': ${ui.toggleTitle}`);
+    await openSettingsNav('general');
+    const navIds = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="settings-sidebar-nav"] .kb-settings-nav-item')).map((b) => b.getAttribute('data-testid')));
+    assert(navIds.length === 9 && !navIds.includes('settings-nav-language'), `9 settings sections without Language: ${JSON.stringify(navIds)}`);
+    assert((await page.locator('[data-testid="ui-language-select"]').count()) === 0, 'no UI language selector rendered');
     const menuLabels = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map((i) => i.label));
-    assert(menuLabels.includes('File') && menuLabels.includes('Edit') && menuLabels.includes('View') && menuLabels.includes('Window') && menuLabels.includes('Help'), `native menus stay English: ${JSON.stringify(menuLabels)}`);
-
-    // Persists across reload
-    await page.reload();
-    await page.waitForSelector('[data-testid="app-shell"]');
-    await page.waitForTimeout(500);
-    assert((await page.evaluate(() => document.documentElement.getAttribute('lang'))) === 'fa', 'Persian language persisted across reload');
-
-    // Switch back to English and verify instant apply + reset clean baseline
-    await openSettingsNav('language');
-    await page.selectOption('[data-testid="ui-language-select"]', 'en');
-    await page.waitForTimeout(350);
-    assert((await page.evaluate(() => document.documentElement.getAttribute('lang'))) === 'en', 'English restored immediately');
+    assert(menuLabels.includes('File') && menuLabels.includes('Edit') && menuLabels.includes('View') && menuLabels.includes('Window') && menuLabels.includes('Help'), 'native macOS application menus English');
     await closeOverlays();
   });
 
-  await step('31 Sidebar compact rail (88px), global Cmd+K palette vs filter input roles, resize and persistence', async () => {
+  await step('31 Full Sidebar collapse (width 0) vs Rail mode (88px), Cmd+B, previous-width restore, draft/scroll preservation and restart persistence', async () => {
     await closeOverlays();
     await ensureExpandedSidebar();
-    if (!(await page.locator('[data-testid="bot-roster"]').count())) {
-      await page.click('[data-testid="sidebar-toggle-btn"]');
-      await page.waitForTimeout(200);
-    }
+    await page.locator('[data-testid="roster-entry"]').first().click();
+    await page.waitForSelector('[data-testid="composer-input"]');
+    await invoke('settingsUpdate', { patch: { sidebarWidth: 288 } });
+    await page.reload();
+    await page.waitForSelector('[data-testid="composer-input"]');
+    await page.waitForTimeout(350);
+    await ensureExpandedSidebar();
+
+    const draftText = 'Draft must survive sidebar toggle without loss';
+    await page.fill('[data-testid="composer-input"]', draftText);
+    await page.waitForTimeout(150);
+    const before = await page.evaluate(() => {
+      const sb = document.querySelector('[data-testid="sidebar"]').getBoundingClientRect();
+      const chatEl = document.querySelector('[data-testid="chat-view"]') || document.querySelector('.kb-chat-column');
+      const chat = chatEl.getBoundingClientRect();
+      return { sbW: sb.width, chatW: chat.width, winW: window.innerWidth, msgCount: document.querySelectorAll('.kb-bubble').length, draft: document.querySelector('[data-testid="composer-input"]').value };
+    });
+    assert(Math.abs(before.sbW - 288) <= 2, `sidebar starts at configured 288px: ${before.sbW}`);
 
     await page.click('[data-testid="sidebar-toggle-btn"]');
-    await page.waitForTimeout(200);
-    assert((await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed'), 'app has sidebar-collapsed class after toggle');
-    assert(await page.locator('[data-testid="sidebar-rail"]').isVisible(), 'compact rail visible when sidebar collapsed');
-    assert((await page.locator('[data-testid="bot-roster"]').count()) === 0, 'full roster hidden in rail mode');
-    assert((await page.locator('[data-testid="sidebar-rail-avatar"]').count()) >= 1, 'rail shows agent avatars');
+    await page.waitForTimeout(350);
+    const collapsed = await page.evaluate(() => {
+      const sb = document.querySelector('[data-testid="sidebar"]').getBoundingClientRect();
+      const btn = document.querySelector('[data-testid="sidebar-toggle-btn"]').getBoundingClientRect();
+      const chatEl = document.querySelector('[data-testid="chat-view"]') || document.querySelector('.kb-chat-column');
+      const chat = chatEl.getBoundingClientRect();
+      const cs = getComputedStyle(document.querySelector('[data-testid="sidebar"]'));
+      return {
+        sbW: sb.width, opacity: cs.opacity, btnVisible: btn.width > 0 && btn.height > 0, btnLeft: btn.left,
+        chatL: chat.left, chatR: chat.right, winW: window.innerWidth,
+        title: document.querySelector('[data-testid="sidebar-toggle-btn"]').getAttribute('title'),
+        aria: document.querySelector('[data-testid="sidebar-toggle-btn"]').getAttribute('aria-label'),
+        hasHiddenClass: document.querySelector('.kb-app').classList.contains('sidebar-hidden'),
+        draft: document.querySelector('[data-testid="composer-input"]').value,
+        messages: document.querySelectorAll('.kb-bubble').length,
+      };
+    });
+    assert(collapsed.hasHiddenClass && collapsed.sbW <= 1, `sidebar width collapses to 0 (actual ${collapsed.sbW}): ${JSON.stringify(collapsed)}`);
+    assert(collapsed.btnVisible && collapsed.btnLeft < 60 && collapsed.title === 'Show Sidebar' && collapsed.aria === 'Show Sidebar', 'toggle button stays accessible at top-left with Show Sidebar tooltip in collapsed state');
+    assert(collapsed.chatL <= 2 && Math.abs(collapsed.chatR - collapsed.winW) <= 2, `main chat expands into freed sidebar space: ${JSON.stringify(collapsed)}`);
+    assert(collapsed.draft === draftText, `sidebar collapse preserves composer draft: expected=${draftText} got=${collapsed.draft}`);
+    assert(typeof before.msgCount === 'number' && collapsed.messages === before.msgCount, `sidebar collapse preserves loaded messages count (${before.msgCount} -> ${collapsed.messages})`);
+
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForTimeout(350);
+    const restored = await page.evaluate(() => ({
+      sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width,
+      title: document.querySelector('[data-testid="sidebar-toggle-btn"]').getAttribute('title'),
+      draft: document.querySelector('[data-testid="composer-input"]').value,
+    }));
+    assert(Math.abs(restored.sbW - before.sbW) <= 2 && restored.title === 'Hide Sidebar' && restored.draft === draftText, `sidebar restored at previous width with draft intact: ${JSON.stringify(restored)}`);
+
+    await page.keyboard.press('Meta+b');
+    await page.waitForTimeout(450);
+    let afterCmdB = await page.evaluate(() => ({ hidden: document.querySelector('.kb-app').classList.contains('sidebar-hidden'), sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width }));
+    assert(afterCmdB.hidden && afterCmdB.sbW <= 2, `Cmd+B collapses sidebar completely once (no double toggle): ${JSON.stringify(afterCmdB)}`);
+    await page.keyboard.press('Meta+b');
+    await page.waitForTimeout(450);
+    afterCmdB = await page.evaluate(() => ({ hidden: document.querySelector('.kb-app').classList.contains('sidebar-hidden'), sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width }));
+    assert(!afterCmdB.hidden && Math.abs(afterCmdB.sbW - before.sbW) <= 2, `second Cmd+B restores sidebar at previous width: ${JSON.stringify(afterCmdB)}`);
+
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForTimeout(350);
+    await invoke('settingsUpdate', { patch: { sidebarWidth: Math.round(before.sbW) } });
+    await page.evaluate(() => { window.kimiBot.invoke('appRequestQuit', { mode: 'quit_stop' }).catch(() => undefined); return true; }).catch(() => undefined);
+    await page.waitForTimeout(1200).catch(() => undefined);
+    await app.close().catch(() => undefined);
+    app = null;
+    await launchApp();
+    await page.waitForSelector('[data-testid="sidebar-toggle-btn"]', { timeout: 20000 });
+    await page.waitForTimeout(500);
+    const afterRestart = await page.evaluate(() => ({
+      hidden: document.querySelector('.kb-app').classList.contains('sidebar-hidden'),
+      sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width,
+      btnVisible: document.querySelector('[data-testid="sidebar-toggle-btn"]').getBoundingClientRect().width > 0,
+      title: document.querySelector('[data-testid="sidebar-toggle-btn"]').getAttribute('title'),
+    }));
+    assert(afterRestart.hidden && afterRestart.btnVisible && afterRestart.title === 'Show Sidebar', `full-hidden sidebar persists after full app restart and toggle stays accessible: ${JSON.stringify(afterRestart)}`);
+
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForTimeout(400);
+    const reopenedW = await page.evaluate(() => document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width);
+    assert(Math.abs(reopenedW - 288) <= 2, `sidebar reopened at saved 288px width after restart: ${reopenedW}`);
+
+    await clickNativeMenuItem('Compact Icon Rail');
+    await page.waitForSelector('[data-testid="sidebar-rail"]');
     const railBox = await page.locator('[data-testid="sidebar"]').boundingBox();
-    assert(railBox && Math.abs(railBox.width - 88) <= 1.5 && railBox.x === 0, `rail stays 88px on left: ${JSON.stringify(railBox)}`);
-
-    await page.click('[data-testid="new-agent-btn"]');
-    await page.waitForSelector('[data-testid="create-bot-menu-btn"]');
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(150);
-
-    // Rail Search opens global QuickSwitch palette (distinct role from roster filter)
+    assert(railBox && Math.abs(railBox.width - 88) <= 1.5 && railBox.x === 0, `Compact Icon Rail shows 88px rail at left: ${JSON.stringify(railBox)}`);
+    assert(!(await page.locator('.kb-app').getAttribute('class')).includes('sidebar-hidden'), 'rail mode never applies full-hidden 0px width');
+    assert((await page.locator('[data-testid="sidebar-rail-avatar"]').count()) >= 1, 'rail agent avatars present');
     await page.click('[data-testid="rail-search-btn"]');
-    await page.waitForSelector('[data-testid="quick-switch-input"]', { timeout: 5000 });
+    await page.waitForSelector('[data-testid="quick-switch-input"]');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
-    assert(!(await page.locator('[data-testid="quick-switch-input"]').count()), 'Escape closes global palette');
-    assert(await page.locator('[data-testid="sidebar-rail"]').isVisible(), 'rail stays in rail mode after global palette closes');
-
     await page.click('[data-testid="rail-expand-btn"]');
-    await page.waitForTimeout(300);
-    assert(!(await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed') && (await page.locator('[data-testid="bot-roster"]').isVisible()), 'rail expand button restores full sidebar');
+    await page.waitForTimeout(350);
+    const afterRailExpand = await page.evaluate(() => ({
+      sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width,
+      hidden: document.querySelector('.kb-app').classList.contains('sidebar-hidden'),
+      roster: Boolean(document.querySelector('[data-testid="bot-roster"]')),
+    }));
+    assert(!afterRailExpand.hidden && Math.abs(afterRailExpand.sbW - 288) <= 2 && afterRailExpand.roster, `rail expand button restores full 288px sidebar: ${JSON.stringify(afterRailExpand)}`);
 
-    // Sidebar filter input filters agent list only (and never opens global palette)
     await page.fill('[data-testid="sidebar-search"]', 'zzz-no-such-agent-filter');
     await page.waitForTimeout(200);
     assert((await page.locator('[data-testid="roster-entry"]').count()) === 0 && (await page.locator('[data-testid="quick-switch-input"]').count()) === 0, 'filter input filters roster locally without global palette');
     await page.fill('[data-testid="sidebar-search"]', '');
     await page.waitForTimeout(150);
-    assert((await page.locator('[data-testid="roster-entry"]').count()) > 0, 'clearing filter restores roster entries');
-
-    // Native menu Toggle Sidebar collapses back to rail, then persists across reload
-    await app.evaluate(({ Menu }) => {
-      const menu = Menu.getApplicationMenu();
-      for (const top of menu.items) {
-        if (!top.submenu) continue;
-        const item = top.submenu.items.find((i) => i.label.includes('Sidebar') || i.label.includes('نوار کناری'));
-        if (item) { item.click(); break; }
-      }
-    });
-    await page.waitForTimeout(300);
-    assert((await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed') && (await page.locator('[data-testid="sidebar-rail"]').isVisible()), 'native Toggle Sidebar switches to rail');
-
-    await page.reload();
-    await page.waitForSelector('[data-testid="sidebar-rail"]');
-    await page.waitForTimeout(500);
-    assert((await page.locator('.kb-app').getAttribute('class')).includes('sidebar-collapsed') && (await page.locator('[data-testid="sidebar-rail"]').isVisible()), 'collapsed rail persists across reload');
-    await page.click('[data-testid="rail-expand-btn"]');
-    await page.waitForTimeout(250);
-    assert(await page.locator('[data-testid="bot-roster"]').isVisible(), 'rail expand restores roster');
+    await closeOverlays();
   });
 
-  await step('32 Persian content RTL right-aligned in English & Persian UI (bubbles, composer, code LTR non-overlap, Vazirmatn)', async () => {
+  await step('32 Persian content RTL right-aligned in English-only UI (bubbles, composer, code LTR non-overlap, Vazirmatn)', async () => {
     await closeOverlays();
-    await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
+    await page.evaluate(() => { try { localStorage.removeItem('kb.sidebarHidden.v2'); localStorage.setItem('kb.sidebarCollapsed.v1', '0'); } catch {} });
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
     await page.reload();
     await page.waitForSelector('[data-testid="sidebar"]');
     await page.waitForTimeout(400);
@@ -1169,20 +1207,18 @@ try {
     await page.waitForTimeout(700);
     const persisted = await page.evaluate(() => ({ lang: document.documentElement.getAttribute('lang'), dir: document.documentElement.getAttribute('dir'), side: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left, settings: document.documentElement.getAttribute('lang') }));
     assert(persisted.lang === 'en' && persisted.dir === 'ltr' && persisted.side === 0, `English UI and left sidebar persist after reload: ${JSON.stringify(persisted)}`);
-    // Also verify inside full Persian UI that code blocks stay LTR left and Persian prose RTL right
     await invoke('settingsUpdate', { patch: { language: 'fa' } });
     await page.reload();
     await page.waitForSelector('[data-testid="chat-timeline"]');
     await page.waitForTimeout(500);
-    const faUiBidi = await page.evaluate(() => {
+    const enUiBidi = await page.evaluate(() => {
       const pre = Array.from(document.querySelectorAll('.code-wrap pre')).pop();
       const pcs = pre ? getComputedStyle(pre) : null;
       const ub = Array.from(document.querySelectorAll('.kb-bubble.user')).find((b) => /[\u0600-\u06FF]/.test(b.textContent || ''));
       const ucs = ub ? getComputedStyle(ub) : null;
-      return { lang: document.documentElement.getAttribute('lang'), sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left, preDir: pcs?.direction, preAlign: pcs?.textAlign, userDir: ucs?.direction, userAlign: ucs?.textAlign, userBg: ucs?.backgroundColor };
+      return { lang: document.documentElement.getAttribute('lang'), sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left, preDir: pcs?.direction, preAlign: pcs?.textAlign, userDir: ucs?.direction, userAlign: ucs?.textAlign };
     });
-    assert(faUiBidi.lang === 'fa' && faUiBidi.sideLeft === 0 && faUiBidi.preDir === 'ltr' && faUiBidi.preAlign === 'left' && faUiBidi.userDir === 'rtl' && faUiBidi.userAlign !== 'left', `Persian UI keeps left sidebar, LTR code and RTL text: ${JSON.stringify(faUiBidi)}`);
-    await invoke('settingsUpdate', { patch: { language: 'en' } });
+    assert(enUiBidi.lang === 'en' && enUiBidi.sideLeft === 0 && enUiBidi.preDir === 'ltr' && enUiBidi.preAlign === 'left' && enUiBidi.userDir === 'rtl' && enUiBidi.userAlign !== 'left', `English-only UI keeps left sidebar, LTR code and RTL Persian content: ${JSON.stringify(enUiBidi)}`);
   });
 
   await step('33 Modal keyboard focus trap, message copy action and reduced-motion setting', async () => {
@@ -1227,7 +1263,7 @@ try {
     await closeOverlays();
   });
 
-  await step('34 Settings live inside the main left sidebar (10 real sections incl. Language, search filter, no inner tabs, New Agent design preserved)', async () => {
+  await step('34 Settings live inside the main left sidebar (9 real English sections without Language, search filter, New Agent preserved)', async () => {
     await closeOverlays();
     await ensureExpandedSidebar();
     await page.click('[data-testid="account-menu-btn"]');
@@ -1242,9 +1278,10 @@ try {
     }));
     assert(geo.sideLeft === 0, `settings navigation is inside leftmost sidebar: ${JSON.stringify(geo)}`);
     assert(geo.innerTabs === 0, 'settings have no horizontal inner tab bar');
-    assert(geo.rosterInSettings === 0 && geo.navCount === 10, `sidebar switches to 10 settings sections without extra sidebar: ${JSON.stringify(geo)}`);
+    assert(geo.rosterInSettings === 0 && geo.navCount === 9, `sidebar switches to 9 settings sections (no Language) without extra sidebar: ${JSON.stringify(geo)}`);
 
-    for (const sec of ['general', 'appearance', 'language', 'providers', 'agents', 'permissions', 'memory', 'plugins', 'updates', 'about']) {
+    assert(!(await page.locator('[data-testid="settings-nav-language"]').count()), 'settings-nav-language absent');
+    for (const sec of ['general', 'appearance', 'providers', 'agents', 'permissions', 'memory', 'plugins', 'updates', 'about']) {
       await page.click(`[data-testid="settings-nav-${sec}"]`);
       await page.waitForTimeout(200);
       const attr = await page.locator('[data-testid="settings-view"]').getAttribute('data-section');
@@ -1420,11 +1457,14 @@ try {
     await closeOverlays();
   });
 
-  await step('36 Plugins page in Persian UI localizes all chrome and keeps Persian plugin descriptions RTL with zero overflow', async () => {
+  await step('36 Plugins chrome always English (legacy fa request ignored) with Persian plugin descriptions RTL and strict overlay geometry', async () => {
     await ensureExpandedSidebar();
-    await invoke('settingsUpdate', { patch: { language: 'fa' } });
-    await page.waitForTimeout(250);
-    await page.evaluate(() => { window.scrollTo(0, 0); });
+    const resLang = await invoke('settingsUpdate', { patch: { language: 'fa' } });
+    assert(resLang.language === 'en', 'backend forces English UI language');
+    await page.reload();
+    await page.waitForSelector('[data-testid="sidebar"]');
+    await page.waitForTimeout(300);
+    await ensureExpandedSidebar();
     await page.click('[data-testid="open-plugins-btn"]');
     await page.click('[data-testid="plugins-tab-discover"]');
     await page.waitForSelector('[data-testid="plugins-discover-grid"]', { timeout: 15000 });
@@ -1453,18 +1493,19 @@ try {
         cardUnderSidebar: Array.from(document.querySelectorAll('.kb-plugin-card')).some((c) => c.getBoundingClientRect().left < 270),
       };
     });
-    assert(plgState.htmlLang === 'fa' && plgState.dir === 'ltr' && plgState.sideLeft === 0, `Persian UI keeps left sidebar and LTR shell: ${JSON.stringify(plgState)}`);
-    assert(plgState.discoverLabel === 'کشف' && plgState.skillsLabel === 'مهارت‌ها' && plgState.mcpLabel === 'سرورهای MCP' && !plgState.overflow, `Plugins tabs localized in Persian and no overflow: ${JSON.stringify(plgState)}`);
-    assert(plgState.installBtnText === 'نصب' && plgState.officialPill === 'رسمی', `Install button and category pills localized in Persian: ${JSON.stringify(plgState)}`);
-    assert(plgState.ovScrollL === 0 && Math.abs(plgState.plgL - plgState.ovL) <= 1 && plgState.plgR <= plgState.ovR + 1 && !plgState.cardUnderSidebar, `Plugins container aligned with overlay, zero scrollLeft offset, zero card under sidebar in Persian: ${JSON.stringify(plgState)}`);
-    assert(plgState.faDescFound && plgState.faDescDir === 'rtl' && plgState.faDescAlign !== 'left', `Persian plugin description text RTL right-aligned: ${JSON.stringify(plgState)}`);
-    await invoke('settingsUpdate', { patch: { language: 'en' } });
-    await page.waitForTimeout(250);
+    assert(plgState.htmlLang === 'en' && plgState.dir === 'ltr' && plgState.sideLeft === 0, `English-only UI on Plugins page: ${JSON.stringify(plgState)}`);
+    assert(plgState.discoverLabel === 'Discover' && plgState.skillsLabel === 'Skills' && plgState.mcpLabel === 'MCP Servers' && !plgState.overflow, `Plugins tabs English and no overflow: ${JSON.stringify(plgState)}`);
+    assert(plgState.installBtnText === 'Install' && plgState.officialPill === 'Official', `Install button and category pills English: ${JSON.stringify(plgState)}`);
+    assert(plgState.ovScrollL === 0 && Math.abs(plgState.plgL - plgState.ovL) <= 1 && plgState.plgR <= plgState.ovR + 1 && !plgState.cardUnderSidebar, `Plugins container aligned with overlay, zero scrollLeft offset, zero card under sidebar: ${JSON.stringify(plgState)}`);
+    assert(plgState.faDescFound && plgState.faDescDir === 'rtl' && plgState.faDescAlign !== 'left', `Persian plugin description text still RTL right-aligned: ${JSON.stringify(plgState)}`);
     await closeOverlays();
   });
 
   await step('37 Pure-black #000000 dark tokens, neutral user bubbles, fixed AI left edge and sidebar header geometry', async () => {
     await closeOverlays();
+    await page.evaluate(() => { try { localStorage.removeItem('kb.sidebarHidden.v2'); localStorage.setItem('kb.sidebarCollapsed.v1', '0'); } catch {} });
+    await page.reload();
+    await page.waitForSelector('[data-testid="roster-entry"]');
     await ensureExpandedSidebar();
     await invoke('settingsUpdate', { patch: { theme: 'dark', language: 'en' } });
     await page.waitForTimeout(350);
@@ -1501,8 +1542,8 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(150);
 
-    // Rail 88px & 54px tiles
-    await page.click('[data-testid="sidebar-toggle-btn"]');
+    // Rail 88px & 54px tiles (via dedicated rail control; header button does full collapse)
+    await clickNativeMenuItem('Compact Icon Rail');
     await page.waitForTimeout(250);
     const railGeo = await page.evaluate(() => {
       const tile = document.querySelector('.kb-rail-avatar-btn')?.getBoundingClientRect();
@@ -1512,6 +1553,7 @@ try {
     await page.click('[data-testid="rail-expand-btn"]');
     await page.waitForTimeout(250);
 
+    await page.waitForTimeout(320);
     // Sidebar drag resize persists in settings
     const rz = await page.locator('[data-testid="sidebar-resizer"]').boundingBox();
     const beforeW = (await page.locator('[data-testid="sidebar"]').boundingBox()).width;
@@ -1763,10 +1805,10 @@ try {
     await closeOverlays();
   });
 
-  await step('41 Four combos (English/Persian × Dark/Light) & 3 sizes geometry, Tray status icon live menu & native menus', async () => {
+  await step('41 English UI in Dark/Light themes & 3 sizes geometry, Tray status icon live menu & native menus', async () => {
     await closeOverlays();
-    for (const [language, theme] of [['en', 'dark'], ['en', 'light'], ['fa', 'dark'], ['fa', 'light']]) {
-      await invoke('settingsUpdate', { patch: { language, theme } });
+    for (const theme of ['dark', 'light']) {
+      await invoke('settingsUpdate', { patch: { theme } });
       await page.reload();
       await page.waitForSelector('[data-testid="app-shell"]');
       await page.waitForTimeout(450);
@@ -1778,12 +1820,12 @@ try {
         mainBg: getComputedStyle(document.querySelector('.kb-main')).backgroundColor,
         overflow: document.documentElement.scrollWidth - window.innerWidth,
       }));
-      assert(st.lang === language && st.dir === 'ltr' && st.sideLeft === 0, `combo (${language}/${theme}) language & left sidebar: ${JSON.stringify(st)}`);
-      assert(st.mainBg === (theme === 'dark' ? 'rgb(0, 0, 0)' : 'rgb(255, 255, 255)') && st.overflow <= 2, `combo (${language}/${theme}) canvas & overflow: ${JSON.stringify(st)}`);
+      assert(st.lang === 'en' && st.dir === 'ltr' && st.sideLeft === 0, `combo (${theme}) English UI & left sidebar: ${JSON.stringify(st)}`);
+      assert(st.mainBg === (theme === 'dark' ? 'rgb(0, 0, 0)' : 'rgb(255, 255, 255)') && st.overflow <= 2, `combo (en/${theme}) canvas & overflow: ${JSON.stringify(st)}`);
 
       // Settings General renders in this combo
       await openSettingsNav('general');
-      assert(await page.locator('[data-testid="section-general"]').isVisible(), `General settings visible in ${language}/${theme}`);
+      assert(await page.locator('[data-testid="section-general"]').isVisible(), `General settings visible in ${theme}`);
       await closeOverlays();
     }
 
@@ -1835,11 +1877,23 @@ try {
     await closeOverlays();
   });
 
-  await step('42 Agent Profile tabs have zero overflow/clipping across 4 language/theme combos, 3 widths and all 5 tabs', async () => {
+  await step('42 Agent Profile tabs fit & Persian message edges never clip with profile open across Dark/Light and widths', async () => {
     await closeOverlays();
-    for (const [language, theme] of [['en', 'dark'], ['en', 'light'], ['fa', 'dark'], ['fa', 'light']]) {
+    await invoke('settingsUpdate', { patch: { theme: 'dark', sidebarWidth: 272 } });
+    await page.reload();
+    await page.waitForSelector('[data-testid="roster-entry"]');
+    await ensureExpandedSidebar();
+    await page.locator('[data-testid="roster-entry"][data-entry-kind="bot"]').first().click();
+    await page.waitForSelector('[data-testid="composer-input"]');
+    // Send Persian message so RTL bubble and paragraphs are present
+    await page.fill('[data-testid="composer-input"]', 'لطفاً وضعیت انتشار ۰.۴.۰ را خلاصه کن');
+    await page.locator('[data-testid="composer-input"]').press('Enter');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.md p')).some((el) => /همهٔ بررسی‌ها/.test(el.textContent || '')), null, { timeout: 15000 });
+    await page.waitForTimeout(300);
+
+    for (const theme of ['dark', 'light']) {
       for (const [w, h] of [[1024, 720], [1280, 800], [1440, 900]]) {
-        await invoke('settingsUpdate', { patch: { language, theme } });
+        await invoke('settingsUpdate', { patch: { theme, sidebarWidth: 272 } });
         await app.evaluate(({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh), [w, h]);
         await page.reload();
         await page.waitForSelector('[data-testid="app-shell"]');
@@ -1855,27 +1909,35 @@ try {
           const tabs = document.querySelector('[data-testid="bot-profile-tabs"]');
           const tr = tabs.getBoundingClientRect();
           const panel = document.querySelector('[data-testid="bot-profile-panel"]').getBoundingClientRect();
-          const btns = Array.from(tabs.querySelectorAll('button')).map((b) => {
+          const chatArea = document.querySelector('.kb-chat-area').getBoundingClientRect();
+          const bubbles = Array.from(document.querySelectorAll('.kb-bubble')).map((b) => {
             const r = b.getBoundingClientRect();
-            return { id: b.getAttribute('data-testid'), l: r.left, r: r.right, w: r.width, sw: b.scrollWidth, cw: b.clientWidth, text: b.textContent };
+            const ps = Array.from(b.querySelectorAll('p[dir="auto"]')).map((p) => { const pr = p.getBoundingClientRect(); return { l: pr.left, r: pr.right }; });
+            return { l: r.left, r: r.right, w: r.width, sw: b.scrollWidth, cw: b.clientWidth, ps };
           });
-          return { tl: tr.left, tr: tr.right, tw: tr.width, cwid: tabs.clientWidth, swid: tabs.scrollWidth, pl: panel.left, pr: panel.right, btns };
+          return { tl: tr.left, tr: tr.right, cwid: tabs.clientWidth, swid: tabs.scrollWidth, pl: panel.left, pr: panel.right, btns: Array.from(tabs.querySelectorAll('button')).map((b) => { const r = b.getBoundingClientRect(); return { l: r.left, r: r.right, sw: b.scrollWidth, cw: b.clientWidth, text: b.textContent }; }), bubbles, areaL: chatArea.left, areaR: chatArea.right };
         });
-        assert(geom.swid <= geom.cwid + 1, `Profile tabs do not overflow scroll container (${language}/${theme} @${w}px): scrollWidth=${geom.swid} clientWidth=${geom.cwid}`);
-        assert(geom.btns.length === 5, `5 profile tabs rendered (${language}/${theme}): ${geom.btns.length}`);
+        assert(geom.swid <= geom.cwid + 1, `Profile tabs do not overflow (${theme} @${w}px): swid=${geom.swid} cwid=${geom.cwid}`);
+        assert(geom.btns.length === 5, `5 profile tabs rendered (${theme}/${w})`);
         for (const b of geom.btns) {
-          assert(b.l >= geom.tl - 1 && b.r <= geom.tr + 1 && b.l >= geom.pl - 1 && b.r <= geom.pr + 1, `Tab '${b.text}' inside tab bar & panel bounds (${language}/${theme} @${w}px): ${JSON.stringify(b)} vs ${JSON.stringify({tl: geom.tl, tr: geom.tr})}`);
-          assert(b.sw <= b.cw + 1, `Tab label itself is not clipped: ${b.text} sw=${b.sw} cw=${b.cw}`);
+          assert(b.l >= geom.tl - 1 && b.r <= geom.tr + 1 && b.l >= geom.pl - 1 && b.r <= geom.pr + 1, `Tab inside bounds: ${b.text} ${JSON.stringify(b)}`);
+          assert(b.sw <= b.cw + 1, `Tab label unclipped: ${b.text} sw=${b.sw} cw=${b.cw}`);
+        }
+        for (const b of geom.bubbles) {
+          assert(b.l >= geom.areaL - 1 && b.r <= geom.areaR + 1, `bubble stays inside chat viewport with profile open (${theme} @${w}px): bubble=[${b.l},${b.r}] area=[${geom.areaL},${geom.areaR}]`);
+          assert(b.sw <= b.cw + 1, `bubble content does not overflow its own box: sw=${b.sw} cw=${b.cw}`);
+          for (const p of b.ps) {
+            assert(p.r <= b.r - 4 && p.l >= b.l + 4, `Persian paragraph edge inside bubble padding (not clipped at bubble edge): p=${JSON.stringify(p)} bubble=[${b.l},${b.r}]`);
+          }
         }
       }
     }
-    // Exercise all 5 tabs in Persian and English
     for (const tid of ['profile-tab-knowledge', 'profile-tab-memory', 'profile-tab-routines', 'profile-tab-files', 'profile-tab-overview']) {
       await page.click(`[data-testid="${tid}"]`);
       await page.waitForTimeout(120);
       assert((await page.locator(`[data-testid="${tid}"]`).getAttribute('aria-selected')) === 'true', `tab activates: ${tid}`);
     }
-    await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
     await page.waitForTimeout(250);
     await closeOverlays();
@@ -1904,23 +1966,22 @@ try {
     }, { timeout: 15000 });
     assert((await page.locator('[data-testid="plugin-update-installed-supabase"]').count()) === 0, 'Update button disappears after plugin reaches latest catalog version');
 
-    // Persian details badge for non-installed plugin uses "نصب‌نشده" and never raw English UI labels
     await invoke('settingsUpdate', { patch: { language: 'fa' } });
     await page.waitForTimeout(250);
     await openPluginsTab('plugins-tab-discover');
     await page.click('[data-testid="plugin-open-details-gamma-cli"]');
     await page.waitForSelector('[data-testid="plugin-details-body"]', { timeout: 20000 });
-    const detailFa = await page.locator('[data-testid="plugin-details-modal"]').innerText();
-    assert(detailFa.includes('نصب‌نشده') && !detailFa.includes('Not installed') && !detailFa.includes('Discover'), `Persian details modal badges fully localized: ${detailFa.slice(0, 200)}`);
+    const detailEn = await page.locator('[data-testid="plugin-details-modal"]').innerText();
+    assert(detailEn.includes('Not installed') && !detailEn.includes('نصب‌نشده'), `Details modal badges in English: ${detailEn.slice(0, 200)}`);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(250);
-    await invoke('settingsUpdate', { patch: { language: 'en' } });
     await closeOverlays();
   });
 
   await step('44 Context menus & popovers geometry, opaque surface, keyboard focus/Escape and placement across all 4 combos & 2 sizes', async () => {
-    for (const [language, theme] of [['en', 'dark'], ['en', 'light'], ['fa', 'dark'], ['fa', 'light']]) {
-      await invoke('settingsUpdate', { patch: { language, theme, trayEnabled: true } });
+    for (const theme of ['dark', 'light']) {
+      const language = 'en';
+      await invoke('settingsUpdate', { patch: { theme, trayEnabled: true } });
       for (const [w, h] of [[1024, 720], [1440, 900]]) {
         await app.evaluate(({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh), [w, h]);
         await page.reload();
@@ -1986,13 +2047,12 @@ try {
     await closeOverlays();
   });
 
-  await step('45 macOS Tray real close/activate lifecycle, Persian Tray menu, and Updater operational gating with verified GitHub-style signed feed', async () => {
+  await step('45 macOS Tray real close/activate lifecycle, English-only Tray & updater, and Updater gating with signed feed', async () => {
     await closeOverlays();
     await invoke('settingsUpdate', { patch: { trayEnabled: true, backgroundModeEnabled: false, language: 'en', theme: 'dark' } });
     await page.waitForTimeout(500);
     const winIdBefore = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].id);
 
-    // Real window close hides window instead of destroying it or quitting app when Tray is enabled
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
     await page.waitForTimeout(600);
     const afterClose = await app.evaluate(({ BrowserWindow }, id) => {
@@ -2003,7 +2063,6 @@ try {
     const trayWhileHidden = await invoke('trayStatus');
     assert(trayWhileHidden.visible === true, 'Tray icon stays active while main window is hidden');
 
-    // Reopen via macOS app activate event (Dock click path)
     await app.evaluate(({ app: electronApp }) => { electronApp.emit('activate'); });
     await page.waitForTimeout(500);
     const afterActivate = await app.evaluate(({ BrowserWindow }, id) => {
@@ -2012,37 +2071,33 @@ try {
     }, winIdBefore);
     assert(afterActivate === true, 'Dock activate event restores and shows the same running Kimia window');
 
-    // Persian Tray labels update live from settings language
     await invoke('settingsUpdate', { patch: { language: 'fa' } });
-    await page.waitForTimeout(1200);
-    const faTray = await invoke('trayStatus');
-    assert(faTray.itemLabels.includes('باز کردن Kimia') && faTray.itemLabels.includes('ایجنت جدید') && faTray.itemLabels.includes('تنظیمات'), `Persian Tray menu labels localize: ${JSON.stringify(faTray.itemLabels)}`);
-    await invoke('settingsUpdate', { patch: { language: 'en' } });
     await page.waitForTimeout(1000);
-    const enTray = await invoke('trayStatus');
-    assert(enTray.itemLabels.includes('Open Kimia') && enTray.itemLabels.includes('New Agent'), `English Tray labels restored: ${JSON.stringify(enTray.itemLabels)}`);
+    const stillEnTray = await invoke('trayStatus');
+    assert(stillEnTray.itemLabels.includes('Open Kimia') && stillEnTray.itemLabels.includes('New Agent') && !stillEnTray.itemLabels.some((l) => /[\u0600-\u06FF]/.test(l)), `English-only Tray menu: ${JSON.stringify(stillEnTray.itemLabels)}`);
 
-    // Verified signed update feed returns status=available, but guided Download is hidden in unpackaged build and note explains why
-    // Inject test public key ONLY inside Electron main process for this step (never set at app launch so step 29 rejects wrong keys).
     const testPem = e2eUntrustedKeys.publicKey.export({ type: 'spki', format: 'pem' });
     fs.writeFileSync(testPubKeyFile, testPem, 'utf8');
+    const keyDiag = await app.evaluate(() => {
+      const fsMod = process.getBuiltinModule('node:fs');
+      const p = process.env.KIMI_TEST_RELEASE_PUBLIC_KEY_FILE || '';
+      return { testMode: process.env.KIMI_BOT_TEST_UPDATER, file: p, exists: p ? fsMod.existsSync(p) : false, size: p && fsMod.existsSync(p) ? fsMod.statSync(p).size : -1 };
+    });
+    assert(keyDiag.exists && keyDiag.testMode === '1', `test pubkey file visible in Electron main: ${JSON.stringify(keyDiag)}`);
     feedScenario = 'good';
     const upState = await invoke('updatesCheck', { manual: true });
-    assert(upState.status === 'available' && upState.latestVersion === '0.9.0', `Signed feed produces available state (test key in testMode only): ${JSON.stringify({ status: upState.status, lastError: upState.lastError })}`);
+    await page.waitForTimeout(300);
+    assert(upState.status === 'available' && upState.latestVersion === '0.9.0', `Signed feed produces available state (test key in testMode only): ${JSON.stringify({ status: upState.status, lastError: upState.lastError, keyDiag })}`);
     await openSettingsNav('updates');
     await page.waitForSelector('[data-testid="updates-card"]');
     await page.waitForTimeout(350);
-    assert((await page.locator('[data-testid="updates-download-btn"]').count()) === 0, 'Guided Download button hidden when canGuidedInstall is false (no inert/non-installable download)');
+    assert((await page.locator('[data-testid="updates-download-btn"]').count()) === 0, 'Guided Download button hidden when canGuidedInstall is false');
     assert(await page.locator('[data-testid="manual-download-only-note"]').isVisible(), 'Manual DMG explanation shown for unpackaged build');
     assert(await page.locator('[data-testid="auto-download-updates-toggle"]').isDisabled(), 'Auto-download switch disabled when guided install unavailable');
     assert(await page.locator('[data-testid="updates-manual-btn"]').isVisible(), 'Working GitHub Releases manual button remains visible');
 
-    // Persian updater message localized in UI
-    await invoke('settingsUpdate', { patch: { language: 'fa' } });
-    await page.waitForTimeout(300);
-    const faBanner = await page.locator('[data-testid="updates-status-banner"]').innerText();
-    assert(/[\u0600-\u06FF]/.test(faBanner) && faBanner.includes('در دسترس است'), `Persian updater status banner localized: ${faBanner}`);
-    await invoke('settingsUpdate', { patch: { language: 'en' } });
+    const enBanner = await page.locator('[data-testid="updates-status-banner"]').innerText();
+    assert(!/[\u0600-\u06FF]/.test(enBanner) && enBanner.includes('available'), `English updater status banner: ${enBanner}`);
     try { fs.rmSync(testPubKeyFile, { force: true }); } catch {}
     feedScenario = 'bad-signature';
     await closeOverlays();

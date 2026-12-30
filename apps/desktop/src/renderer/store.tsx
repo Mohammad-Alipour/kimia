@@ -15,7 +15,7 @@ import type {
   Artifact,
 } from './types.js';
 import { api } from './api.js';
-import { makeT, type LanguageCode, type TranslateFn } from './i18n.js';
+import { makeT, type TranslateFn } from './i18n.js';
 import { isSettingsSection, mapLegacySettingsTab, type SettingsSection } from './settings-sections.js';
 export type { SettingsSection } from './settings-sections.js';
 export type PluginsTab = 'discover' | 'installed' | 'skills' | 'mcp';
@@ -38,7 +38,9 @@ interface AppContextValue {
   routines: Routine[];
   engineStatus: EngineStatus | null;
   settings: AppSettings;
-  lang: LanguageCode;
+  sidebarHidden: boolean;
+  setSidebarCollapsed(on: boolean): void;
+  setSidebarRailMode(on: boolean): void;
   t: TranslateFn;
   sidebarCollapsed: boolean;
   settingsSection: SettingsSection;
@@ -140,16 +142,30 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+  // Rail mode (88px compact icon rail) is a distinct mode from full collapse.
+  const [sidebarCollapsed, setSidebarCollapsedState] = useState<boolean>(() => {
     try { return localStorage.getItem('kb.sidebarCollapsed.v1') === '1'; } catch { return false; }
   });
+  const setSidebarCollapsed = useCallback((on: boolean) => {
+    setSidebarCollapsedState(on);
+    try { localStorage.setItem('kb.sidebarCollapsed.v1', on ? '1' : '0'); } catch { /* ignore */ }
+  }, []);
+  // Full collapse: sidebar column width becomes 0 while main content expands; previous width kept in --sidebar-w.
+  const [sidebarHidden, setSidebarHidden] = useState<boolean>(() => {
+    try { return localStorage.getItem('kb.sidebarHidden.v2') === '1'; } catch { return false; }
+  });
   const toggleSidebar = useCallback(() => {
-    setSidebarCollapsed((prev) => {
+    setSidebarHidden((prev) => {
       const next = !prev;
-      try { localStorage.setItem('kb.sidebarCollapsed.v1', next ? '1' : '0'); } catch { /* ignore */ }
+      try { localStorage.setItem('kb.sidebarHidden.v2', next ? '1' : '0'); } catch { /* ignore */ }
       return next;
     });
   }, []);
+  const setSidebarRailMode = useCallback((on: boolean) => {
+    setSidebarHidden(false);
+    try { localStorage.setItem('kb.sidebarHidden.v2', '0'); } catch { /* ignore */ }
+    setSidebarCollapsed(on);
+  }, [setSidebarCollapsed]);
   const [settingsSection, setSettingsSectionState] = useState<SettingsSection>(() => {
     try {
       const saved = localStorage.getItem('kb.settingsSection.v1');
@@ -567,6 +583,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const unsubMenu = window.kimiBot.onMenu((action) => {
       setMenuAction({ action, at: Date.now() });
       if (action === 'toggle-sidebar') toggleSidebar();
+      else if (action === 'toggle-rail') setSidebarRailMode(!sidebarCollapsed);
       else if (action === 'open-settings') openSettings();
       else if (action === 'new-bot') setAgentModal({ open: true, agent: null });
       else if (action === 'new-group') window.dispatchEvent(new CustomEvent('kb:internal-menu', { detail: 'new-group' }));
@@ -618,7 +635,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       const theme = settings.theme === 'system' ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : settings.theme;
       root.setAttribute('data-theme', theme);
       root.setAttribute('dir', 'ltr');
-      root.setAttribute('lang', settings.language === 'fa' ? 'fa' : 'en');
+      root.setAttribute('lang', 'en');
     };
     applyTheme();
     root.style.setProperty('--reduced-motion', settings.reducedMotion ? '1' : '0');
@@ -626,7 +643,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const mq = window.matchMedia('(prefers-color-scheme: light)');
     mq.addEventListener('change', applyTheme);
     return () => mq.removeEventListener('change', applyTheme);
-  }, [settings.theme, settings.reducedMotion, settings.language]);
+  }, [settings.theme, settings.reducedMotion]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -634,6 +651,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setQuickSwitchOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        toggleSidebar();
       } else if (e.key === 'Escape') {
         if (quickSwitchOpen) setQuickSwitchOpen(false);
         else if (!document.querySelector('.modal-backdrop')) setPanel(null);
@@ -641,11 +661,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [quickSwitchOpen]);
+  }, [quickSwitchOpen, toggleSidebar]);
 
   const project = useMemo(() => projects.find((p) => p.id === projectId) ?? null, [projects, projectId]);
-  const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
-  const t = useMemo(() => makeT(lang), [lang]);
+  const t = useMemo(() => makeT(), []);
 
   const value: AppContextValue = {
     booted,
@@ -662,9 +681,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     routines,
     engineStatus,
     settings,
-    lang,
     t,
     sidebarCollapsed,
+    sidebarHidden,
+    setSidebarCollapsed,
+    setSidebarRailMode,
     settingsSection,
     pluginsTab,
     appState,
