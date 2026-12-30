@@ -30,7 +30,7 @@ export function ApprovalsView(): React.ReactElement {
       await refreshAppState();
       showToast('Emergency stop active. In-flight turns cancelled and new runs blocked.');
     } catch (err) {
-      showToast(`Emergency stop error: ${(err as Error).message}`);
+      showToast('Emergency stop error' + ': ' + (err as Error).message);
     }
   };
 
@@ -38,7 +38,7 @@ export function ApprovalsView(): React.ReactElement {
     <div className="center-pane" data-testid="approvals-view">
       <div className="view-header">
         <div>
-          <strong style={{ fontSize: 16 }}>Approvals & Safety</strong>
+          <strong style={{ fontSize: 16 }}>{'Approvals & Safety'}</strong>
           <div className="small muted">Every sensitive tool action waits here until you choose an explicit option. Decisions are once-only and digest-bound.</div>
         </div>
         <div className="row">
@@ -69,7 +69,7 @@ export function ApprovalsView(): React.ReactElement {
             <div className="banner danger">
               <div className="row">
                 <ShieldAlert size={18} />
-                <strong>Emergency stop is ACTIVE</strong>
+                <strong>{'Emergency stop is ACTIVE'}</strong>
               </div>
               <div className="small mt-4">
                 Scheduled routines, new agent turns and app-owned actions are blocked until you click Resume. External side effects completed before stopping remain on disk/services.
@@ -79,7 +79,7 @@ export function ApprovalsView(): React.ReactElement {
 
           {tab === 'pending' ? (
             pendingApprovals.length === 0 ? (
-              <EmptyState title="No pending approvals" body="When Kimi needs permission for a write, command or tool, the request appears here and in the conversation." />
+              <EmptyState title={'No pending approvals'} body={'When Kimi needs permission for a write, command or tool, the request appears here and in the conversation.'} />
             ) : (
               pendingApprovals.map((a) => (
                 <div key={a.id}>
@@ -93,7 +93,7 @@ export function ApprovalsView(): React.ReactElement {
             )
           ) : (
             history.length === 0 ? (
-              <EmptyState title="No decided approvals yet" />
+              <EmptyState title={'No decided approvals yet'} />
             ) : (
               history.map((h) => (
                 <div key={h.id} className="card">
@@ -114,7 +114,7 @@ export function ApprovalsView(): React.ReactElement {
 
       {confirmEmergency && (
         <Modal
-          title="Confirm emergency stop"
+          title={'Confirm emergency stop'}
           onClose={() => setConfirmEmergency(false)}
           footer={
             <>

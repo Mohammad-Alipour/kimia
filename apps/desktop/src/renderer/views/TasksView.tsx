@@ -5,9 +5,10 @@ import { api, fmtDateTime, fmtTime } from '../api.js';
 import { Badge, EmptyState, Markdown, Modal, StatusBadge } from '../components/common.js';
 import { BotAvatar } from '../components/BotAvatar.js';
 import { useApp } from '../store.js';
+import { localizeStatus } from '../i18n.js';
 
 const STATUS_FILTERS: Array<{ key: string; label: string; statuses?: TaskStatus[] }> = [
-  { key: 'all', label: 'All' },
+  { key: 'all', label: 'All', },
   { key: 'needs_you', label: 'Needs You', statuses: ['WAITING_FOR_APPROVAL', 'WAITING_FOR_USER', 'NEEDS_REVIEW', 'RATE_LIMITED'] },
   { key: 'active', label: 'Running / Queued', statuses: ['RUNNING', 'QUEUED', 'CANCEL_REQUESTED', 'WAITING_FOR_DEPENDENCY'] },
   { key: 'done', label: 'Completed', statuses: ['COMPLETED'] },
@@ -43,7 +44,7 @@ export function TasksView(): React.ReactElement {
     <div className="center-pane">
       <div className="view-header">
         <div>
-          <strong style={{ fontSize: 16 }}>Task Center</strong>
+          <strong style={{ fontSize: 16 }}>{'Task Center'}</strong>
           <div className="small muted">Durable tasks and handoffs — status comes from real engine runs; review before accepting results.</div>
         </div>
         <div className="row">
@@ -64,8 +65,8 @@ export function TasksView(): React.ReactElement {
             </button>
           ))}
         </div>
-        <select className="select" style={{ width: 'auto', minWidth: 150 }} value={agentFilter} onChange={(e) => setAgentFilter(e.target.value)} aria-label="Filter by agent">
-          <option value="">All agents</option>
+        <select className="select" style={{ width: 'auto', minWidth: 150 }} value={agentFilter} onChange={(e) => setAgentFilter(e.target.value)} aria-label={'Filter by agent'}>
+          <option value="">{'All agents'}</option>
           {agents.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}
@@ -77,7 +78,7 @@ export function TasksView(): React.ReactElement {
       <div className="split-row">
         <div className="view-body" style={{ flex: detail ? '0 0 46%' : 1 }}>
           {filtered.length === 0 ? (
-            <EmptyState title="No tasks match this filter" body="Tasks are created when you assign work, delegate from a group, schedule a routine, or click New Task." />
+            <EmptyState title={'No tasks match this filter'} body={'Tasks are created when you assign work, delegate from a group, schedule a routine, or click New Task.'} />
           ) : (
             filtered.map((t) => {
               const a = agents.find((x) => x.id === t.agentId);
@@ -91,8 +92,8 @@ export function TasksView(): React.ReactElement {
                           {t.brief}
                         </div>
                         <div className="small muted">
-                          {a?.name ?? 'Agent'} · attempt {t.attempt} · {fmtDateTime(t.updatedAt)}
-                          {t.depth > 0 ? ` · delegated depth ${t.depth}` : ''}
+                          {a?.name ?? 'Agent'} · {'attempt'} {t.attempt} · {fmtDateTime(t.updatedAt)}
+                          {t.depth > 0 ? ` · ${'delegated depth'} ${t.depth}` : ''}
                         </div>
                       </div>
                     </div>
@@ -109,7 +110,7 @@ export function TasksView(): React.ReactElement {
           <div className="view-body" style={{ flex: 1, borderLeft: '1px solid var(--border)' }} data-testid="task-detail">
             <div className="row space-between mb-8">
               <StatusBadge status={detail.task.status} />
-              <button className="icon-btn" onClick={() => setSelectedTaskId(null)} aria-label="Close task detail">
+              <button className="icon-btn" onClick={() => setSelectedTaskId(null)} aria-label={'Close task detail'}>
                 <X size={15} />
               </button>
             </div>
@@ -129,8 +130,7 @@ export function TasksView(): React.ReactElement {
                     setDetail(await api('taskDetail', { taskId: detail.task.id }));
                   }}
                 >
-                  <Square size={11} /> Cancel
-                </button>
+                  <Square size={11} />{'Cancel'}</button>
               )}
               {detail.task.status === 'NEEDS_REVIEW' && (
                 <button
@@ -142,12 +142,12 @@ export function TasksView(): React.ReactElement {
                   }}
                   data-testid="accept-review-btn"
                 >
-                  <Check size={12} /> Accept result
+                  <Check size={12} /> {'Accept result'}
                 </button>
               )}
               {['FAILED', 'INTERRUPTED', 'CANCELLED', 'RATE_LIMITED'].includes(detail.task.status) && (
                 <button className="btn btn-sm" onClick={() => setRetryTarget(detail.task)}>
-                  <RotateCw size={12} /> Retry (new attempt)
+                  <RotateCw size={12} /> {'Retry (new attempt)'}
                 </button>
               )}
             </div>
@@ -163,7 +163,7 @@ export function TasksView(): React.ReactElement {
 
             {detail.task.resultSummary && (
               <div className="card">
-                <div className="card-title">Result summary</div>
+                <div className="card-title">{'Result summary'}</div>
                 <div className="mt-8">
                   <Markdown content={detail.task.resultSummary} />
                 </div>
@@ -171,13 +171,13 @@ export function TasksView(): React.ReactElement {
             )}
             {detail.task.error && (
               <div className="banner danger small">
-                <strong>Last error / note:</strong> {detail.task.error}
+                <strong>{'Last error / note:'}</strong> {detail.task.error}
               </div>
             )}
 
             {detail.parent && (
               <div className="small mb-8">
-                <span className="muted">Parent task: </span>
+                <span className="muted">{'Parent task:'}</span>
                 <button className="btn btn-sm btn-ghost" onClick={() => setSelectedTaskId(detail.parent.id)}>
                   {detail.parent.brief.slice(0, 50)} ({detail.parent.status})
                 </button>
@@ -198,7 +198,7 @@ export function TasksView(): React.ReactElement {
             )}
             {detail.dependsOn.length > 0 && (
               <div className="small mb-12">
-                <span className="muted">Depends on: </span>
+                <span className="muted">{'Depends on:'}</span>
                 {detail.dependsOn.map((d: Task) => `${d.status} (${d.brief.slice(0, 25)})`).join(', ')}
               </div>
             )}
@@ -220,7 +220,7 @@ export function TasksView(): React.ReactElement {
 
             {detail.messages.length > 0 && (
               <div className="mt-12">
-                <div className="field-label">Task thread transcript</div>
+                <div className="field-label">{'Task thread transcript'}</div>
                 <div className="card" style={{ maxHeight: 300, overflowY: 'auto', padding: 10 }}>
                   {detail.messages.map((m: any) => (
                     <div key={m.id} className="small mb-8">
@@ -242,13 +242,11 @@ export function TasksView(): React.ReactElement {
       {createOpen && project && <CreateTaskModal projectId={project.id} onClose={() => setCreateOpen(false)} />}
       {retryTarget && (
         <Modal
-          title="Retry task (explicit new attempt)"
+          title={'Retry task (explicit new attempt)'}
           onClose={() => setRetryTarget(null)}
           footer={
             <>
-              <button className="btn" onClick={() => setRetryTarget(null)}>
-                Cancel
-              </button>
+              <button className="btn" onClick={() => setRetryTarget(null)}>{'Cancel'}</button>
               <button
                 className="btn btn-primary"
                 onClick={async () => {
@@ -291,7 +289,7 @@ function CreateTaskModal({ projectId, onClose }: { projectId: string; onClose: (
       showToast('Task created and queued');
       onClose();
     } catch (err) {
-      showToast(`Task create failed: ${(err as Error).message}`);
+      showToast('Task create failed' + ': ' + (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -299,14 +297,12 @@ function CreateTaskModal({ projectId, onClose }: { projectId: string; onClose: (
 
   return (
     <Modal
-      title="New durable task"
+      title={'New durable task'}
       onClose={onClose}
       wide
       footer={
         <>
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
+          <button className="btn" onClick={onClose}>{'Cancel'}</button>
           <button className="btn btn-primary" disabled={busy || !agentId || !brief.trim()} onClick={() => void create()}>
             {busy ? 'Creating…' : 'Create & queue'}
           </button>
@@ -315,12 +311,12 @@ function CreateTaskModal({ projectId, onClose }: { projectId: string; onClose: (
     >
       <div className="form-grid-1">
         <div>
-          <label className="field-label">Task brief</label>
-          <textarea className="textarea" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="Describe the concrete outcome and where to work…" />
+          <label className="field-label">{'Task brief'}</label>
+          <textarea dir="auto" className="textarea" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder={'Describe the concrete outcome and where to work…'} />
         </div>
         <div className="form-grid">
           <div>
-            <label className="field-label">Assignee</label>
+            <label className="field-label">{'Assignee'}</label>
             <select className="select" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -330,16 +326,16 @@ function CreateTaskModal({ projectId, onClose }: { projectId: string; onClose: (
             </select>
           </div>
           <div>
-            <label className="field-label">Priority (0–100)</label>
-            <input className="input" type="number" min={0} max={100} value={priority} onChange={(e) => setPriority(Number(e.target.value))} />
+            <label className="field-label">{'Priority (0–100)'}</label>
+            <input dir="auto" className="input" type="number" min={0} max={100} value={priority} onChange={(e) => setPriority(Number(e.target.value))} />
           </div>
         </div>
         {project && (
           <div className="form-grid">
             <div>
-              <label className="field-label">Repository target</label>
+              <label className="field-label">{'Repository target'}</label>
               <select className="select" value={repoId} onChange={(e) => setRepoId(e.target.value)}>
-                <option value="">Project default</option>
+                <option value="">{'Project default'}</option>
                 {project.repos.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.canonicalPath.split('/').pop()}
@@ -348,19 +344,19 @@ function CreateTaskModal({ projectId, onClose }: { projectId: string; onClose: (
               </select>
             </div>
             <label className="check-row" style={{ alignSelf: 'end', paddingBottom: 8 }}>
-              <input type="checkbox" checked={useWorktree} onChange={(e) => setUseWorktree(e.target.checked)} />
-              Isolate in new git worktree
+              <input dir="auto" type="checkbox" checked={useWorktree} onChange={(e) => setUseWorktree(e.target.checked)} />
+              {'Isolate in new git worktree'}
             </label>
           </div>
         )}
         {tasks.length > 0 && (
           <div>
-            <div className="field-label">Depends on tasks (must be completed first; cycles blocked)</div>
+            <div className="field-label">{'Depends on tasks (must be completed first; cycles blocked)'}</div>
             <div style={{ maxHeight: 130, overflowY: 'auto' }}>
               {tasks.map((t) => (
                 <label key={t.id} className="check-row">
-                  <input type="checkbox" checked={deps.includes(t.id)} onChange={(e) => setDeps((prev) => (e.target.checked ? [...prev, t.id] : prev.filter((x) => x !== t.id)))} />
-                  <span className="truncate">{t.brief}</span> <Badge>{t.status}</Badge>
+                  <input dir="auto" type="checkbox" checked={deps.includes(t.id)} onChange={(e) => setDeps((prev) => (e.target.checked ? [...prev, t.id] : prev.filter((x) => x !== t.id)))} />
+                  <span className="truncate">{t.brief}</span> <Badge>{localizeStatus(t.status)}</Badge>
                 </label>
               ))}
             </div>

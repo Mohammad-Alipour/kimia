@@ -64,7 +64,7 @@ function ChangesTab(): React.ReactElement {
         const d = await api('repoDiff', { repoId: targetRepo, worktreeId: selectedWt || undefined });
         setDiffData(d);
       } catch (err) {
-        showToast(`Diff failed: ${(err as Error).message}`);
+        showToast('Diff failed' + ': ' + (err as Error).message);
       } finally {
         setLoading(false);
       }
@@ -75,14 +75,14 @@ function ChangesTab(): React.ReactElement {
     void load();
   }, [project?.id, repoId, selectedWt]);
 
-  if (!project) return <EmptyState title="Select a workspace" />;
-  if (project.repos.length === 0) return <EmptyState title="No repositories" body="Add a repository folder in project settings." />;
+  if (!project) return <EmptyState title={'Select a workspace'} />;
+  if (project.repos.length === 0) return <EmptyState title={'No repositories'} body={'Add a repository folder in project settings.'} />;
 
   return (
     <div>
       <div className="form-grid-1">
         <div>
-          <label className="field-label">Repository</label>
+          <label className="field-label">{'Repository'}</label>
           <select className="select" value={repoId} onChange={(e) => { setRepoId(e.target.value); setSelectedWt(''); }} data-testid="git-repo-select">
             {project.repos.map((r) => (
               <option key={r.id} value={r.id}>
@@ -109,7 +109,7 @@ function ChangesTab(): React.ReactElement {
               <GitBranch size={12} style={{ display: 'inline' }} /> Isolated worktrees
             </span>
             <select className="select" style={{ width: 'auto', minWidth: 120, fontSize: 11.5 }} value={selectedWt} onChange={(e) => setSelectedWt(e.target.value)}>
-              <option value="">Main checkout diff</option>
+              <option value="">{'Main checkout diff'}</option>
               {worktrees.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.branch}
@@ -119,13 +119,14 @@ function ChangesTab(): React.ReactElement {
           </div>
           {diffData && (
             <div className="kb-target-box mt-8 small" data-testid="git-target-box" dir="ltr">
-              <div><strong>Target path:</strong> {diffData.cwd}</div>
-              <div><strong>Branch:</strong> {diffData.branch ?? 'unknown'} {selectedWt ? '(selected worktree)' : '(main checkout)'}</div>
-              <div><strong>Remote:</strong> {diffData.remoteUrl ?? 'none'}</div>
+              <div><strong>{'Target path:'}</strong> {diffData.cwd}</div>
+              <div><strong>{"Branch:"}</strong> {diffData.branch ?? "unknown"} {selectedWt ? "(selected worktree)" : "(main checkout)"}</div>
+
+              <div><strong>{'Remote:'}</strong> {diffData.remoteUrl ?? 'none'}</div>
             </div>
           )}
           <div className="row mt-8">
-            <input className="input" style={{ fontSize: 12, minHeight: 28 }} placeholder="branch name e.g. kb/feature" value={branchName} onChange={(e) => setBranchName(e.target.value)} />
+            <input className="input" style={{ fontSize: 12, minHeight: 28 }} placeholder={'branch name e.g. kb/feature'} value={branchName} onChange={(e) => setBranchName(e.target.value)} />
             <button
               className="btn btn-sm"
               disabled={!branchName.trim() || !repoId}
@@ -140,7 +141,7 @@ function ChangesTab(): React.ReactElement {
                 }
               }}
             >
-              Create
+              {'Create'}
             </button>
           </div>
           {worktrees.map((w) => (
@@ -157,7 +158,7 @@ function ChangesTab(): React.ReactElement {
                     await load();
                     showToast('Worktree removed');
                   } catch (err) {
-                    const force = window.confirm(`${(err as Error).message}\n\nForce remove and discard uncommitted changes in this worktree?`);
+                    const force = window.confirm(`${(err as Error).message}\n\n${'Force remove and discard uncommitted changes in this worktree?'}`);
                     if (force) {
                       await api('worktreeRemove', { worktreeId: w.id, forceDirty: true });
                       await load();
@@ -165,7 +166,7 @@ function ChangesTab(): React.ReactElement {
                   }
                 }}
               >
-                Remove
+                {'Remove'}
               </button>
             </div>
           ))}
@@ -178,12 +179,12 @@ function ChangesTab(): React.ReactElement {
           {diffData?.branch && <Badge>{diffData.branch}</Badge>}
         </div>
         {loading ? (
-          <div className="small muted">Loading diff…</div>
+          <div className="small muted">{'Loading diff…'}</div>
         ) : diffData && (diffData.diff || diffData.untracked?.length) ? (
           <>
             {diffData.untracked?.length > 0 && (
               <div className="small muted mb-8">
-                Untracked: {diffData.untracked.join(', ')}
+                {'Untracked'}: {diffData.untracked.join(', ')}
                 {diffData.truncated ? ' (diff truncated)' : ''}
               </div>
             )}
@@ -196,7 +197,7 @@ function ChangesTab(): React.ReactElement {
             </div>
           </>
         ) : (
-          <div className="small muted">No uncommitted changes in this checkout.</div>
+          <div className="small muted">{'No uncommitted changes in this checkout.'}</div>
         )}
       </div>
 
@@ -218,14 +219,14 @@ function CommitModal({ repoId, worktreeId, target, onClose, onDone }: { repoId: 
       showToast(`Committed ${String(r.commit).slice(0, 8)}`);
       onDone();
     } catch (err) {
-      showToast(`Commit failed: ${(err as Error).message}`);
+      showToast('Commit failed' + ': ' + (err as Error).message);
     } finally {
       setBusy(false);
     }
   };
   return (
     <Modal
-      title="Create local commit (no push)"
+      title={'Create local commit (no push)'}
       testId="commit-modal"
       onClose={onClose}
       footer={
@@ -241,18 +242,18 @@ function CommitModal({ repoId, worktreeId, target, onClose, onDone }: { repoId: 
     >
       <div className="form-grid-1">
         <div className="kb-target-box small" dir="ltr">
-          <div><strong>Commit target:</strong> {target?.cwd ?? worktreeId ?? repoId}</div>
-          <div><strong>Branch:</strong> {target?.branch ?? 'unknown'}</div>
+          <div><strong>{'Commit target:'}</strong> {target?.cwd ?? worktreeId ?? repoId}</div>
+          <div><strong>{'Branch:'}</strong> {target?.branch ?? 'unknown'}</div>
         </div>
         <div>
-          <label className="field-label">Commit message</label>
-          <input className="input" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="feat: describe change" />
+          <label className="field-label">{'Commit message'}</label>
+          <input className="input" value={message} onChange={(e) => setMessage(e.target.value)} placeholder={'feat: describe change'} />
         </div>
         <label className="check-row">
           <input type="checkbox" checked={includeAll} onChange={(e) => setIncludeAll(e.target.checked)} />
-          Include all tracked modified files (`git add -u`)
+          {'Include all tracked modified files (git add -u)'}
         </label>
-        <div className="small muted">Creates a local git commit only. Pushing or merging is never automatic.</div>
+        <div className="small muted">{'Creates a local git commit only. Pushing or merging is never automatic.'}</div>
       </div>
     </Modal>
   );
@@ -273,7 +274,7 @@ function PrModal({ repoId, worktreeId, target, defaultBranch, onClose }: { repoI
       setPrUrl(r.prUrl);
       showToast('Draft PR created');
     } catch (err) {
-      showToast(`Draft PR failed: ${(err as Error).message}`);
+      showToast('Draft PR failed' + ': ' + (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -281,7 +282,7 @@ function PrModal({ repoId, worktreeId, target, defaultBranch, onClose }: { repoI
 
   return (
     <Modal
-      title="Push branch and create draft GitHub PR"
+      title={'Push branch and create draft GitHub PR'}
       testId="pr-modal"
       onClose={onClose}
       footer={
@@ -299,30 +300,30 @@ function PrModal({ repoId, worktreeId, target, defaultBranch, onClose }: { repoI
     >
       {prUrl ? (
         <div>
-          <div className="small">Draft pull request created:</div>
+          <div className="small">{'Draft pull request created:'}</div>
           <button className="btn btn-primary mt-8" onClick={() => void api('openExternalUrl', { url: prUrl })}>
             {prUrl}
           </button>
-          <p className="small muted mt-8">Kimia never merges pull requests automatically.</p>
+          <p className="small muted mt-8">{'Kimia never merges pull requests automatically.'}</p>
         </div>
       ) : (
         <div className="form-grid-1">
           <div className="kb-target-box small" dir="ltr">
-            <div><strong>Target path:</strong> {target?.cwd ?? worktreeId ?? repoId}</div>
-            <div><strong>Push branch:</strong> {target?.branch ?? 'unknown'}</div>
-            <div><strong>Remote:</strong> {target?.remoteUrl ?? 'origin'}</div>
+            <div><strong>{'Target path:'}</strong> {target?.cwd ?? worktreeId ?? repoId}</div>
+            <div><strong>{'Push branch:'}</strong> {target?.branch ?? 'unknown'}</div>
+            <div><strong>{'Remote:'}</strong> {target?.remoteUrl ?? 'origin'}</div>
           </div>
           <div className="banner warn small">Explicit action: pushes the current feature branch to origin (never force-pushes, refuses default branch) and runs `gh pr create --draft`.</div>
           <div>
-            <label className="field-label">PR title</label>
+            <label className="field-label">{'PR title'}</label>
             <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
           </div>
           <div>
-            <label className="field-label">Base branch</label>
+            <label className="field-label">{'Base branch'}</label>
             <input className="input" value={base} onChange={(e) => setBase(e.target.value)} />
           </div>
           <div>
-            <label className="field-label">Body</label>
+            <label className="field-label">{'Body'}</label>
             <textarea className="textarea" rows={4} value={body} onChange={(e) => setBody(e.target.value)} />
           </div>
         </div>
@@ -356,7 +357,7 @@ function FilesTab({ conversationId }: { conversationId: string | null }): React.
     void api('artifactList', { projectId: project.id, conversationId: conversationId ?? undefined }).then(setArtifacts).catch(() => undefined);
   }, [project, rel, conversationId]);
 
-  if (!project) return <EmptyState title="Select a workspace" />;
+  if (!project) return <EmptyState title={'Select a workspace'} />;
 
   const parent = rel === '.' ? '.' : rel.split('/').slice(0, -1).join('/') || '.';
 
@@ -407,14 +408,14 @@ function FilesTab({ conversationId }: { conversationId: string | null }): React.
               {e.kind === 'file' && <span className="small dim">{Math.round(e.sizeBytes / 1024) || '<1'}KB</span>}
             </button>
           ))}
-          {entries.length === 0 && <div className="small muted">Empty directory</div>}
+          {entries.length === 0 && <div className="small muted">{'Empty directory'}</div>}
         </div>
       )}
 
       <div className="sidebar-section-label" style={{ paddingLeft: 0 }}>
         Artifacts & attachments
       </div>
-      {artifacts.length === 0 && <div className="small muted">No artifacts attached to this chat yet.</div>}
+      {artifacts.length === 0 && <div className="small muted">{'No artifacts attached to this chat yet.'}</div>}
       {artifacts.map((a) => (
         <div key={a.id} className="row space-between small card" style={{ padding: 8, marginBottom: 6 }}>
           <div className="grow truncate">
@@ -431,9 +432,9 @@ function FilesTab({ conversationId }: { conversationId: string | null }): React.
                 setArtifactPreview(p);
               }}
             >
-              View
+              {'View'}
             </button>
-            <button className="icon-btn" title="Export…" onClick={() => void api('artifactExport', { artifactId: a.id })}>
+            <button className="icon-btn" title={'Export…'} onClick={() => void api('artifactExport', { artifactId: a.id })}>
               <Download size={13} />
             </button>
           </div>
@@ -469,10 +470,10 @@ function ActivityTab({ activityCount, auditProjectId }: { activityCount: number;
     <div>
       {snapshot?.externalSessionId && (
         <div className="card" style={{ padding: 10 }}>
-          <div className="small muted">Engine session</div>
+          <div className="small muted">{'Engine session'}</div>
           <div className="mono small">{String(snapshot.externalSessionId).slice(0, 26)}…</div>
           <div className="row space-between small mt-4">
-            <span className="muted">Mode</span>
+            <span className="muted">{'Mode'}</span>
             <Badge>{snapshot.currentModeId ?? 'default'}</Badge>
           </div>
         </div>
@@ -491,7 +492,7 @@ function ActivityTab({ activityCount, auditProjectId }: { activityCount: number;
           </div>
         </div>
       ))}
-      {audit.length === 0 && <div className="small muted">No audit events recorded yet.</div>}
+      {audit.length === 0 && <div className="small muted">{'No audit events recorded yet.'}</div>}
     </div>
   );
 }

@@ -2,10 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Modal } from './common.js';
 import { useApp } from '../store.js';
+import { te } from '../locales-extra.js';
 import type { TerminalOutputEvent, UiStreamEvent } from '@kimi-bot/protocol';
 
 export function LoginModal(): React.ReactElement {
-  const { setLoginModalOpen, refreshEngine, showToast } = useApp();
+  const { setLoginModalOpen, refreshEngine, showToast, t } = useApp();
   const [lines, setLines] = useState('');
   const [terminalId, setTerminalId] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -15,19 +16,19 @@ export function LoginModal(): React.ReactElement {
     let mounted = true;
     const unsub = window.kimiBot.onStream((ev: UiStreamEvent) => {
       if (ev.kind !== 'terminal_output') return;
-      const t = ev.data as TerminalOutputEvent;
-      if (t.kind !== 'login') return;
-      if (termRef.current && t.terminalId !== termRef.current) return;
-      termRef.current = t.terminalId;
-      setTerminalId(t.terminalId);
-      if (t.data) setLines((prev) => (prev + t.data).slice(-12000));
-      if (t.exited) {
+      const item = ev.data as TerminalOutputEvent;
+      if (item.kind !== 'login') return;
+      if (termRef.current && item.terminalId !== termRef.current) return;
+      termRef.current = item.terminalId;
+      setTerminalId(item.terminalId);
+      if (item.data) setLines((prev) => (prev + item.data).slice(-12000));
+      if (item.exited) {
         setDone(true);
         void (async () => {
           await refreshEngine();
           const st = await api('engineGetStatus');
           if (mounted && st.authState === 'authenticated') {
-            showToast('Signed in to Kimi successfully.');
+            showToast(te('signedInToast'));
             setTimeout(() => setLoginModalOpen(false), 900);
           }
         })();
@@ -52,7 +53,6 @@ export function LoginModal(): React.ReactElement {
     };
   }, [refreshEngine, setLoginModalOpen, showToast]);
 
-  // Extract verification URL(s) from ANSI-cleaned login output
   const clean = lines.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
   const urls = Array.from(new Set((clean.match(/https:\/\/[^\s'"<>)\]]+/g) ?? []).filter((u) => u.includes('kimi') || u.includes('moonshot'))));
 
@@ -63,45 +63,44 @@ export function LoginModal(): React.ReactElement {
 
   return (
     <Modal
-      title="Official Kimi sign-in (device code)"
+      title={te('officialLoginTitle')}
       onClose={() => void close()}
       testId="login-modal"
       footer={
         <>
           {!done && (
             <button className="btn btn-danger" onClick={() => void close()}>
-              Cancel login
+              {te('cancelLoginBtn')}
             </button>
           )}
           <button className="btn" onClick={() => setLoginModalOpen(false)}>
-            {done ? 'Close' : 'Hide (keep waiting)'}
+            {done ? t('closeAction') : te('hideKeepWaitingBtn')}
           </button>
         </>
       }
     >
-      <p className="small muted mt-0">
-        Kimia runs the official <code className="mono">kimi login</code> device-code flow. Kimi Code CLI writes its own credentials; this app never reads or stores tokens.
-        Open the verification URL below, confirm in your browser, and this window will finish automatically.
+      <p className="small muted login-flow-desc" dir="auto">
+        {te('loginFlowFullDesc')}
       </p>
 
       {urls.length > 0 && (
         <div className="banner accent mt-8">
-          <div className="small muted mb-8">Verification page found in official CLI output:</div>
+          <div className="small muted mb-8">{te('verificationFoundLabel')}</div>
           <div className="row-wrap">
             {urls.map((u) => (
               <button key={u} className="btn btn-primary" onClick={() => api('openExternalUrl', { url: u })} data-testid="login-open-url">
-                Open {new URL(u).host}
+                {`Open ${new URL(u).host}`}
               </button>
             ))}
           </div>
         </div>
       )}
 
-      <pre className="pre-box" style={{ maxHeight: 340, minHeight: 140 }} data-testid="login-output">
-        {clean || 'Starting official Kimi login…'}
+      <pre className="pre-box login-pre" style={{ maxHeight: 340, minHeight: 140 }} data-testid="login-output" dir="ltr">
+        {clean || te('startingLoginText')}
       </pre>
-      {done && <div className="small muted mt-8">Login process finished. Checking authentication status…</div>}
-      {terminalId && !done && <div className="small dim mt-8">Process is polling until you authorize in the browser.</div>}
+      {done && <div className="small muted mt-8">{te('loginFinishedText')}</div>}
+      {terminalId && !done && <div className="small dim mt-8">{te('pollingLoginText')}</div>}
     </Modal>
   );
 }

@@ -13,12 +13,12 @@ Language: **English** · [فارسی](fa/troubleshooting.md) · Back to [README]
    ```bash
    curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash
    ```
-3. In Kimia open **Settings → Engine** → click **Re-probe engine**. If you installed to a custom location, click **Choose binary…** or type the path and **Apply path**, or click **Auto-detect** to clear an old override.
+3. In Kimia open **Settings → Providers** → click **Re-probe engine**. If you installed to a custom location, click **Choose binary…** or type the path and **Apply path**, or click **Auto-detect** to clear an old override.
 4. Make sure you are running on an Apple Silicon Mac (`uname -m` → `arm64`). Kimia's packaged helpers are built only for arm64.
 
 ## Kimi authentication required (`authRequired`) or login does not complete
 
-- Click **Sign in with official Kimi** in Settings → Engine (or run `kimi login` in Terminal). Complete device-code authorization in your browser with your own Kimi account.
+- Click **Sign in with official Kimi** in Settings → Providers (or run `kimi login` in Terminal). Complete device-code authorization in your browser with your own Kimi account.
 - Kimia never copies cookies or API keys from other Kimi desktop apps; it relies on Kimi Code CLI's official OAuth store. Do not share or paste OAuth token files into chat or issues.
 - Check that `~/.kimi-code` is readable/writable by your user and has not been moved by another tool.
 
@@ -58,7 +58,7 @@ Language: **English** · [فارسی](fa/troubleshooting.md) · Back to [README]
 ## Tasks stuck / stopped / cancelled during handshake
 
 - Cancel and Emergency Stop cover queued, opening (mid-handshake) and running jobs. If a task is left in an intermediate state after a forced OS kill of the whole app, reopen the Tasks view and use **Retry** (creates a new attempt after confirmation; Kimia does not silently auto-retry uncertain side effects).
-- Concurrency limit (`Settings → Engine → Global concurrency limit`) bounds parallel root turns. If an agent is running heavy child delegations, raise limit from 1 to 2 if appropriate (child lane is separate so parent waiting on child never deadlocks at limit 1).
+- Concurrency limit (`Settings → Providers → Global concurrency limit`) bounds parallel root turns. If an agent is running heavy child delegations, raise limit from 1 to 2 if appropriate (child lane is separate so parent waiting on child never deadlocks at limit 1).
 
 ## Data directory confusion (where did my chats go?)
 

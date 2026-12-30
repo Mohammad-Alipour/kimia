@@ -13,7 +13,7 @@
 
 ## ۱. نصب و ورود به Kimi Code CLI
 
-دستور رسمی نصب (همان دستوری که در Settings → Engine هم نمایش داده می‌شود):
+دستور رسمی نصب (همان دستوری که در Settings → Providers هم نمایش داده می‌شود):
 
 </div>
 
@@ -26,7 +26,7 @@ kimi login
 
 دستور `kimi login` از جریان رسمی OAuth (device-code) استفاده می‌کند و اطلاعات ورود را در `~/.kimi-code` ذخیره می‌کند. Kimia هرگز فایل‌های توکن را نمی‌خواند، کپی نمی‌کند یا ذخیره نمی‌کند؛ فقط فرآیندهای `kimi acp` را با همان ورود رسمی اجرا می‌کند.
 
-برنامه به‌صورت خودکار مسیرهای رایج (`~/.kimi-code/bin/kimi`، `~/.local/bin/kimi`، `/opt/homebrew/bin/kimi`، `/usr/local/bin/kimi`) را بررسی می‌کند. اگر `kimi` در مسیر دیگری نصب است، می‌توانید از **Settings → Engine → Choose binary…** یا فیلد مسیر انتخابی استفاده کنید.
+برنامه به‌صورت خودکار مسیرهای رایج (`~/.kimi-code/bin/kimi`، `~/.local/bin/kimi`، `/opt/homebrew/bin/kimi`، `/usr/local/bin/kimi`) را بررسی می‌کند. اگر `kimi` در مسیر دیگری نصب است، می‌توانید از **Settings → Providers → Choose binary…** یا فیلد مسیر انتخابی استفاده کنید.
 
 ## ۲. نصب از فایل DMG (پس از انتشار Release عمومی)
 
@@ -71,7 +71,7 @@ process.exit(ok ? 0 : 1);
      ۲. به **System Settings → Privacy & Security** بروید و در پایین صفحه وارد بخش **Security** شوید.
      ۳. کنار پیام مربوط به `Kimia.app` روی دکمهٔ **Open Anyway** کلیک کنید، با Touch ID یا رمز مک تأیید کنید و سپس **Open** را بزنید.
    - **هرگز** Gatekeeper را سراسری خاموش نکنید (`sudo spctl --master-disable`) و روی بستهٔ دانلودشده `xattr -dr com.apple.quarantine` یا `xattr -cr` اجرا نکنید. خود Kimia هم هیچ‌کدام از این کارها را انجام نمی‌دهد. Open Anyway را فقط برای بسته‌ای بزنید که از صفحهٔ رسمی Releases دانلود کرده‌اید و هش SHA-256 (و مانیفست امضاشده) آن را تطبیق داده‌اید.
-۶. وارد **Settings → Engine** شوید و ببینید وضعیت `authenticated` و نسخهٔ CLI نمایش داده شده است. در غیر این صورت دکمهٔ **Sign in with official Kimi** را بزنید؛ این دکمه یک پنجرهٔ ترمینال برای اجرای رسمی `kimi login` باز می‌کند و بعد از ورود، وضعیت را دوباره بررسی می‌کند.
+۶. وارد **Settings → Providers** شوید و ببینید وضعیت `authenticated` و نسخهٔ CLI نمایش داده شده است. در غیر این صورت دکمهٔ **Sign in with official Kimi** را بزنید؛ این دکمه یک پنجرهٔ ترمینال برای اجرای رسمی `kimi login` باز می‌کند و بعد از ورود، وضعیت را دوباره بررسی می‌کند.
 
 ## ۳. نصب از طریق Homebrew (آماده‌سازی‌شده — دستور راه دور هنوز فعال نیست)
 

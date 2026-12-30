@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { buildRunErrorNotice } from './run-errors.js';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -779,8 +780,9 @@ export class TurnEngine {
         error: message,
       });
     }
-    // Surface failure inside conversation stream as a truthful system notice.
-    this.addNoticeMessage(job.conversationId, `Run could not start: ${message}`, { error: code ?? 'START_FAILED' });
+    // Surface failure inside conversation stream as a truthful, recoverable notice without raw session identifiers.
+    const failureNotice = buildRunErrorNotice(message, code ?? 'START_FAILED', 'start');
+    this.addNoticeMessage(job.conversationId, failureNotice.content, failureNotice.metadata);
     this.emitActiveJobs();
     this.pumpQueue();
   }
@@ -1441,7 +1443,8 @@ export class TurnEngine {
     }
 
     if (event.error && conversationId && event.stopReason !== 'cancelled') {
-      this.addNoticeMessage(conversationId, `Turn failed: ${event.error.message}`, { code: event.error.code, dataCode: event.error.dataCode });
+      const turnNotice = buildRunErrorNotice(event.error.message, event.error.code != null ? String(event.error.code) : null, 'turn');
+      this.addNoticeMessage(conversationId, turnNotice.content, turnNotice.metadata);
     }
 
     this.emitConversationAgentStatuses();
@@ -1988,7 +1991,7 @@ export class TurnEngine {
     return { modeId: input.modeId };
   }
 
-  async conversationRecoverSession(input: { conversationId: string; agentId?: string; mode: 'resume' | 'new' }): Promise<{ ok: boolean }> {
+  async conversationRecoverSession(input: { conversationId: string; agentId?: string; mode: 'resume' | 'new' }): Promise<{ ok: boolean; mode: 'resume' | 'new'; clearedExternalSession: boolean }> {
     const conv = this.store.getConversation(input.conversationId);
     if (!conv) throw new AppError('NOT_FOUND', 'Conversation not found');
     const agentId = input.agentId ?? conv.primaryAgentId ?? conv.agentIds[0];
@@ -2000,19 +2003,19 @@ export class TurnEngine {
         this.store.db.run('UPDATE engine_sessions SET external_session_id = NULL, context_initialized = 0, state = ? WHERE id = ?', 'idle', row.id);
       }
       this.contextHashes.delete(String(row?.id ?? ''));
-      this.addNoticeMessage(conv.id, 'Started a fresh engine session on your next message. Previous local chat history is preserved.');
-      return { ok: true };
+      this.addNoticeMessage(conv.id, 'A fresh engine session will start on your next message. Local chat history is preserved; previous engine context is not carried over.', { type: 'session_recovery', mode: 'new' });
+      return { ok: true, mode: 'new', clearedExternalSession: true };
     }
     if (!row || !row.external_session_id) {
-      this.addNoticeMessage(conv.id, 'No saved engine session ID to resume; next message will create one.');
-      return { ok: true };
+      this.addNoticeMessage(conv.id, 'No saved engine session ID to resume; next message will create one.', { type: 'session_recovery', mode: 'resume' });
+      return { ok: true, mode: 'resume', clearedExternalSession: false };
     }
     await this.runtime.closeSession(String(row.id)).catch(() => undefined);
     this.runtime.getSessionInfo(String(row.id)); // no-op
     // Force open via prompt-time resume by leaving external_session_id set and clearing live record.
     this.contextHashes.delete(String(row.id));
-    this.addNoticeMessage(conv.id, 'Session marked for resume. Send a message to reattach to the provider session.', { type: 'resume_queued' });
-    return { ok: true };
+    this.addNoticeMessage(conv.id, 'Session marked for resume on your next message. Local chat history is preserved.', { type: 'session_recovery', mode: 'resume' });
+    return { ok: true, mode: 'resume', clearedExternalSession: false };
   }
 
   closeSessionsForConversation(conversationId: string, opts?: { deleteProviderSession?: boolean }): Promise<void> {

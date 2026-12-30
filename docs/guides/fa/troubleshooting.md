@@ -28,7 +28,7 @@ curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash
 
 <div dir="rtl" lang="fa">
 
-3. در Kimia به **Settings → Engine** بروید و **Re-probe engine** را بزنید. اگر در مسیر خاصی نصب کرده‌اید از **Choose binary…** مسیر آن را انتخاب کنید یا **Auto-detect** را بزنید تا مسیر دستی قبلی پاک شود.
+3. در Kimia به **Settings → Providers** بروید و **Re-probe engine** را بزنید. اگر در مسیر خاصی نصب کرده‌اید از **Choose binary…** مسیر آن را انتخاب کنید یا **Auto-detect** را بزنید تا مسیر دستی قبلی پاک شود.
 
 ## خطای نیاز به ورود (`Kimi sign-in required`)
 

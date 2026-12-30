@@ -17,7 +17,7 @@ export function RoutinesView(): React.ReactElement {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Routine | null>(null);
 
-  if (!projectId) return <EmptyState title="Select a workspace first" />;
+  if (!projectId) return <EmptyState title={'Select a workspace first'} />;
 
   const toggleEnabled = async (r: Routine) => {
     try {
@@ -31,22 +31,22 @@ export function RoutinesView(): React.ReactElement {
     <div className="center-pane" data-testid="routines-view">
       <div className="view-header">
         <div>
-          <strong style={{ fontSize: 16 }}>Routines & Schedules</strong>
-          <div className="small muted">Opt-in scheduled tasks. Occurrences are durable and deduplicated by schedule timestamp.</div>
+          <strong style={{ fontSize: 16 }}>{'Routines & Schedules'}</strong>
+          <div className="small muted">{'Opt-in scheduled tasks. Occurrences are durable and deduplicated by schedule timestamp.'}</div>
         </div>
         <button className="btn btn-primary btn-sm" disabled={agents.length === 0} onClick={() => { setEditing(null); setModalOpen(true); }}>
-          <Plus size={13} /> New Routine
+          <Plus size={13} /> {'New Routine'}
         </button>
       </div>
 
       <div className="view-body">
         <div className="content-wrap">
           <div className="banner accent small">
-            <strong>Host sleep & background policy:</strong> {String(appState?.sleepDisclosure ?? 'Routines run only while this Mac and app are awake.')}
-            {appState && <div className="mt-4">Background mode: {appState.backgroundModeEnabled ? 'Enabled (window close keeps app in menu bar)' : 'Disabled (closing all windows stops app)'} · configure in Settings → General.</div>}
+            <strong>{'Host sleep & background policy:'}</strong> {String(appState?.sleepDisclosure ?? 'Routines run only while this Mac and app are awake.')}
+            {appState && <div className="mt-4">{'Background mode:'} {appState.backgroundModeEnabled ? 'Enabled (window close keeps app in menu bar)' : 'Disabled (closing all windows stops app)'} · {'configure in Settings → General.'}</div>}
           </div>
 
-          {routines.length === 0 && <EmptyState title="No routines yet" body="Create a routine, review its next occurrences and timezone, then enable it explicitly." />}
+          {routines.length === 0 && <EmptyState title={'No routines yet'} body={'Create a routine, review its next occurrences and timezone, then enable it explicitly.'} />}
 
           {routines.map((r) => {
             const agent = agents.find((a) => a.id === r.agentId);
@@ -69,18 +69,18 @@ export function RoutinesView(): React.ReactElement {
                           await api('routineRunNow', { routineId: r.id });
                           showToast(`Started manual run of ${r.name}`);
                         } catch (err) {
-                          showToast(`Run failed: ${(err as Error).message}`);
+                          showToast('Run failed' + ': ' + (err as Error).message);
                         }
                       }}
                     >
-                      Run now
+                      {'Run now'}
                     </button>
                     <button className="btn btn-sm" onClick={() => { setEditing(r); setModalOpen(true); }}>
-                      Edit
+                      {'Edit'}
                     </button>
                     <button
                       className="icon-btn"
-                      aria-label="Delete routine"
+                      aria-label={'Delete routine'}
                       onClick={async () => {
                         if (!window.confirm(`Delete routine ${r.name}? History occurrences are removed.`)) return;
                         await api('routineDelete', { routineId: r.id });
@@ -170,7 +170,7 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
       showToast(initial ? 'Routine updated' : enabled ? 'Routine created and enabled' : 'Routine saved (paused)');
       onClose();
     } catch (err) {
-      showToast(`Save routine failed: ${(err as Error).message}`);
+      showToast('Save routine failed' + ': ' + (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -183,9 +183,7 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
       wide
       footer={
         <>
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
+          <button className="btn" onClick={onClose}>{'Cancel'}</button>
           <button className="btn btn-primary" disabled={busy || !name.trim() || !prompt.trim() || Boolean(previewErr)} onClick={() => void save()} data-testid="save-routine-btn">
             {busy ? 'Saving…' : 'Save routine'}
           </button>
@@ -195,11 +193,11 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
       <div className="form-grid-1">
         <div className="form-grid">
           <div>
-            <label className="field-label">Routine name</label>
-            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Morning repo triage" data-testid="routine-name-input" />
+            <label className="field-label">{'Routine name'}</label>
+            <input dir="auto" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={'Morning repo triage'} data-testid="routine-name-input" />
           </div>
           <div>
-            <label className="field-label">Assigned teammate</label>
+            <label className="field-label">{'Assigned teammate'}</label>
             <select className="select" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -211,12 +209,12 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
         </div>
 
         <div>
-          <label className="field-label">Prompt executed on each run</label>
-          <textarea className="textarea" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Inspect git status and summarize changed files and failing checks…" />
+          <label className="field-label">{'Prompt executed on each run'}</label>
+          <textarea dir="auto" className="textarea" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={'Inspect git status and summarize changed files and failing checks…'} />
         </div>
 
         <div>
-          <div className="field-label">Schedule presets</div>
+          <div className="field-label">{'Schedule presets'}</div>
           <div className="row-wrap">
             {CRON_PRESETS.map((p) => (
               <button key={p.cron} className={`pill-btn ${cron === p.cron ? 'active' : ''}`} onClick={() => setCron(p.cron)}>
@@ -228,12 +226,12 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
 
         <div className="form-grid">
           <div>
-            <label className="field-label">Cron expression (5-field)</label>
+            <label className="field-label">{'Cron expression (5-field)'}</label>
             <input className="input mono" value={cron} onChange={(e) => setCron(e.target.value)} data-testid="routine-cron-input" />
           </div>
           <div>
-            <label className="field-label">IANA timezone</label>
-            <input className="input" value={timezone} onChange={(e) => setTimezone(e.target.value)} list="tz-list" />
+            <label className="field-label">{'IANA timezone'}</label>
+            <input dir="auto" className="input" value={timezone} onChange={(e) => setTimezone(e.target.value)} list="tz-list" />
             <datalist id="tz-list">
               {zones.map((z) => (
                 <option key={z} value={z} />
@@ -261,26 +259,26 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
 
         <div className="form-grid">
           <div>
-            <label className="field-label">Missed-run policy (after sleep/offline)</label>
+            <label className="field-label">{'Missed-run policy (after sleep/offline)'}</label>
             <select className="select" value={missedPolicy} onChange={(e) => setMissedPolicy(e.target.value as 'skip' | 'catch_up_once')}>
-              <option value="skip">Skip missed runs (no surprise catch-up)</option>
-              <option value="catch_up_once">Catch up once when awake</option>
+              <option value="skip">{'Skip missed runs (no surprise catch-up)'}</option>
+              <option value="catch_up_once">{'Catch up once when awake'}</option>
             </select>
           </div>
           <div className="row" style={{ gap: 10 }}>
             <div className="grow">
-              <label className="field-label">Cooldown (min)</label>
-              <input className="input" type="number" min={0} value={cooldown} onChange={(e) => setCooldown(Number(e.target.value))} />
+              <label className="field-label">{'Cooldown (min)'}</label>
+              <input dir="auto" className="input" type="number" min={0} value={cooldown} onChange={(e) => setCooldown(Number(e.target.value))} />
             </div>
             <div className="grow">
-              <label className="field-label">Budget (min)</label>
-              <input className="input" type="number" min={1} value={maxRun} onChange={(e) => setMaxRun(Number(e.target.value))} />
+              <label className="field-label">{'Budget (min)'}</label>
+              <input dir="auto" className="input" type="number" min={1} value={maxRun} onChange={(e) => setMaxRun(Number(e.target.value))} />
             </div>
           </div>
         </div>
 
         <label className="check-row">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} data-testid="routine-enabled-checkbox" />
+          <input dir="auto" type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} data-testid="routine-enabled-checkbox" />
           Enable schedule now (explicit opt-in — runs create real Kimi tasks while host is awake)
         </label>
       </div>

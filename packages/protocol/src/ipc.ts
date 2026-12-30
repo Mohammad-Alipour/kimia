@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PluginIdSchema } from './plugins.js';
 import { AppIconModeSchema, partialPatchSchema } from './schemas.js';
 import {
   AgentRoleSchema,
@@ -42,6 +43,13 @@ export const IPC_CONTRACT = {
   updatesSnooze: { req: z.object({}).optional() },
   updatesCopyHomebrewCommand: { req: z.object({}).optional() },
   updatesDismissNotice: { req: z.object({}).optional() },
+
+  // Native macOS speech-to-text (dictation & voice mode)
+  trayStatus: { req: z.object({}).optional() },
+  voiceGetStatus: { req: z.object({ locale: z.string().max(32).optional() }).optional() },
+  voiceStart: { req: z.object({ mode: z.enum(['dictate', 'voice']), locale: z.string().max(32).optional() }) },
+  voiceStop: { req: z.object({}).optional() },
+  voiceCancel: { req: z.object({}).optional() },
 
   // Projects & repositories & git
   projectsList: { req: z.object({ includeArchived: z.boolean().optional() }).optional() },
@@ -130,6 +138,24 @@ export const IPC_CONTRACT = {
   mcpTest: { req: z.object({ mcpId: id }) },
   mcpSetEnabled: { req: z.object({ mcpId: id, enabled: z.boolean(), trustConfirmed: z.boolean().default(false) }) },
 
+  // Kimi Code plugins (official local Kimi server API; writes require explicit confirmation)
+  pluginsMarketplace: { req: z.object({ refresh: z.boolean().default(false) }).optional() },
+  pluginsInstalled: { req: z.object({}).optional() },
+  pluginGetInfo: { req: z.object({ id: PluginIdSchema }) },
+  pluginPreview: { req: z.object({ id: PluginIdSchema }) },
+  pluginInstall: {
+    req: z
+      .object({
+        source: z.string().min(1).max(2048).optional(),
+        marketplaceId: PluginIdSchema.optional(),
+        confirmed: z.literal(true),
+      })
+      .refine((v) => Boolean(v.source?.trim() || v.marketplaceId), { message: 'source or marketplaceId is required' }),
+  },
+  pluginSetEnabled: { req: z.object({ id: PluginIdSchema, enabled: z.boolean() }) },
+  pluginRemove: { req: z.object({ id: PluginIdSchema, confirmed: z.literal(true) }) },
+  pluginIcon: { req: z.object({ pluginId: z.string().min(1).max(120).optional(), iconUrl: z.string().max(2048).refine((u) => u.startsWith('https://'), 'iconUrl must be https').optional() }) },
+
   // Browser
   browserTabsList: { req: z.object({ projectId: optId }).optional() },
   browserTabOpen: { req: z.object({ projectId: id, url: z.string().default('about:blank'), profileId: z.string().optional(), activate: z.boolean().default(true) }) },
@@ -183,6 +209,7 @@ export const IPC_CONTRACT = {
   appRestoreBackup: { req: z.object({ backupPath: z.string().min(1), confirmed: z.literal(true) }) },
   appRevealPath: { req: z.object({ path: z.string().min(1) }) },
   attachmentsImportPaths: { req: z.object({ projectId: id, conversationId: optId, paths: z.array(z.string().min(1)).min(1).max(20) }) },
+  attachmentsImportData: { req: z.object({ projectId: id, conversationId: optId, name: z.string().min(1).max(120), dataBase64: z.string().min(1).max(20_000_000) }) },
   openExternalUrl: { req: z.object({ url: z.string().url().max(2048) }) },
 } as const satisfies Record<string, MethodSpec>;
 

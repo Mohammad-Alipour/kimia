@@ -47,6 +47,9 @@ mac:
         - arm64
   category: public.app-category.productivity
   icon: resources/icon.icns
+  extendInfo:
+    NSMicrophoneUsageDescription: Kimia uses the microphone for voice dictation and voice mode in the message composer.
+    NSSpeechRecognitionUsageDescription: Kimia uses on-device speech recognition to convert your speech to text in the message composer.
   hardenedRuntime: true
   gatekeeperAssess: false
   notarize: true

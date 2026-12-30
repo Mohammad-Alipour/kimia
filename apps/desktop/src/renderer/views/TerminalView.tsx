@@ -147,7 +147,7 @@ export function TerminalView(): React.ReactElement {
     <div className="center-pane" data-testid="terminal-view">
       <div className="view-header" style={{ paddingBottom: 10 }}>
         <div>
-          <strong style={{ fontSize: 16 }}>Integrated Terminal</strong>
+          <strong style={{ fontSize: 16 }}>{'Integrated Terminal'}</strong>
           <div className="small muted">Real zsh PTY in workspace scope — keystrokes go directly to your user shell (not model-controlled).</div>
         </div>
         <button className="btn btn-primary btn-sm" disabled={!projectId} onClick={() => void createTerm()} data-testid="new-terminal-btn">
@@ -162,7 +162,7 @@ export function TerminalView(): React.ReactElement {
               <TerminalSquare size={12} />
               <span>{t.title}</span>
               {t.exited && <Badge tone="muted">exit {t.exitCode}</Badge>}
-              <button className="icon-btn" style={{ width: 18, height: 18 }} onClick={(e) => { e.stopPropagation(); void closeTerm(t.id); }} aria-label="Close terminal">
+              <button className="icon-btn" style={{ width: 18, height: 18 }} onClick={(e) => { e.stopPropagation(); void closeTerm(t.id); }} aria-label={'Close terminal'}>
                 <Trash2 size={11} />
               </button>
             </div>
@@ -175,7 +175,7 @@ export function TerminalView(): React.ReactElement {
         {terms.length === 0 ? (
           <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <EmptyState
-              title="Open a workspace-scoped shell"
+              title={'Open a workspace-scoped shell'}
               body="Commands run with your macOS user permissions inside the project folder. Kimi built-in Bash commands execute through its own runtime with Always Ask permission prompts."
               action={
                 <button className="btn btn-primary" disabled={!projectId} onClick={() => void createTerm()}>

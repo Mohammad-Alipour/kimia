@@ -8,6 +8,8 @@ import { canonicalExisting } from '@kimi-bot/tools';
 import type { BrowserWorkspace } from './browser.js';
 import type { DockIconController } from './app-icon.js';
 import type { AppUpdateManager } from './updater.js';
+import type { KimiPluginManager } from './kimi-plugins.js';
+import type { VoiceDictationManager } from './voice-dictation.js';
 
 export interface MainContext {
   win: BrowserWindow;
@@ -15,7 +17,12 @@ export interface MainContext {
   browser: BrowserWorkspace;
   iconCtl: DockIconController;
   updater: AppUpdateManager;
+  plugins: KimiPluginManager;
+  voice: VoiceDictationManager;
   onRequestQuitMode: (mode: 'background' | 'quit_stop' | 'cancel') => void;
+  onSettingsApplied?: (s: ReturnType<Orchestrator['settingsGet']>) => void;
+  getTrayStatus?: () => { visible: boolean; itemLabels: string[] };
+  refreshMenu?: (lang: string) => void;
 }
 
 export function registerIpcHandlers(ctx: MainContext): void {
@@ -67,6 +74,19 @@ async function dispatch(
 ): Promise<unknown> {
   const { win } = ctx;
   switch (channel) {
+    case 'trayStatus':
+      return ctx.getTrayStatus ? ctx.getTrayStatus() : { visible: false, itemLabels: [] };
+    case 'voiceGetStatus':
+      return ctx.voice.getStatus(p.locale ? String(p.locale) : undefined);
+    case 'voiceStart':
+      return ctx.voice.start(p.mode as 'dictate' | 'voice', p.locale ? String(p.locale) : undefined);
+    case 'voiceStop':
+      await ctx.voice.stop();
+      return { ok: true };
+    case 'voiceCancel':
+      await ctx.voice.cancel();
+      return { ok: true };
+
     // Engine & settings
     case 'engineGetStatus':
       return orch.engineGetStatus();
@@ -98,6 +118,7 @@ async function dispatch(
       if ('autoCheckUpdates' in patchObj || 'autoDownloadUpdates' in patchObj || 'betaUpdates' in patchObj) {
         ctx.updater.applySettings(updated);
       }
+      ctx.onSettingsApplied?.(updated);
       return updated;
     }
     case 'appIconSet': {
@@ -318,6 +339,25 @@ async function dispatch(
     case 'mcpSetEnabled':
       return orch.mcpSetEnabled(p as never);
 
+    case 'pluginsMarketplace':
+      return ctx.plugins.listMarketplace(Boolean(p.refresh));
+    case 'pluginsInstalled':
+      return ctx.plugins.listInstalled();
+    case 'pluginGetInfo':
+      return ctx.plugins.getInfo(String(p.id));
+    case 'pluginPreview':
+      return ctx.plugins.preview(String(p.id));
+    case 'pluginInstall':
+      return ctx.plugins.install({ source: p.source as string | undefined, marketplaceId: p.marketplaceId as string | undefined });
+    case 'pluginSetEnabled':
+      await ctx.plugins.setEnabled(String(p.id), Boolean(p.enabled));
+      return { ok: true };
+    case 'pluginRemove':
+      await ctx.plugins.remove(String(p.id));
+      return { ok: true };
+    case 'pluginIcon':
+      return ctx.plugins.getIcon({ pluginId: p.pluginId as string | undefined, iconUrl: p.iconUrl as string | undefined });
+
     // Browser
     case 'browserTabsList':
       return browser.browserTabsList(p as never);
@@ -437,6 +477,8 @@ async function dispatch(
       }, 800);
       return res;
     }
+    case 'attachmentsImportData':
+      return orch.importAttachmentData(p as never);
     case 'attachmentsImportPaths': {
       return orch.importAttachments({ projectId: String(p.projectId), conversationId: p.conversationId as string | undefined, paths: p.paths as string[] });
     }

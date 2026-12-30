@@ -1,84 +1,61 @@
-# Settings Reference
-
 Language: **English** · [فارسی](fa/settings.md) · Back to [README](../../README.md)
 
-Open **Settings** via `⌘,`, the account menu → **Settings**, or native menu **Kimia → Settings…**. All settings are stored app-locally in the SQLite `app_settings` table and validated by Zod (`AppSettingsSchema`) at the IPC boundary. Global Kimi CLI configuration (`~/.kimi-code/config.toml`) is never modified.
+# Kimia Settings Reference (0.4.0)
 
-## Engine tab
+Open Settings with `⌘,` (`Cmd+,`), **Account menu (bottom-left avatar) → Settings…**, or native macOS menu **Kimia → Settings…**. Settings navigation appears **inside the main left sidebar** (no second sidebar and no modal) with a search box and **Back to chat**. All settings are stored locally in SQLite (`app_settings`) and validated by Zod on IPC. Kimia never modifies your global `~/.kimi-code/config.toml`.
 
-- **Kimi Code CLI Engine** card:
-  - Shows detected binary path, version, architecture, protocol version, auth state and detail, and negotiated available models.
-  - **Sign in with official Kimi** opens the official `kimi login` device-code flow inside a PTY view and refreshes auth state.
-  - **Re-probe engine** re-runs discovery and handshake checks; **Choose binary…** picks an explicit `kimi` executable via a native file dialog; **Apply path** applies a typed path override; **Auto-detect** clears `enginePathOverride` (`null`).
-  - **Official install guide** opens `https://moonshotai.github.io/kimi-code/en/guides/getting-started` in your browser.
-- **Official installation** card: displays the official install command (`curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash`) for manual copy; Kimia never runs it silently.
-- **Execution defaults (app-local):**
-  - `defaultModel` / `defaultThinking` — optional session defaults from the models/thinking options negotiated with the CLI (empty = CLI session default).
-  - `concurrencyLimit` — parallel root agent runs (UI offers 1–4; default `2`).
-  - `defaultPermissionMode` — `Default (Always Ask)` (`default`) or `Plan (read-only)` (`plan`). No auto/YOLO option exists.
+**UI language policy:** Kimia's interface is **English-only**. There is no `Language` section and no language dropdown. Earlier preview builds that saved `settings.language: 'fa'` are migrated to `'en'` automatically on read/update, and your macOS system language never changes the UI language. Multilingual **content** (Persian, Arabic, English, mixed scripts) is fully supported in chats, Markdown and memory.
 
-## General tab
+## 1. General
 
-### Appearance → Interface theme
-- `Interface theme`: `System` (follows macOS light/dark), `Dark` (pure-black dark theme) or `Light`. Persisted in `theme` (`dark` by default).
-- `Reduced motion`: toggles CSS reduced-motion behavior (`reducedMotion`).
+- **Appearance & theme quick controls:** interface theme (`System`, `Dark` — pure `#000000` canvas, or `Light`) and reduced motion.
+- **Background execution & lifecycle:**
+  - **Show Kimia in menu bar (`trayEnabled`):** toggles the independent Electron `Tray` status icon in the macOS menu bar.
+  - **Keep running in menu bar when window closes / background mode (`backgroundModeEnabled`):** closing the window (`×` or `⌘W`) hides it without stopping running agent turns while the Mac is awake; Dock click or Tray **Open Kimia** restores the same window. When both Tray and background mode are off, closing all windows follows the quit confirmation flow.
+  - **Launch at login (`launchAtLogin`):** uses macOS Login Items (`app.setLoginItemSettings`); reversible from the switch or macOS System Settings.
+  - **Notifications:** `Notify on permission / approval needed` and `Notify when delegated task is ready for review` control native macOS notifications (system notifications always use English titles; your prompt and task text are shown unchanged in the body).
+- **Composer:** `Send with ⌘+Enter` preference (when on, `⌘+Enter` sends and `Enter` inserts a newline; otherwise `Enter` sends and `Shift+Enter` inserts a newline).
+- **Local data & backups:** displays your local SQLite data directory and creates/restores **SQLite backups** with dry-run restore verification before restart. Diagnostic exports exclude prompt bodies and secrets.
 
-### Appearance → App Icon
-Located inside the **Appearance** card, below Interface theme:
+## 2. Appearance
 
-- **Dark** (default): uses the black rounded-square robot icon (`kimia-icon-dark` design).
-- **Light**: uses the white rounded-square robot icon (`kimia-icon-light` design).
-- **System**: uses Dark icon when macOS appearance is dark and Light icon when macOS appearance is light; updates live when macOS appearance changes.
+- **Interface theme:** `System` (follows macOS appearance dynamically), `Dark` (pure `#000000` background) or `Light` (`#ffffff` background with accessible dark text).
+- **App Icon (Dock icon):** independent **Dark / Light / System** icon selection for the macOS Dock (`app.dock.setIcon`), separate from interface theme and restored on launch. Note that Finder and Launchpad can cache the bundle's default icon until macOS refreshes icon caches.
+- **Reduced motion:** disables menu, panel and sidebar transitions/animations in addition to macOS Reduce Motion preference.
+- **Sidebar width:** persisted from sidebar drag-resize; full collapse (header button or `⌘B`) always restores this previous width.
 
-Behavior and guarantees:
-- Stored in local setting `appIcon` (`dark` | `light` | `system`, default `dark`). Restored automatically on next app launch before/while main UI loads.
-- **Independent of UI theme:** choosing Light Dock icon while keeping Dark UI (or vice versa) works and is tested.
-- Applies to the running app's **Dock icon immediately** via Electron `app.dock.setIcon` with bundled PNG resources — it never modifies `Info.plist`, `.icns` files or any file inside the app bundle.
-- Input validation: renderer can only send the enum values `dark`, `light` or `system`. Paths like `/tmp/x.icns` are rejected by Zod schema (`INVALID_PAYLOAD`) and main-process enum guard (`INVALID_APP_ICON`).
-- **macOS Finder / Launchpad limitation:** macOS caches bundle icons for `.app` packages and Dock tiles for pinned launchers. The in-app Dock icon changes immediately while running; Finder's icon for `Kimia.app` or Launchpad may continue showing the default **Dark** bundle icon until macOS refreshes its icon cache (or reinstall/restart Finder/Dock). Kimia intentionally does not fight this OS behavior by rewriting the bundle.
+## 3. Providers
 
-### Background execution & lifecycle
-- `Keep running in menu bar when window closes` (`backgroundModeEnabled`): closing the window hides it and keeps Kimia in the macOS menu bar tray. Agent work continues **only while your Mac is awake**. Quitting from tray asks before stopping active runs.
-- `Launch at login` (`launchAtLogin`): toggles macOS Login Items (`app.setLoginItemSettings({ openAtLogin })`), reversible from System Settings too.
+- **Kimi Code CLI Engine status:** binary path, detected version, CPU architecture, negotiated ACP capabilities, authentication state and negotiated models/thinking levels. Uses official `kimi --version` / ACP negotiation (no hardcoded model IDs).
+- **Engine controls:** `Sign in with official Kimi` (official `kimi login` flow inside an embedded terminal), `Re-probe engine`, `Choose binary…` (native file picker), manual path input, and `Auto-detect` (clears manual override).
+- **Official installation guide:** if `kimi` is not installed, shows the official Kimi CLI installer command for you to run or copy yourself — Kimia never silently downloads a CLI or copies credentials.
+- **Execution defaults (app-local):** default model / default thinking (or CLI session default), global concurrency limit (`1–4`), and default permission mode (only `Default (Always Ask)` and `Plan (read-only)`; `Auto`/`YOLO` are blocked by app policy).
 
-### Notifications
-- `Notify on permission / approval needed` (`notifyOnApproval`): native macOS notification when a user decision is needed (click brings you to Approvals).
-- `Notify when delegated task is ready for review` (`notifyOnTaskComplete`): native notification on task completion.
+## 4. Agents
 
-## Security tab
+- Overview of your agents/teams and scope defaults (delegation, browser scope, fan-out and depth limits) with links to per-agent management. Per-agent instructions, model preference, permission mode and tool allow-lists are edited from the agent's **Edit profile** modal and **Agent Profile → Overview** panel so global settings stay separate from agent-specific settings.
 
-- Shows `Execution mode: Trusted local (not an OS sandbox)` disclosure and permission policy badges (`Always Ask (mode default)`, `Plan mode allowed`, `Auto / YOLO blocked by app policy`).
-- Shows current **Emergency stop** status and active run count, plus **Resume workspace** button when Emergency Stop is active.
-- **Audit log:** last 100 action metadata rows (`actionClass`, target, outcome, time). Prompt bodies and secret values are not written into audit entries.
+## 5. Permissions
 
-## Data & Backup tab
+- **Always Ask enforcement & mode policy:** explains that non-read-only shell commands and file writes go through client/ACP permission gates; `Auto` and `YOLO` are blocked by app policy. Current per-conversation mode (`default` vs `plan`) is shown.
+- **Browser and Computer Use scopes:** per-agent capability switches (`allowBrowser`, `allowTerminal`, `allowComputerUse`) are off by default and managed on each agent; Computer Use additionally requires macOS Accessibility / Screen Recording permission via System Settings (never bypasses macOS TCC).
+- **Emergency Stop & Resume:** stops in-flight turns, queued/opening jobs, scoped MCP gateway tool calls and active Computer Use leases immediately, blocks new work until you explicitly click **Resume workspace**, and records an audit entry.
+- **Audit log:** records action metadata (action class, target, outcome, timestamps) — prompts and secrets are excluded.
 
-- Displays local data directory path (`appState.appDataDir`) with **Reveal in Finder**.
-- **Create SQLite backup** runs an online SQLite backup (`backup()` API) to a `.sqlite` file and refreshes the backups list.
-- **Export sanitized diagnostics** creates a `.tar.gz` bundle in the data folder with logs/config metadata stripped of secrets and opens its containing folder.
-- **Backups & restore:** each listed backup offers **Dry-run & restore…** which runs `appDryRunRestore` integrity/schema checks and shows a report modal before enabling **Restore & restart app** (which restores the database file and relaunches Electron after ~800 ms).
+## 6. Memory
 
-## Interface language
+- Embedded project memory browser (also available as a standalone page via the account menu) showing scoped project/agent/user memory, FTS search and candidate confirmations. The dedicated **Memory** page and an agent's **Agent Profile → Memory** tab remain separate from app-wide settings.
 
-- **Settings → General → Appearance → Language** (`data-testid="language-select"`): **English** (default) or **فارسی (Persian)**. Switching to Persian sets `dir="rtl"` and `lang="fa"` on `<html>` and translates settings navigation/headings, Appearance, General, About, Updates card and update actions; switching back restores `dir="ltr"`. Code blocks, monospace paths and version numbers stay LTR (`dir="ltr"` CSS rule on `.mono` / `.pre-box`) in RTL mode.
+## 7. Plugins
 
-## About tab (and Settings → About / Updates)
+- Plugin and tool overview (counts of enabled/visible plugins, skills and MCP servers) and a shortcut to the full **Plugins** page (`Discover`, `Installed`, `Skills`, `MCP Servers`). Plugin install/remove/enable/disable itself is performed in the dedicated Plugins page; see [Plugins, Skills & MCP](plugins-skills-mcp.md).
 
-- **Brand card:** Kimia logo, name and version (`Kimia 0.3.0`), tagline `Your personal AI workspace · Powered by Kimi Code`, non-affiliation notice, database schema version and third-party notices (Electron, ACP SDK Apache-2.0, semver, yauzl — `electron-updater` removed).
-- **Updates card (`data-testid="updates-card"`):**
-  - Badges: CPU architecture (`arm64` or `x64`) and install mode (`Guided in-app install` / `Homebrew-managed` / manual DMG).
-  - **Current Version**, **Last checked** timestamp, and **Update Channel** selector (`Stable` / `Beta` — `betaUpdates`).
-  - Toggles:
-    - `Automatically Check for Updates (after launch and every 4 hours)` (`autoCheckUpdates`, default `true`)
-    - `Automatically Download Updates` (`autoDownloadUpdates`, default `false`; install and restart always still require user confirmation)
-  - Status banner with real state (`idle`, `checking`, `available`, `downloading` with real percentage and transferred bytes, `preparing` for ZIP extraction/validation, `downloaded`, `installing`, `not-available`, or `error` with a friendly non-leaky reason) and transient retry counter during automatic socket retries.
-  - When a version is available: new version, publish date, download size and plain-text Release Notes (scripts/HTML stripped and React-escaped).
-  - Postpone notice banner (`postInstallNotice`) after guided install or rollback with a working **Dismiss** button (`updatesDismissNotice`).
-  - Real action buttons (shown only when applicable — never decorative):
-    - **Check for Updates** (`updates-check-btn`) and **Download from GitHub Releases** (opens official Releases page in browser).
-    - **Download Update** (`updates-download-btn`) when a newer signed version is found (disabled/replaced while downloading).
-    - **Cancel** (`updates-cancel-btn`) during active download and **Retry** (`updates-retry-btn`) after error/cancel.
-    - **Later** (`updates-later-btn` / `updatesSnooze`) to snooze the offered version (also hides sidebar update pill for that version).
-    - **Install Update** (`updates-install-btn`) **only when `canGuidedInstall === true`** (packaged macOS non-Homebrew install with a verified staged bundle). Refuses with visible feedback if turns/jobs/approvals/CU leases are active.
-    - **Homebrew-managed panel** (`homebrew-update-panel`) on Homebrew installs: explains internal replacement is disabled and provides **Copy brew upgrade command** (`updates-copy-brew-btn`) writing `brew upgrade --cask mohammad-alipour/tap/kimia` to the real system clipboard plus a confirmation toast.
-- Also accessible from native menu **Kimia → Check for Updates…**, account menu **Check for Updates** and the sidebar update pill (with **Later** dismissal and **Cancel** where applicable). Full security and install details: [Release & Update guide](release-update.md).
+## 8. Updates
+
+- Shows current version, CPU architecture (`arm64` / `x64`), install mode badge (**Guided install**, **Homebrew-managed**, or **Manual DMG install**), and last checked time.
+- Preferences: **Automatically Check for Updates** (12s after launch, then every 4 hours), **Automatically Download Updates** (enabled and operational only for packaged non-Homebrew builds where guided install can actually run — disabled with explanation otherwise; install/restart always require explicit confirmation), and **Update Channel** (`Stable` / `Beta` — beta channel includes pre-releases).
+- Actions and states: **Check for Updates**, **Download Update** (packaged guided builds only), **Later** (snoozes sidebar banner for that version while keeping Settings info), **Cancel** during download, **Retry** after failure, **Install Update** when verified & staged, and **Download from GitHub Releases** (opens the official GitHub Releases page). See [Release & Update guide](release-update.md).
+
+## 9. About
+
+- Kimia logo, version and schema version, tagline, unofficial/independence notice (not affiliated with Moonshot AI, xAI, Cursor or OpenBot), third-party license notices and a **Keyboard shortcuts** reference table (with working shortcuts).

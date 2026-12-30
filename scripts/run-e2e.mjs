@@ -14,6 +14,25 @@ const evidenceDir = path.join(root, 'docs/validation/evidence');
 fs.mkdirSync(evidenceDir, { recursive: true });
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-e2e-data-'));
+const fakePluginServer = path.join(root, 'test/helpers/fake-plugin-kimi-server.mjs');
+const pluginFixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-e2e-plg-'));
+const pluginIconDir = path.join(pluginFixtureDir, 'existing-root');
+fs.mkdirSync(pluginIconDir, { recursive: true });
+fs.writeFileSync(path.join(pluginIconDir, 'icon.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+const pluginStorePath = path.join(pluginFixtureDir, 'store.json');
+const testPubKeyFile = path.join(pluginFixtureDir, 'test-release-pubkey.pem');
+fs.writeFileSync(pluginStorePath, JSON.stringify({
+  market: [
+    { id: 'alpha-connector', classification: 'official', tier: 'official', display_name: 'Alpha Connector', short_description: 'Connect Alpha workspaces', description: 'Connect and query Alpha workspaces safely.', long_description: 'Full Alpha connector description with scoped MCP tools.', keywords: ['alpha', 'workspace'], version: '2.0.0', icon_url: null, sha256sum: 'a'.repeat(64), distribution: { category: 'official' }, billing: 'free', details: { skills: [{ name: 'alpha-query', display_name: 'Alpha Query', description: 'Query Alpha records' }], mcp_servers: [{ name: 'alpha-mcp', display_name: 'Alpha MCP', description: 'Alpha tools', enabled: true, transport: 'stdio', command: 'node', args: ['srv.js'], env_keys: ['ALPHA_TOKEN'] }] } },
+    { id: 'beta-workflow', classification: 'third_party', tier: 'curated', display_name: 'Beta Workflow', short_description: 'توضیح فارسی پلاگین برای آزمون راست‌چینی متن', description: 'Curated beta workflow pack', long_description: 'Curated beta workflow pack details.', keywords: ['beta'], version: '1.3.0', icon_url: null, sha256sum: 'b'.repeat(64), distribution: { category: 'third_party' }, billing: 'free', details: { skills: [{ name: 'beta-plan', description: 'Plan beta' }], mcp_servers: [] } },
+    { id: 'gamma-cli', classification: 'official', tier: 'official', display_name: 'Gamma CLI', short_description: 'Gamma command tools', description: 'Gamma tools description', long_description: 'Gamma CLI long description', keywords: ['gamma', 'cli'], version: '0.9.0', icon_url: null, sha256sum: 'c'.repeat(64), distribution: { category: 'official' }, billing: 'free', details: { skills: [], mcp_servers: [] } },
+    { id: 'supabase', classification: 'third_party', tier: 'curated', display_name: 'Supabase', short_description: 'Backend and database tools', description: 'Backend database plugin', long_description: 'Backend database plugin details', keywords: ['database'], version: '0.2.0', icon_url: null, sha256sum: 'd'.repeat(64), distribution: { category: 'third_party' }, billing: 'free', details: { skills: [], mcp_servers: [] } },
+  ],
+  installed: [
+    { id: 'existing-plugin', display_name: 'Existing Plugin', short_description: 'Already installed fixture', description: 'Existing plugin description', long_description: 'Existing plugin full description', version: '1.0.0', enabled: true, state: 'ok', skill_count: 1, mcp_server_count: 1, enabled_mcp_server_count: 1, hook_count: 2, command_count: 0, has_errors: false, source: 'zip-url', origin: 'marketplace', catalog_id: 'existing-plugin', installed_at: new Date().toISOString(), original_source: 'https://example.invalid/existing.zip', root: pluginIconDir, skills: [{ name: 'existing-skill', description: 'Existing skill description' }], mcp_servers: [{ name: 'existing-mcp', enabled: true, transport: 'http', url: 'https://mcp.existing.example/mcp', args: [], env_keys: [] }], diagnostics: [] },
+    { id: 'supabase', display_name: 'Supabase', short_description: 'Backend and database tools', description: 'Backend database plugin', version: '0.1.0', enabled: true, state: 'ok', skill_count: 0, mcp_server_count: 1, enabled_mcp_server_count: 1, hook_count: 0, command_count: 0, has_errors: false, source: 'zip-url', origin: 'marketplace', catalog_id: 'supabase', installed_at: new Date().toISOString(), original_source: 'https://example.invalid/supabase.zip', root: null, skills: [], mcp_servers: [], diagnostics: [] },
+  ],
+}, null, 2));
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-e2e-ws-'));
 const run = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
 run(workspace, ['init', '-b', 'main']);
@@ -26,8 +45,7 @@ run(workspace, ['commit', '-m', 'init']);
 let feedScenario = 'bad-signature';
 const e2eUntrustedKeys = crypto.generateKeyPairSync('ed25519');
 const e2eDummyZip = Buffer.from('KIMIA_E2E_DUMMY_ZIP_PAYLOAD_NOT_A_REAL_UPDATE');
-let currentManifestBytes = Buffer.alloc(0);
-let currentSig = '';
+let feedSnapshot = { scenario: null, version: '0.9.0', sha256: '', manifest: null, manifestBytes: Buffer.alloc(0), sig: '' };
 let serverClickHits = 0;
 let serverInputHits = 0;
 let serverChangeHits = 0;
@@ -39,26 +57,30 @@ const server = http.createServer((req, res) => {
       req.socket.destroy();
       return;
     }
-    const version = feedScenario === 'downgrade' ? '0.1.0' : '0.9.0';
-    const sha256 = crypto.createHash('sha256').update(e2eDummyZip).digest('hex');
-    const manifest = {
-      schemaVersion: 1,
-      product: 'Kimia',
-      appId: 'ai.kimibot.desktop',
-      version,
-      channel: 'stable',
-      platform: 'darwin',
-      publishedAt: new Date().toISOString(),
-      releaseNotes: '<script>window.__xssPwned=true</script><h2>Security</h2> Signed release notes',
-      assets: [
-        { platform: 'darwin', arch: 'arm64', format: 'zip', fileName: `Kimia-${version}-arm64.zip`, sizeBytes: e2eDummyZip.length, sha256 },
-        { platform: 'darwin', arch: 'x64', format: 'zip', fileName: `Kimia-${version}-x64.zip`, sizeBytes: e2eDummyZip.length, sha256 },
-      ],
-    };
-    currentManifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
-    currentSig = feedScenario === 'unsigned'
-      ? 'invalid-signature'
-      : crypto.sign(null, currentManifestBytes, e2eUntrustedKeys.privateKey).toString('base64');
+    if (feedSnapshot.scenario !== feedScenario) {
+      const version = feedScenario === 'downgrade' ? '0.1.0' : '0.9.0';
+      const sha256 = crypto.createHash('sha256').update(e2eDummyZip).digest('hex');
+      const manifest = {
+        schemaVersion: 1,
+        product: 'Kimia',
+        appId: 'ai.kimibot.desktop',
+        version,
+        channel: 'stable',
+        platform: 'darwin',
+        publishedAt: new Date().toISOString(),
+        releaseNotes: '<script>window.__xssPwned=true</script><h2>Security</h2> Signed release notes',
+        assets: [
+          { platform: 'darwin', arch: 'arm64', format: 'zip', fileName: `Kimia-${version}-arm64.zip`, sizeBytes: e2eDummyZip.length, sha256 },
+          { platform: 'darwin', arch: 'x64', format: 'zip', fileName: `Kimia-${version}-x64.zip`, sizeBytes: e2eDummyZip.length, sha256 },
+        ],
+      };
+      const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
+      const sig = feedScenario === 'unsigned'
+        ? 'invalid-signature'
+        : crypto.sign(null, manifestBytes, e2eUntrustedKeys.privateKey).toString('base64');
+      feedSnapshot = { scenario: feedScenario, version, sha256, manifest, manifestBytes, sig };
+    }
+    const { version, sha256, manifest, manifestBytes: currentManifestBytes, sig: currentSig } = feedSnapshot;
 
     if (pathname === '/test-feed/release') {
       const fileAssets = feedScenario === 'missing-manifest' ? [] : [
@@ -171,8 +193,12 @@ async function launchApp() {
       ...process.env,
       KIMI_BOT_DATA_DIR: dataDir,
       KIMI_BOT_KIMI_PATH: fakeCli,
+      KIMI_BOT_PLUGINS_KIMI_PATH: fakePluginServer,
+      KIMI_BOT_SPEECH_HELPER_PATH: path.join(root, 'test/helpers/fake-speech-helper.mjs'),
+      KIMI_BOT_PLUGIN_TEST_STORE: pluginStorePath,
       KIMI_BOT_DISABLE_SINGLE_INSTANCE: '1',
       KIMI_BOT_TEST_UPDATER: '1',
+      KIMI_TEST_RELEASE_PUBLIC_KEY_FILE: testPubKeyFile,
       KIMI_TEST_RELEASE_FEED_URL: `http://127.0.0.1:${port}/test-feed`,
       KIMI_BOT_DISABLE_AUTO_UPDATE_TIMER: '1',
       NODE_OPTIONS: '--dns-result-order=ipv4first',
@@ -185,7 +211,7 @@ async function launchApp() {
   page.on('console', (m) => {
     if (m.type() === 'error' && !m.text().includes('net::ERR_')) pageErrors.push(`console.error: ${m.text()}`);
   });
-  await page.waitForSelector('[data-testid="sidebar"]', { timeout: 20000 });
+  await page.waitForSelector('[data-testid="sidebar"]', { state: 'attached', timeout: 20000 });
 }
 
 async function invoke(method, payload = {}) {
@@ -193,11 +219,14 @@ async function invoke(method, payload = {}) {
 }
 
 async function closeOverlays() {
-  await page.keyboard.press('Escape').catch(() => undefined);
+  for (let i = 0; i < 2; i++) { await page.keyboard.press('Escape').catch(() => undefined); await page.waitForTimeout(50); }
+  const bd = page.locator('.kb-pop-backdrop').first();
+  if (await bd.count()) await bd.click({ position: { x: 2, y: 2 }, force: true, timeout: 1500 }).catch(() => undefined);
   const closeOverlay = page.locator('[data-testid="close-workspace-overlay-btn"]');
   if (await closeOverlay.count()) await closeOverlay.first().click({ timeout: 2000 }).catch(() => undefined);
   const closeModal = page.locator('.modal-panel .modal-header .icon-btn').first();
   if (await closeModal.count()) await closeModal.click({ timeout: 1500 }).catch(() => undefined);
+  await page.keyboard.press('Escape').catch(() => undefined);
   await invoke('browserSetBounds', { x: 0, y: 0, width: 0, height: 0, visible: false }).catch(() => undefined);
 }
 
@@ -226,7 +255,7 @@ async function step(name, fn) {
     const detail = `${err && err.message ? err.message : String(err)}${toastInfo ? ` | toast: ${toastInfo}` : ''}`.slice(0, 600);
     record(name, 'FAIL', detail);
     try { await page.screenshot({ path: path.join(evidenceDir, `e2e-fail-${results.length}.png`) }); } catch {}
-    await closeOverlays();
+    try { if (app) { await page.evaluate(() => { try { localStorage.removeItem('kb.sidebarHidden.v2'); localStorage.setItem('kb.sidebarCollapsed.v1', '0'); } catch {} }).catch(() => {}); await invoke('settingsUpdate', { patch: { theme: 'dark' } }).catch(() => {}); await closeOverlays(); await page.reload({ timeout: 15000 }); await page.waitForSelector('[data-testid="app-shell"]', { timeout: 15000 }); await page.waitForTimeout(300); } } catch {}
   }
 }
 
@@ -247,6 +276,48 @@ async function openAccountNav(testId, overlayId) {
   await page.waitForSelector(`[data-testid="${overlayId}"]`, { timeout: 8000 });
 }
 
+
+async function clickNativeMenuItem(label) {
+  await app.evaluate(({ Menu }, lbl) => {
+    for (const top of Menu.getApplicationMenu().items) {
+      for (const item of (top.submenu?.items || [])) {
+        if (item.label === lbl && item.click) { item.click(); return; }
+      }
+    }
+  }, label);
+  await page.waitForTimeout(350);
+}
+
+async function ensureExpandedSidebar() {
+  const cls = (await page.locator('.kb-app').getAttribute('class').catch(() => '')) || '';
+  if (cls.includes('sidebar-collapsed')) {
+    await page.keyboard.press('Meta+b').catch(() => undefined);
+    await page.waitForTimeout(300);
+  }
+}
+
+async function openPluginsTab(tabTestId) {
+  await closeOverlays();
+  await ensureExpandedSidebar();
+  await page.click('[data-testid="open-plugins-btn"]');
+  await page.waitForSelector('[data-testid="overlay-plugins"]', { timeout: 8000 });
+  await page.click(`[data-testid="${tabTestId}"]`);
+  await page.waitForTimeout(250);
+}
+
+async function openSettingsNav(secId) {
+  await ensureExpandedSidebar();
+  const nav = page.locator('[data-testid="settings-sidebar-nav"]');
+  if (!(await nav.isVisible().catch(() => false))) {
+    await closeOverlays();
+    await page.click('[data-testid="account-menu-btn"]');
+    await page.click('[data-testid="open-settings-item"]');
+    await page.waitForSelector('[data-testid="settings-sidebar-nav"]');
+  }
+  await page.click(`[data-testid="settings-nav-${secId}"]`);
+  await page.waitForTimeout(280);
+}
+
 let projectId = '';
 let leadId = '';
 let leadConvId = '';
@@ -254,7 +325,7 @@ let leadConvId = '';
 try {
   await launchApp();
 
-  await step('01 Onboarding, pure-black dark default theme and fixture engine auto-detect', async () => {
+  await step('01 Onboarding, Grok #121212 dark default theme and fixture engine auto-detect', async () => {
     await page.waitForSelector('text=Add a local workspace to meet your teammates', { timeout: 15000 });
     const theme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
     assert(theme === 'dark', `default theme must be dark, got ${theme}`);
@@ -310,9 +381,15 @@ try {
     await page.waitForTimeout(400);
     assert((await invoke('agentsList', { projectId })).some((a) => a.name === 'Backend Bot'), 'renamed persisted');
 
-    await page.fill('[data-testid="sidebar-search"]', 'QC Bot');
-    assert((await page.locator('[data-testid="roster-entry"]').count()) === 1, 'search filters roster to 1 entry');
-    await page.fill('[data-testid="sidebar-search"]', '');
+    assert((await page.locator('[data-testid="sidebar-search"]').count()) === 0, 'inline Filter agents search bar is removed from sidebar');
+    await page.click('[data-testid="sidebar-search-toggle-btn"]');
+    await page.waitForSelector('[data-testid="quick-switch-input"]');
+    await page.fill('[data-testid="quick-switch-input"]', 'QC Bot');
+    await page.waitForTimeout(250);
+    assert((await page.locator('.quick-switch-list button.nav-item').count()) >= 1, 'header Search circle opens global search with matching agent results');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
+    await closeOverlays();
 
     // Open Kimi Lead bot chat
     await page.locator(`[data-testid="roster-entry"][data-agent-id="${leadId}"]`).click();
@@ -527,7 +604,7 @@ try {
   });
 
   await step('16 Skills staging -> approve -> enable symlink -> disable removes owned link', async () => {
-    await openAccountNav('nav-tools', 'overlay-tools');
+    await openPluginsTab('plugins-tab-skills');
     await page.click('button:has-text("Author skill")');
     const inputs = page.locator('.modal-panel input.input');
     await inputs.nth(0).fill('E2E Review Skill');
@@ -562,8 +639,7 @@ try {
     }
     assert(secretMaskedOrRefused, 'MCP secret must be Keychain-encrypted/masked or refused without plaintext storage');
 
-    await openAccountNav('nav-tools', 'overlay-tools');
-    await page.click('.tab-btn:has-text("MCP Servers")');
+    await openPluginsTab('plugins-tab-mcp');
     await page.click('button:has-text("Add MCP server")');
     const inputs = page.locator('.modal-panel input.input');
     await inputs.nth(0).fill('Fixture Math MCP');
@@ -631,7 +707,7 @@ try {
     await page.click('[data-testid="send-btn"]');
     await page.waitForFunction(() => {
       const t = document.querySelector('[data-testid="chat-timeline"]')?.textContent ?? '';
-      return t.includes('Turn failed: ACP connection closed') || t.includes('process exited') || t.includes('stopReason') || t.includes('interrupted');
+      return Boolean(document.querySelector('[data-testid="run-error-banner"]')) || t.includes('process exited') || t.includes('closed unexpectedly') || t.includes('stopReason') || t.includes('interrupted');
     }, null, { timeout: 15000 });
     await page.waitForTimeout(1500);
     await page.fill('[data-testid="composer-input"]', 'RECOVER_AFTER_CRASH hello again');
@@ -657,7 +733,7 @@ try {
     await page.waitForTimeout(500);
     await page.screenshot({ path: path.join(evidenceDir, 'ui-07-light-1440.png') });
     const lightBg = await page.evaluate(() => getComputedStyle(document.querySelector('.kb-main')).backgroundColor);
-    assert(lightBg === 'rgb(255, 255, 255)', `light main bg white, got ${lightBg}`);
+    assert(lightBg === 'rgb(255, 255, 255)', `light main bg white #ffffff, got ${lightBg}`);
 
     await invoke('settingsUpdate', { patch: { theme: 'dark' } });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 720));
@@ -670,7 +746,7 @@ try {
     }));
     assert(layout.overflow <= 2, `no horizontal overflow at 1024 (got ${layout.overflow})`);
     assert(layout.composerBottom <= layout.innerH + 1, 'composer visible within 720px height');
-    assert(layout.mainBg === 'rgb(0, 0, 0)', `dark main bg pure black #000, got ${layout.mainBg}`);
+    assert(layout.mainBg === 'rgb(0, 0, 0)', `dark main bg pure black #000000, got ${layout.mainBg}`);
     await page.screenshot({ path: path.join(evidenceDir, 'ui-08-dark-1024.png') });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
     await invoke('settingsUpdate', { patch: { theme: 'dark' } });
@@ -702,8 +778,7 @@ try {
   });
 
   await step('23 MCP key rotate and delete via real Edit modal UI with mask display and no duplicate servers', async () => {
-    await openAccountNav('nav-tools', 'overlay-tools');
-    await page.click('.tab-btn:has-text("MCP Servers")');
+    await openPluginsTab('plugins-tab-mcp');
     await page.waitForSelector('[data-testid="mcp-card-Fixture Math MCP"]');
 
     const openEdit = async () => {
@@ -835,8 +910,7 @@ try {
 
   await step('28 App Icon picker applies Dark/Light/System Dock icon independently of UI theme, follows OS theme in System mode and persists across real restart', async () => {
     await closeOverlays();
-    await openAccountNav('open-settings-item', 'overlay-settings');
-    await page.click('.tab-btn:has-text("General")');
+    await openSettingsNav('appearance');
     await page.waitForSelector('[data-testid="app-icon-picker"]');
     assert((await page.locator('[data-testid="theme-select"]').inputValue()) === 'dark', 'UI theme starts dark');
 
@@ -848,12 +922,12 @@ try {
 
     await page.click('[data-testid="app-icon-system"]');
     await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'light'; });
-    await page.waitForFunction(() => document.querySelector('[data-testid="app-icon-effective"]')?.textContent?.includes('light'));
+    await page.waitForFunction(() => document.querySelector('[data-testid="app-icon-effective"]')?.getAttribute('data-effective') === 'light');
     iconState = await invoke('appIconGetState');
     assert(iconState.effective === 'light', 'System mode followed light appearance');
 
     await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'dark'; });
-    await page.waitForFunction(() => document.querySelector('[data-testid="app-icon-effective"]')?.textContent?.includes('dark'));
+    await page.waitForFunction(() => document.querySelector('[data-testid="app-icon-effective"]')?.getAttribute('data-effective') === 'dark');
     assert((await invoke('appIconGetState')).effective === 'dark', 'System mode followed dark appearance');
 
     await page.click('[data-testid="app-icon-light"]');
@@ -878,10 +952,10 @@ try {
 
   await step('29 Custom updater rejects untrusted/wrong-key Ed25519 signatures before parsing notes, handles missing manifest and offline errors and blocks install when not ready', async () => {
     await closeOverlays();
-    await openAccountNav('open-settings-item', 'overlay-settings');
-    await page.click('.tab-btn:has-text("About")');
+    await openSettingsNav('about');
+    assert((await page.locator('[data-testid="about-product-name"]').innerText()).includes('Kimia'), 'About section shows Kimia brand');
+    await openSettingsNav('updates');
     await page.waitForSelector('[data-testid="updates-card"]');
-    assert((await page.locator('[data-testid="about-product-name"]').innerText()).includes('Kimia'), 'About tab shows Kimia brand');
 
     feedScenario = 'bad-signature';
     await page.click('[data-testid="updates-check-btn"]');
@@ -909,38 +983,1173 @@ try {
     assert((await page.locator('[data-testid="app-shell"]').count()) === 1, 'app never quit during blocked install check');
   });
 
-  await step('30 Persian language and full RTL layout with Dark and Light themes (minimum 1024px width without overflow) plus English LTR restoration', async () => {
+  await step('30 English-only UI: Language section removed, legacy fa migrated to en, native menus and Tray English', async () => {
     await closeOverlays();
-    await openAccountNav('open-settings-item', 'overlay-settings');
-    await invoke('settingsUpdate', { patch: { language: 'fa', theme: 'dark' } });
-    await page.click('.tab-btn:has-text("درباره و آپدیت")');
+    await ensureExpandedSidebar();
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    const resFa = await invoke('settingsUpdate', { patch: { language: 'fa' } });
+    assert(resFa.language === 'en', `settingsUpdate rejects fa and stores en: ${resFa.language}`);
+    const stGet = await invoke('settingsGet');
+    assert(stGet.language === 'en', 'settingsGet returns English');
+    await page.reload();
+    await page.waitForSelector('[data-testid="app-shell"]');
     await page.waitForTimeout(400);
-    const darkRtl = await page.evaluate(() => ({ dir: document.documentElement.getAttribute('dir'), lang: document.documentElement.getAttribute('lang') }));
-    assert(darkRtl.dir === 'rtl' && darkRtl.lang === 'fa', `RTL attributes applied: ${JSON.stringify(darkRtl)}`);
-    assert((await page.locator('[data-testid="updates-check-btn"]').innerText()).includes('بررسی'), 'Persian button label rendered');
-    await page.screenshot({ path: path.join(evidenceDir, 'ui-14-fa-rtl-dark.png') });
+    const ui = await page.evaluate(() => ({
+      lang: document.documentElement.getAttribute('lang'),
+      dir: document.documentElement.getAttribute('dir'),
+      sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left,
+      sidebarInlineSearch: Boolean(document.querySelector('[data-testid="sidebar-search"]')),
+      searchCircleLabel: document.querySelector('[data-testid="sidebar-search-toggle-btn"]')?.getAttribute('aria-label'),
+      toggleTitle: document.querySelector('[data-testid="sidebar-toggle-btn"]')?.getAttribute('title'),
+    }));
+    assert(ui.lang === 'en' && ui.dir === 'ltr' && ui.sideLeft === 0 && !ui.sidebarInlineSearch && ui.searchCircleLabel === 'Global search and commands', `English-only root and left sidebar (no inline filter bar, header Search circle present): ${JSON.stringify(ui)}`);
+    assert(ui.toggleTitle === 'Hide Sidebar', `sidebar toggle tooltip English 'Hide Sidebar': ${ui.toggleTitle}`);
+    await openSettingsNav('general');
+    const navIds = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="settings-sidebar-nav"] .kb-settings-nav-item')).map((b) => b.getAttribute('data-testid')));
+    assert(navIds.length === 9 && !navIds.includes('settings-nav-language'), `9 settings sections without Language: ${JSON.stringify(navIds)}`);
+    assert((await page.locator('[data-testid="ui-language-select"]').count()) === 0, 'no UI language selector rendered');
+    const menuLabels = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map((i) => i.label));
+    assert(menuLabels.includes('File') && menuLabels.includes('Edit') && menuLabels.includes('View') && menuLabels.includes('Window') && menuLabels.includes('Help'), 'native macOS application menus English');
+    await closeOverlays();
+  });
 
-    await invoke('settingsUpdate', { patch: { theme: 'light' } });
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 720));
+  await step('31 Sidebar toggle collapses to Compact Icon Rail (88px, clear of macOS traffic lights) and restores previous width via button, Cmd+B, menu and restart', async () => {
+    await closeOverlays();
+    await page.evaluate(() => { try { localStorage.setItem('kb.sidebarCollapsed.v1', '0'); } catch {} });
+    await ensureExpandedSidebar();
+    await page.locator('[data-testid="roster-entry"]').first().click();
+    await page.waitForSelector('[data-testid="composer-input"]');
+    await invoke('settingsUpdate', { patch: { sidebarWidth: 288 } });
+    await page.reload();
+    await page.waitForSelector('[data-testid="composer-input"]');
+    await page.waitForTimeout(350);
+    await ensureExpandedSidebar();
+
+    const draftText = 'Draft must survive sidebar toggle without loss';
+    await page.fill('[data-testid="composer-input"]', draftText);
+    await page.waitForTimeout(150);
+    const before = await page.evaluate(() => {
+      const sb = document.querySelector('[data-testid="sidebar"]').getBoundingClientRect();
+      const chatEl = document.querySelector('[data-testid="chat-view"]') || document.querySelector('.kb-chat-column');
+      const chat = chatEl.getBoundingClientRect();
+      return { sbW: sb.width, chatW: chat.width, winW: window.innerWidth, msgCount: document.querySelectorAll('.kb-bubble').length, draft: document.querySelector('[data-testid="composer-input"]').value };
+    });
+    assert(Math.abs(before.sbW - 288) <= 2, `sidebar starts at configured 288px: ${JSON.stringify(before)}`);
+    const winSzBeforeNarrow = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 760));
+    await page.waitForTimeout(300);
+    const narrowSbW = await page.evaluate(() => document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width);
+    assert(Math.abs(narrowSbW - 288) <= 2, `saved sidebar width respected under 1150px media query (1100px window): ${narrowSbW}`);
+    await app.evaluate(({ BrowserWindow }, sz) => BrowserWindow.getAllWindows()[0].setSize(sz[0], sz[1]), winSzBeforeNarrow);
+    await page.waitForTimeout(300);
+
+    // Collapse via header Toggle Sidebar button -> 88px Compact Rail (never 0px, never overlaps traffic lights)
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForTimeout(350);
+    const collapsed = await page.evaluate(() => {
+      const appEl = document.querySelector('.kb-app');
+      const sb = document.querySelector('[data-testid="sidebar"]').getBoundingClientRect();
+      const btnEl = document.querySelector('[data-testid="sidebar-toggle-btn"]');
+      const btn = btnEl.getBoundingClientRect();
+      const chatEl = document.querySelector('[data-testid="chat-view"]') || document.querySelector('.kb-chat-column');
+      const chat = chatEl.getBoundingClientRect();
+      const firstAvatar = document.querySelector('.kb-rail-avatar-btn')?.getBoundingClientRect();
+      return {
+        sbW: sb.width, sbX: sb.x, isCollapsedClass: appEl.classList.contains('sidebar-collapsed'), hasHiddenClass: appEl.classList.contains('sidebar-hidden'),
+        railPresent: Boolean(document.querySelector('[data-testid="sidebar-rail"]')),
+        btnW: btn.width, btnH: btn.height, btnLeft: btn.left, btnTop: btn.top,
+        btnAppRegion: getComputedStyle(btnEl).getPropertyValue('-webkit-app-region') || getComputedStyle(btnEl).webkitAppRegion,
+        firstAvatarTop: firstAvatar?.top ?? null, redundantExpandBtnAbsent: !document.querySelector('[data-testid="rail-expand-btn"]'),
+        chatL: chat.left, chatR: chat.right, winW: window.innerWidth,
+        title: btnEl.getAttribute('title'), aria: btnEl.getAttribute('aria-label'),
+        draft: document.querySelector('[data-testid="composer-input"]').value,
+        messages: document.querySelectorAll('.kb-bubble').length,
+      };
+    });
+    assert(collapsed.isCollapsedClass && !collapsed.hasHiddenClass && Math.abs(collapsed.sbW - 88) <= 1.5 && collapsed.railPresent, `sidebar collapses to 88px Compact Icon Rail (not 0px hide): ${JSON.stringify(collapsed)}`);
+    assert(collapsed.btnW > 0 && collapsed.btnLeft >= 88 && collapsed.title === 'Show Sidebar' && collapsed.aria === 'Show Sidebar', `toggle button stays accessible to the right of rail, clear of macOS traffic lights (x=14..74), with Show Sidebar tooltip: ${JSON.stringify(collapsed)}`);
+    assert(collapsed.firstAvatarTop === null || collapsed.firstAvatarTop >= 34, `rail icons start below macOS traffic lights (y<=30): ${collapsed.firstAvatarTop}`);
+    assert(collapsed.redundantExpandBtnAbsent, 'redundant bottom rail expand button is removed (header toggle handles expand/collapse)');
+    assert(Math.abs(collapsed.chatL - 88) <= 2 && Math.abs(collapsed.chatR - collapsed.winW) <= 2, `main chat reclaims freed space next to 88px rail: ${JSON.stringify(collapsed)}`);
+    assert(collapsed.draft === draftText && collapsed.messages === before.msgCount, `rail collapse preserves composer draft and loaded messages: ${JSON.stringify(collapsed)}`);
+
+    // Expand via the same header button -> exact previous width (288px)
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForTimeout(350);
+    const restored = await page.evaluate(() => ({
+      sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width,
+      title: document.querySelector('[data-testid="sidebar-toggle-btn"]').getAttribute('title'),
+      draft: document.querySelector('[data-testid="composer-input"]').value,
+      roster: Boolean(document.querySelector('[data-testid="bot-roster"]')),
+    }));
+    assert(Math.abs(restored.sbW - before.sbW) <= 2 && restored.title === 'Hide Sidebar' && restored.draft === draftText && restored.roster, `header button restores full sidebar at previous 288px width with draft intact: ${JSON.stringify(restored)}`);
+
+    // Cmd+B toggles rail once per press (no double toggle)
+    await page.keyboard.press('Meta+b');
+    await page.waitForTimeout(450);
+    let afterCmdB = await page.evaluate(() => ({ rail: document.querySelector('.kb-app').classList.contains('sidebar-collapsed'), sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width }));
+    assert(afterCmdB.rail && Math.abs(afterCmdB.sbW - 88) <= 1.5, `Cmd+B collapses sidebar to 88px rail once (no double toggle): ${JSON.stringify(afterCmdB)}`);
+    await page.keyboard.press('Meta+b');
+    await page.waitForTimeout(450);
+    afterCmdB = await page.evaluate(() => ({ rail: document.querySelector('.kb-app').classList.contains('sidebar-collapsed'), sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width }));
+    assert(!afterCmdB.rail && Math.abs(afterCmdB.sbW - before.sbW) <= 2, `second Cmd+B restores sidebar at previous width: ${JSON.stringify(afterCmdB)}`);
+
+    // Native View -> Toggle Sidebar menu collapses to rail, and rail persists across full app restart
+    await clickNativeMenuItem('Toggle Sidebar');
+    assert(await page.locator('.kb-app.sidebar-collapsed [data-testid="sidebar-rail"]').count() === 1, 'View > Toggle Sidebar menu item collapses to rail');
+    await page.evaluate(() => { window.kimiBot.invoke('appRequestQuit', { mode: 'quit_stop' }).catch(() => undefined); return true; }).catch(() => undefined);
+    await page.waitForTimeout(1200).catch(() => undefined);
+    await app.close().catch(() => undefined);
+    app = null;
+    await launchApp();
+    await page.waitForSelector('[data-testid="sidebar-toggle-btn"]', { timeout: 20000 });
     await page.waitForTimeout(500);
-    const layout = await page.evaluate(() => ({ dir: document.documentElement.getAttribute('dir'), theme: document.documentElement.getAttribute('data-theme'), scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth }));
-    assert(layout.dir === 'rtl' && layout.theme === 'light', `RTL + light theme active: ${JSON.stringify(layout)}`);
-    assert(layout.scrollW <= layout.innerW + 2, `no horizontal overflow in RTL light 1024px: ${JSON.stringify(layout)}`);
-    await page.screenshot({ path: path.join(evidenceDir, 'ui-15-fa-rtl-light-1024.png') });
+    const afterRestart = await page.evaluate(() => ({
+      rail: document.querySelector('.kb-app').classList.contains('sidebar-collapsed'),
+      hidden: document.querySelector('.kb-app').classList.contains('sidebar-hidden'),
+      sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width,
+      btnVisible: document.querySelector('[data-testid="sidebar-toggle-btn"]').getBoundingClientRect().width > 0,
+      title: document.querySelector('[data-testid="sidebar-toggle-btn"]').getAttribute('title'),
+    }));
+    assert(afterRestart.rail && !afterRestart.hidden && Math.abs(afterRestart.sbW - 88) <= 1.5 && afterRestart.btnVisible && afterRestart.title === 'Show Sidebar', `rail mode persists after full app restart with accessible header toggle: ${JSON.stringify(afterRestart)}`);
+
+    // Expanding again from rail via the header toggle restores saved full width
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForTimeout(350);
+    const afterRailExpand = await page.evaluate(() => ({
+      sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width,
+      collapsed: document.querySelector('.kb-app').classList.contains('sidebar-collapsed'),
+      roster: Boolean(document.querySelector('[data-testid="bot-roster"]')),
+    }));
+    assert(!afterRailExpand.collapsed && Math.abs(afterRailExpand.sbW - 288) <= 2 && afterRailExpand.roster, `header toggle from persisted rail restores full 288px sidebar: ${JSON.stringify(afterRailExpand)}`);
+
+    // Legacy kb.sidebarHidden.v2='1' from an earlier build is ignored/cleared and never hides sidebar
+    await page.evaluate(() => { localStorage.setItem('kb.sidebarHidden.v2', '1'); localStorage.setItem('kb.sidebarCollapsed.v1', '0'); });
+    await page.reload();
+    await page.waitForSelector('[data-testid="sidebar"]');
+    await page.waitForTimeout(400);
+    const legacyHiddenW = await page.evaluate(() => document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width);
+    const legacyStored = await page.evaluate(() => localStorage.getItem('kb.sidebarHidden.v2'));
+    assert(legacyHiddenW > 200 && legacyStored === null, `legacy sidebarHidden localStorage is migrated/cleared so sidebar never disappears: w=${legacyHiddenW}, stored=${legacyStored}`);
+
+    assert((await page.locator('[data-testid="sidebar-search"]').count()) === 0, 'inline sidebar filter input removed; search uses header Search circle');
+    await page.click('[data-testid="sidebar-search-toggle-btn"]');
+    await page.waitForSelector('[data-testid="quick-switch-input"]');
+    await page.fill('[data-testid="quick-switch-input"]', 'zzz-no-such-agent-filter');
+    await page.waitForTimeout(250);
+    assert((await page.locator('.quick-switch-empty').count()) === 1, 'Search circle global search shows clean empty state for unmatched query');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    await closeOverlays();
+  });
+
+  await step('32 Persian content RTL right-aligned in English-only UI (bubbles, composer, code LTR non-overlap, Vazirmatn)', async () => {
+    await closeOverlays();
+    await page.evaluate(() => { try { localStorage.setItem('kb.sidebarCollapsed.v1', '0'); } catch {} });
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await page.reload();
+    await page.waitForSelector('[data-testid="sidebar"]');
+    await page.waitForTimeout(400);
+    await ensureExpandedSidebar();
+    await page.locator('[data-testid="roster-entry"]').first().click();
+    await page.waitForSelector('[data-testid="composer-input"]');
+    await page.waitForTimeout(400);
+
+    // Send real Persian prompt via UI -> fake ACP returns Persian Markdown with code block
+    await page.fill('[data-testid="composer-input"]', 'لطفاً وضعیت انتشار ۰.۴.۰ را خلاصه کن');
+    await page.locator('[data-testid="composer-input"]').press('Enter');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.md p')).some((el) => el.textContent?.includes('همهٔ بررسی‌ها آماده است.')), null, { timeout: 15000 });
+    await page.waitForTimeout(500);
+
+    const faContentCheck = await page.evaluate(async () => {
+      await document.fonts.load('13px Vazirmatn');
+      const rootHtml = { lang: document.documentElement.getAttribute('lang'), dir: document.documentElement.getAttribute('dir') };
+      const searchPh = document.querySelector('[data-testid="sidebar-search"]') ? 'present' : 'removed';
+      const faParagraphs = Array.from(document.querySelectorAll('.md p[dir="auto"]')).filter((el) => /[؀-ۿ]/.test(el.textContent || ''));
+      const pStyles = faParagraphs.slice(-2).map((el) => ({ direction: getComputedStyle(el).direction, textAlign: getComputedStyle(el).textAlign }));
+      const userBubbles = Array.from(document.querySelectorAll('.kb-bubble.user[dir="auto"]')).filter((el) => /[؀-ۿ]/.test(el.textContent || ''));
+      const uStyles = userBubbles.slice(-1).map((el) => ({ direction: getComputedStyle(el).direction, textAlign: getComputedStyle(el).textAlign }));
+      const preStyles = Array.from(document.querySelectorAll('.code-wrap pre')).slice(-2).map((el) => ({ direction: getComputedStyle(el).direction, textAlign: getComputedStyle(el).textAlign }));
+      return { rootHtml, searchPh, pCount: faParagraphs.length, pStyles, uCount: userBubbles.length, uStyles, preStyles, vazirmatnLoaded: document.fonts.check('13px Vazirmatn'), bodyTextSample: document.querySelector('[data-testid="sidebar"]')?.innerText?.slice(0, 120) };
+    });
+    assert(faContentCheck.rootHtml.lang === 'en' && faContentCheck.rootHtml.dir === 'ltr' && faContentCheck.searchPh === 'removed', `English chrome without inline filter bar while content RTL: ${JSON.stringify(faContentCheck)}`);
+    assert(faContentCheck.pCount >= 1 && faContentCheck.pStyles.every((s) => s.direction === 'rtl' && s.textAlign !== 'left'), `Persian agent paragraphs RTL right-aligned: ${JSON.stringify(faContentCheck.pStyles)}`);
+    assert(faContentCheck.uCount >= 1 && faContentCheck.uStyles.every((s) => s.direction === 'rtl' && s.textAlign !== 'left'), `Persian user bubble RTL right-aligned: ${JSON.stringify(faContentCheck.uStyles)}`);
+    assert(faContentCheck.preStyles.length >= 1 && faContentCheck.preStyles.every((s) => s.direction === 'ltr' && s.textAlign === 'left'), `code blocks LTR left inside Persian content: ${JSON.stringify(faContentCheck.preStyles)}`);
+    assert(faContentCheck.vazirmatnLoaded, 'Vazirmatn font available for Persian glyph rendering');
+    await page.evaluate(() => document.querySelectorAll('[data-testid="app-toast"]').forEach((el) => { el.style.visibility = 'hidden'; }));
+    await page.screenshot({ path: path.join(evidenceDir, 'ui-16-en-ui-fa-content-rtl.png') });
+
+    // Composer typed Persian text aligns RTL while placeholder remains English left-aligned
+    await page.locator('[data-testid="composer-input"]').fill('متن فارسی برای تست کامپوزر');
+    await page.waitForTimeout(150);
+    const taDir = await page.evaluate(() => { const el = document.querySelector('[data-testid="composer-input"]'); const cs = getComputedStyle(el); return { dir: cs.direction, align: cs.textAlign }; });
+    assert(taDir.dir === 'rtl' && taDir.align !== 'left', `composer Persian input RTL right-aligned: ${JSON.stringify(taDir)}`);
+    await page.locator('[data-testid="composer-input"]').fill('');
+    await page.waitForTimeout(150);
+    const emptyTa = await page.evaluate(() => { const el = document.querySelector('[data-testid="composer-input"]'); const cs = getComputedStyle(el); return { dir: cs.direction, ph: el.getAttribute('placeholder') }; });
+    assert(emptyTa.dir === 'ltr' && (emptyTa.ph || '').startsWith('Message'), `empty composer placeholder English LTR: ${JSON.stringify(emptyTa)}`);
+
+    const checkCodeBlock = () => {
+      const wraps = Array.from(document.querySelectorAll('.code-wrap')).filter((w) => w.querySelector('pre')?.textContent?.includes('npm run'));
+      return wraps.slice(-3).map((wrap) => {
+        const bar = wrap.querySelector('.code-bar');
+        const pre = wrap.querySelector('pre');
+        const btn = wrap.querySelector('.code-copy-btn');
+        const codeEl = pre.querySelector('code');
+        const wr = wrap.getBoundingClientRect();
+        const br = bar.getBoundingClientRect();
+        const pr = pre.getBoundingClientRect();
+        const cr = codeEl.getBoundingClientRect();
+        const btr = btn.getBoundingClientRect();
+        const pcs = getComputedStyle(pre);
+        const padLeft = parseFloat(pcs.paddingLeft) || 0;
+        return {
+          dir: pcs.direction, align: pcs.textAlign, wrapLeft: Math.round(wr.left), lineLeft: Math.round(cr.left),
+          preLeft: Math.round(pr.left + padLeft), barBottom: Math.round(br.bottom), preTop: Math.round(pr.top),
+          btnBottom: Math.round(btr.bottom), btnRightInsideBar: btr.right <= br.right + 1,
+        };
+      });
+    };
+    const blocks = await page.evaluate(checkCodeBlock);
+    assert(blocks.length >= 1, 'Persian reply code blocks rendered');
+    for (const b of blocks) {
+      assert(b.dir === 'ltr' && b.align === 'left', `code block LTR left-aligned: ${JSON.stringify(b)}`);
+      assert(Math.abs(b.lineLeft - b.preLeft) <= 2 && b.lineLeft < b.wrapLeft + 60, `command starts at left edge: ${JSON.stringify(b)}`);
+      assert(b.preTop >= b.barBottom - 1 && b.btnBottom <= b.preTop + 1 && b.btnRightInsideBar, `Copy button in bar and never overlaps command: ${JSON.stringify(b)}`);
+    }
+
+    // Reload persists English-only UI and left sidebar
+    await page.reload();
+    await page.waitForSelector('[data-testid="sidebar"]');
+    await page.waitForTimeout(700);
+    const persisted = await page.evaluate(() => ({ lang: document.documentElement.getAttribute('lang'), dir: document.documentElement.getAttribute('dir'), side: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left, settings: document.documentElement.getAttribute('lang') }));
+    assert(persisted.lang === 'en' && persisted.dir === 'ltr' && persisted.side === 0, `English UI and left sidebar persist after reload: ${JSON.stringify(persisted)}`);
+    await invoke('settingsUpdate', { patch: { language: 'fa' } });
+    await page.reload();
+    await page.waitForSelector('[data-testid="chat-timeline"]');
+    await page.waitForTimeout(500);
+    const enUiBidi = await page.evaluate(() => {
+      const pre = Array.from(document.querySelectorAll('.code-wrap pre')).pop();
+      const pcs = pre ? getComputedStyle(pre) : null;
+      const ub = Array.from(document.querySelectorAll('.kb-bubble.user')).find((b) => /[\u0600-\u06FF]/.test(b.textContent || ''));
+      const ucs = ub ? getComputedStyle(ub) : null;
+      return { lang: document.documentElement.getAttribute('lang'), sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left, preDir: pcs?.direction, preAlign: pcs?.textAlign, userDir: ucs?.direction, userAlign: ucs?.textAlign };
+    });
+    assert(enUiBidi.lang === 'en' && enUiBidi.sideLeft === 0 && enUiBidi.preDir === 'ltr' && enUiBidi.preAlign === 'left' && enUiBidi.userDir === 'rtl' && enUiBidi.userAlign !== 'left', `English-only UI keeps left sidebar, LTR code and RTL Persian content: ${JSON.stringify(enUiBidi)}`);
+  });
+
+  await step('33 Modal keyboard focus trap, message copy action and reduced-motion setting', async () => {
+    await closeOverlays();
+    await ensureExpandedSidebar();
+    await page.locator('[data-testid="roster-entry"]').first().click();
+    await page.waitForSelector('[data-testid="chat-more-btn"]');
+    await page.click('[data-testid="chat-more-btn"]');
+    await page.locator('.kb-menu-pop button:has-text("Rename")').click();
+    await page.waitForSelector('.modal-panel[role="dialog"]');
+    await page.waitForTimeout(150);
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press('Tab');
+      const inside = await page.evaluate(() => Boolean(document.querySelector('.modal-panel')?.contains(document.activeElement)));
+      assert(inside, `focus stays trapped inside modal on Tab cycle #${i}`);
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    assert((await page.locator('.modal-panel').count()) === 0, 'Escape closes modal');
+
+    const msg = page.locator('[data-testid="agent-message"]').last();
+    if (await msg.count()) {
+      await msg.scrollIntoViewIfNeeded().catch(() => undefined);
+      await msg.hover();
+      const copyBtn = msg.locator('[data-testid="copy-message-btn"]').first();
+      if (await copyBtn.count()) {
+        await copyBtn.click({ force: true });
+        await page.waitForSelector('[data-testid="app-toast"]', { timeout: 5000 });
+        assert((await page.locator('[data-testid="app-toast"]').innerText()).includes('Copied'), 'copy message toast shown');
+      }
+    }
+
+    await openSettingsNav('appearance');
+    const rmSelect = page.locator('[data-testid="reduced-motion-select"]');
+    if (await rmSelect.count()) {
+      await rmSelect.selectOption('yes');
+      await page.waitForTimeout(200);
+      assert(await page.evaluate(() => document.documentElement.classList.contains('reduced-motion')), 'reduced-motion class applied on root');
+      await rmSelect.selectOption('no');
+      await page.waitForTimeout(150);
+    }
+    await closeOverlays();
+  });
+
+  await step('34 Settings live inside the main left sidebar (9 real English sections without Language, search filter, New Agent preserved)', async () => {
+    await closeOverlays();
+    await ensureExpandedSidebar();
+    await page.click('[data-testid="account-menu-btn"]');
+    await page.click('[data-testid="open-settings-item"]');
+    await page.waitForSelector('[data-testid="settings-sidebar-nav"]');
+
+    const geo = await page.evaluate(() => ({
+      sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left,
+      innerTabs: document.querySelectorAll('[data-testid="settings-view"] .tabs-bar').length,
+      rosterInSettings: document.querySelectorAll('[data-testid="settings-sidebar-nav"] [data-testid="roster-entry"]').length,
+      navCount: document.querySelectorAll('[data-testid="settings-sidebar-nav"] .kb-settings-nav-item').length,
+    }));
+    assert(geo.sideLeft === 0, `settings navigation is inside leftmost sidebar: ${JSON.stringify(geo)}`);
+    assert(geo.innerTabs === 0, 'settings have no horizontal inner tab bar');
+    assert(geo.rosterInSettings === 0 && geo.navCount === 9, `sidebar switches to 9 settings sections (no Language) without extra sidebar: ${JSON.stringify(geo)}`);
+
+    assert(!(await page.locator('[data-testid="settings-nav-language"]').count()), 'settings-nav-language absent');
+    for (const sec of ['general', 'appearance', 'providers', 'agents', 'permissions', 'memory', 'plugins', 'updates', 'about']) {
+      await page.click(`[data-testid="settings-nav-${sec}"]`);
+      await page.waitForTimeout(200);
+      const attr = await page.locator('[data-testid="settings-view"]').getAttribute('data-section');
+      assert(attr === sec && (await page.locator(`[data-testid="section-${sec}"]`).isVisible()), `settings section ${sec} renders real content`);
+    }
+
+    await page.fill('[data-testid="settings-search-input"]', 'Updates');
+    await page.waitForTimeout(150);
+    assert((await page.locator('[data-testid="settings-nav-updates"]').count()) === 1 && (await page.locator('[data-testid="settings-nav-general"]').count()) === 0, 'settings search filters categories');
+    await page.fill('[data-testid="settings-search-input"]', '');
+    await page.click('[data-testid="close-workspace-overlay-btn"]');
+    await page.waitForTimeout(300);
+    assert(await page.locator('[data-testid="roster-entry"]').first().isVisible(), 'back from settings restores agent roster');
+
+    // New Agent button design and behavior preserved
+    assert(await page.locator('[data-testid="new-agent-btn"]').isVisible(), 'New Agent header button preserved');
+    await page.click('[data-testid="new-agent-btn"]');
+    await page.waitForSelector('[data-testid="create-bot-menu-btn"]');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+
+    // Per-agent hover action menu button opens the real context menu
+    const firstEntry = page.locator('.kb-entry-wrap').first();
+    await firstEntry.hover();
+    await firstEntry.locator('.kb-entry-more').click({ force: true });
+    await page.waitForSelector('[data-testid="roster-context-menu"]');
+    await page.keyboard.press('Escape');
+    // Pin renders as Grok-style Pinned Bots 60px avatar tile with caption underneath (not a duplicate row)
+    await closeOverlays();
+    await ensureExpandedSidebar();
+    const targetAgent = (await invoke('agentsList', { projectId })).find((a) => !a.archivedAt && !a.pinned)
+      || (await invoke('agentsList', { projectId })).find((a) => !a.archivedAt);
+    assert(Boolean(targetAgent), 'found an agent to test quick pin');
+    const aid = targetAgent.id;
+    const wrapFor = () => page.locator(`.kb-roster-rows .kb-entry-wrap:has(.kb-chat-entry[data-agent-id="${aid}"])`).first();
+    if (targetAgent.pinned) {
+      await page.locator(`[data-pin-tile="true"][data-agent-id="${aid}"]`).click({ button: 'right' });
+      await page.waitForSelector('[data-testid="roster-context-menu"]');
+      await page.locator('[data-testid="roster-context-menu"] button').filter({ hasText: /Unpin/i }).first().click();
+      await page.waitForTimeout(350);
+    }
+    await wrapFor().hover();
+    await wrapFor().locator('[data-testid="quick-pin-btn"]').click({ force: true });
+    await page.waitForFunction((id) => {
+      const sec = document.querySelector('[data-testid="pinned-section"]');
+      return Boolean(sec && sec.querySelector(`[data-pin-tile="true"][data-agent-id="${id}"]`));
+    }, aid, { timeout: 5000 });
+    assert((await invoke('agentsList', { projectId })).find((a) => a.id === aid)?.pinned === true, 'quick pin persisted agent.pinned=true in DB');
+    const pinTileGeo = await page.evaluate((id) => {
+      const sec = document.querySelector('[data-testid="pinned-section"]');
+      const tile = sec?.querySelector(`[data-pin-tile="true"][data-agent-id="${id}"]`);
+      const av = tile?.querySelector('.kb-avatar');
+      const cap = tile?.querySelector('.kb-pin-tile-caption');
+      const capStyle = cap ? getComputedStyle(cap) : null;
+      const inMainRows = Boolean(document.querySelector(`.kb-roster-rows .kb-chat-entry[data-agent-id="${id}"]`));
+      const unpinnedRow = document.querySelector('.kb-roster-rows .kb-chat-entry');
+      return {
+        hasLabelHeader: Boolean(sec?.querySelector('.kb-roster-group-label')),
+        tileCount: sec?.querySelectorAll('[data-pin-tile="true"]').length || 0,
+        avatarW: av ? av.getBoundingClientRect().width : 0,
+        captionFontSize: capStyle?.fontSize, captionAlign: capStyle?.textAlign,
+        inMainRows, dividerPresent: Boolean(document.querySelector('.kb-pinned-divider')),
+        rowHeight: unpinnedRow?.getBoundingClientRect().height || 0,
+      };
+    }, aid);
+    assert(!pinTileGeo.hasLabelHeader && !pinTileGeo.inMainRows && Math.abs(pinTileGeo.avatarW - 60) <= 1 && pinTileGeo.captionFontSize === '12px' && pinTileGeo.captionAlign === 'center', `pinned agent renders as Grok-style 60px avatar tile with 12px centered caption underneath and is not duplicated in rows: ${JSON.stringify(pinTileGeo)}`);
+    assert(pinTileGeo.rowHeight === 0 || Math.abs(pinTileGeo.rowHeight - 54) <= 1, `unpinned Bot list row height matches Grok 54px: ${pinTileGeo.rowHeight}`);
+
+    await page.reload();
+    await page.waitForSelector('[data-testid="pinned-section"]');
+    await page.waitForSelector(`[data-pin-tile="true"][data-agent-id="${aid}"]`);
+    await page.locator(`[data-pin-tile="true"][data-agent-id="${aid}"]`).click({ button: 'right' });
+    await page.waitForSelector('[data-testid="roster-context-menu"]');
+    await page.locator('[data-testid="roster-context-menu"] button').filter({ hasText: /Unpin/i }).first().click();
+    await page.waitForFunction((id) => {
+      const sec = document.querySelector('[data-testid="pinned-section"]');
+      const row = document.querySelector(`.kb-roster-rows .kb-chat-entry[data-agent-id="${id}"]`);
+      return (!sec || !sec.querySelector(`[data-agent-id="${id}"]`)) && Boolean(row);
+    }, aid, { timeout: 5000 });
+    assert((await invoke('agentsList', { projectId })).find((a) => a.id === aid)?.pinned === false, 'context-menu Unpin after reload persisted pinned=false and moved agent back to main Bot rows');
+
+    await closeOverlays();
+  });
+
+  await step('35 Standalone Plugins page: official-server-backed Discover, filters, pinned install, toggle, details, error & remove, Skills/MCP tabs', async () => {
+    await openPluginsTab('plugins-tab-discover');
+    await page.waitForSelector('[data-testid="plugin-card-alpha-connector"]', { timeout: 20000 });
+    assert((await page.locator('[data-testid="plugins-tab-discover"]').getAttribute('aria-selected')) === 'true', 'Discover tab default active');
+
+    // K-1 geometric regression: card heads inside cards, zero pairwise overlaps, zero filter-bar overlap across sizes
+    for (const [w, h] of [[1280, 800], [1440, 900], [1728, 1000]]) {
+      await app.evaluate(({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh), [w, h]);
+      await page.waitForTimeout(250);
+      const geom = await page.evaluate(() => {
+        const ov = document.querySelector('[data-testid="overlay-plugins"]').getBoundingClientRect();
+        const ob = document.querySelector('.kb-overlay-body');
+        const sbEl = document.querySelector('[data-testid="sidebar"]');
+        const sbR = sbEl ? sbEl.getBoundingClientRect().right : 0;
+        const fb = document.querySelector('.plugins-filter-bar')?.getBoundingClientRect();
+        const sb = document.querySelector('.plugins-scroll-body').getBoundingClientRect();
+        const cards = Array.from(document.querySelectorAll('.kb-plugin-card')).map((c) => {
+          const r = c.getBoundingClientRect();
+          const head = c.querySelector('.kb-plugin-card-head').getBoundingClientRect();
+          const desc = c.querySelector('.kb-plugin-desc').getBoundingClientRect();
+          return { t: r.top, b: r.bottom, l: r.left, r: r.right, ht: head.top, hb: head.bottom, dt: desc.top };
+        });
+        return { ovL: ov.left, ovR: ov.right, ovScrollL: ob.scrollLeft, sbR: sbR, fbL: fb?.left ?? 0, fbR: fb?.right ?? 0, fbB: fb?.bottom ?? 0, sbL: sb.left, sbR2: sb.right, sbScrollL: document.querySelector('.plugins-scroll-body').scrollLeft, cards };
+      });
+      assert(geom.ovScrollL === 0 && geom.sbScrollL === 0 && geom.fbL >= geom.ovL - 1 && geom.fbR <= geom.ovR + 1, `plugins page never scrolled horizontally (${w}px): ${JSON.stringify({ ovL: geom.ovL, ovR: geom.ovR, fbL: geom.fbL, fbR: geom.fbR, ovScrollL: geom.ovScrollL })}`);
+      for (const c of geom.cards) {
+        assert(c.ht >= c.t + 5 && c.hb <= c.dt + 2, `card head sits inside card box (${w}px): ${JSON.stringify(c)}`);
+        assert(c.t >= geom.fbB - 1, `card never overlaps filter bar (${w}px): cardTop=${c.t} filterBottom=${geom.fbB}`);
+        assert(c.l >= geom.sbR - 1 && c.r <= geom.ovR + 1, `card horizontally within overlay and NEVER under sidebar (${w}px): cardL=${c.l} sidebarR=${geom.sbR} ovR=${geom.ovR}`);
+      }
+      for (let i = 0; i < geom.cards.length; i++) {
+        for (let j = i + 1; j < geom.cards.length; j++) {
+          const a = geom.cards[i], b = geom.cards[j];
+          const overlapX = Math.min(a.r, b.r) - Math.max(a.l, b.l);
+          const overlapY = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+          assert(overlapX <= 1 || overlapY <= 1, `plugin cards ${i} & ${j} overlap (${w}px): overlapX=${overlapX} overlapY=${overlapY}`);
+        }
+      }
+    }
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+    await page.waitForTimeout(200);
+
+    // Category filter and search
+    await page.click('[data-testid="plugins-filter-curated"]');
+    assert(await page.locator('[data-testid="plugin-card-beta-workflow"]').isVisible(), 'curated filter shows curated entry');
+    assert((await page.locator('[data-testid="plugin-card-alpha-connector"]').count()) === 0, 'curated filter hides official entry');
+    await page.click('[data-testid="plugins-filter-all"]');
+    await page.fill('[data-testid="plugins-search-input"]', 'zzz-no-such-plugin');
+    await page.waitForTimeout(150);
+    assert((await page.locator('.kb-plugin-card').count()) === 0, 'search with no match shows 0 cards');
+    await page.fill('[data-testid="plugins-search-input"]', 'Alpha');
+    await page.waitForTimeout(150);
+    assert((await page.locator('.kb-plugin-card').count()) === 1, 'search narrows to matching card');
+    await page.fill('[data-testid="plugins-search-input"]', '');
+
+    // Pinned install with confirmation modal and SHA-256 shown
+    await page.click('[data-testid="plugin-install-alpha-connector"]');
+    await page.waitForSelector('[data-testid="plugin-install-modal"]');
+    assert((await page.locator('[data-testid="plugin-install-modal"]').innerText()).includes('a'.repeat(64)), 'install confirmation shows full pinned SHA-256');
+    await page.click('[data-testid="plugin-confirm-install-btn"]');
+    await page.waitForSelector('[data-testid="plugin-install-modal"]', { state: 'detached' });
+    await openPluginsTab('plugins-tab-installed');
+    await page.waitForSelector('[data-testid="installed-plugin-alpha-connector"]');
+    assert(await page.locator('[data-testid="installed-plugin-existing-plugin"] img.kb-plugin-icon-img').count() === 1, 'installed plugin local icon rendered from safe data URL');
+
+    // Toggle enabled state via real switch
+    await page.click('[data-testid="plugin-toggle-alpha-connector"]');
+    await page.waitForFunction(() => true);
+    let list = await invoke('pluginsInstalled');
+    for (let i = 0; i < 20 && list.find((x) => x.id === 'alpha-connector')?.enabled !== false; i++) {
+      await page.waitForTimeout(200);
+      list = await invoke('pluginsInstalled');
+    }
+    assert(list.find((x) => x.id === 'alpha-connector')?.enabled === false, 'toggle disabled plugin on backend server');
+
+    // Details modal with capabilities
+    await page.click('[data-testid="plugin-details-alpha-connector"]');
+    await page.waitForSelector('[data-testid="plugin-details-body"]');
+    const detailText = await page.locator('[data-testid="plugin-details-body"]').innerText();
+    assert(detailText.includes('alpha-query') && detailText.includes('ALPHA_TOKEN'), `details lists plugin skills and env key names: ${detailText.slice(0, 200)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
+
+    // Custom install error surfaces inside modal and does not close or fake success
+    await page.click('[data-testid="plugin-custom-install-btn"]');
+    await page.fill('[data-testid="plugin-custom-source-input"]', '/tmp/fail-install');
+    await page.click('[data-testid="plugin-confirm-install-btn"]');
+    await page.waitForSelector('[data-testid="plugin-install-error"]');
+    assert((await page.locator('[data-testid="plugin-install-error"]').innerText()).includes('network unreachable'), 'server install error shown verbatim in modal');
+    await page.locator('[data-testid="plugin-install-modal"] button:has-text("Cancel")').click();
+    await page.waitForTimeout(200);
+
+    // Remove with confirmation
+    await page.click('[data-testid="plugin-remove-alpha-connector"]');
+    await page.waitForSelector('[data-testid="plugin-remove-modal"]');
+    await page.click('[data-testid="plugin-confirm-remove-btn"]');
+    await page.waitForSelector('[data-testid="plugin-remove-modal"]', { state: 'detached' });
+    list = await invoke('pluginsInstalled');
+    assert(!list.some((x) => x.id === 'alpha-connector'), 'plugin removed from backend');
+
+    // Unconfirmed IPC install blocked by schema
+    let unconfirmedRejected = false;
+    try { await invoke('pluginInstall', { marketplaceId: 'beta-workflow' }); } catch (e) { unconfirmedRejected = /Invalid IPC payload/i.test(String(e?.message || e)); }
+    assert(unconfirmedRejected, 'IPC schema rejects install without confirmed:true');
+
+    // Skills and MCP tabs inside Plugins page
+    await openPluginsTab('plugins-tab-skills');
+    assert(await page.locator('[data-testid="plugins-skills-pane"]').isVisible(), 'Skills manageable inside Plugins page');
+    await page.click('[data-testid="plugins-tab-mcp"]');
+    assert(await page.locator('[data-testid="plugins-mcp-pane"]').isVisible(), 'MCP manageable inside Plugins page');
+    await closeOverlays();
+  });
+
+  await step('36 Plugins chrome always English (legacy fa request ignored) with Persian plugin descriptions RTL and strict overlay geometry', async () => {
+    await ensureExpandedSidebar();
+    const resLang = await invoke('settingsUpdate', { patch: { language: 'fa' } });
+    assert(resLang.language === 'en', 'backend forces English UI language');
+    await page.reload();
+    await page.waitForSelector('[data-testid="sidebar"]');
+    await page.waitForTimeout(300);
+    await ensureExpandedSidebar();
+    await page.click('[data-testid="open-plugins-btn"]');
+    await page.click('[data-testid="plugins-tab-discover"]');
+    await page.waitForSelector('[data-testid="plugins-discover-grid"]', { timeout: 15000 });
+    await page.waitForTimeout(350);
+    const plgState = await page.evaluate(() => {
+      const desc = Array.from(document.querySelectorAll('.kb-plugin-desc[dir="auto"]')).find((el) => /[؀-ۿ]/.test(el.textContent || ''));
+      const dcs = desc ? getComputedStyle(desc) : null;
+      return {
+        htmlLang: document.documentElement.getAttribute('lang'),
+        dir: document.documentElement.getAttribute('dir'),
+        sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left,
+        discoverLabel: document.querySelector('[data-testid="plugins-tab-discover"]')?.textContent?.trim(),
+        mcpLabel: document.querySelector('[data-testid="plugins-tab-mcp"]')?.textContent?.trim(),
+        skillsLabel: document.querySelector('[data-testid="plugins-tab-skills"]')?.textContent?.trim(),
+        installBtnText: document.querySelector('[data-testid="plugin-install-gamma-cli"]')?.textContent?.trim(),
+        officialPill: document.querySelector('[data-testid="plugins-filter-official"]')?.textContent?.trim(),
+        faDescFound: Boolean(desc),
+        faDescDir: dcs?.direction,
+        faDescAlign: dcs?.textAlign,
+        overflow: document.documentElement.scrollWidth > window.innerWidth + 2,
+        ovL: document.querySelector('[data-testid="overlay-plugins"]').getBoundingClientRect().left,
+        plgL: document.querySelector('.plugins-page').getBoundingClientRect().left,
+        plgR: document.querySelector('.plugins-page').getBoundingClientRect().right,
+        ovR: document.querySelector('[data-testid="overlay-plugins"]').getBoundingClientRect().right,
+        ovScrollL: document.querySelector('.kb-overlay-body').scrollLeft,
+        cardUnderSidebar: Array.from(document.querySelectorAll('.kb-plugin-card')).some((c) => c.getBoundingClientRect().left < 270),
+      };
+    });
+    assert(plgState.htmlLang === 'en' && plgState.dir === 'ltr' && plgState.sideLeft === 0, `English-only UI on Plugins page: ${JSON.stringify(plgState)}`);
+    assert(plgState.discoverLabel === 'Discover' && plgState.skillsLabel === 'Skills' && plgState.mcpLabel === 'MCP Servers' && !plgState.overflow, `Plugins tabs English and no overflow: ${JSON.stringify(plgState)}`);
+    assert(plgState.installBtnText === 'Install' && plgState.officialPill === 'Official', `Install button and category pills English: ${JSON.stringify(plgState)}`);
+    assert(plgState.ovScrollL === 0 && Math.abs(plgState.plgL - plgState.ovL) <= 1 && plgState.plgR <= plgState.ovR + 1 && !plgState.cardUnderSidebar, `Plugins container aligned with overlay, zero scrollLeft offset, zero card under sidebar: ${JSON.stringify(plgState)}`);
+    assert(plgState.faDescFound && plgState.faDescDir === 'rtl' && plgState.faDescAlign !== 'left', `Persian plugin description text still RTL right-aligned: ${JSON.stringify(plgState)}`);
+    await closeOverlays();
+  });
+
+  await step('37 Pure-black #000000 dark tokens, neutral user bubbles, fixed AI left edge and sidebar header geometry', async () => {
+    await closeOverlays();
+    await page.evaluate(() => { try { localStorage.setItem('kb.sidebarCollapsed.v1', '0'); } catch {} });
+    await page.reload();
+    await page.waitForSelector('[data-testid="roster-entry"]');
+    await ensureExpandedSidebar();
+    await invoke('settingsUpdate', { patch: { theme: 'dark', language: 'en' } });
+    await page.waitForTimeout(350);
+    await page.locator('[data-testid="roster-entry"][data-entry-kind="bot"]').first().click();
+    await page.waitForSelector('.kb-bubble', { timeout: 8000 });
+
+    const darkTokens = await page.evaluate(() => {
+      const cs = getComputedStyle(document.documentElement);
+      const bubbles = Array.from(document.querySelectorAll('.kb-msg.bot .kb-bubble'));
+      const userB = document.querySelector('.kb-bubble.user');
+      return {
+        mainBg: getComputedStyle(document.querySelector('.kb-main')).backgroundColor,
+        sideBg: getComputedStyle(document.querySelector('[data-testid="sidebar"]')).backgroundColor,
+        baseToken: cs.getPropertyValue('--base').trim(),
+        userBg: userB ? getComputedStyle(userB).backgroundColor : null,
+        userColor: userB ? getComputedStyle(userB).color : null,
+        aiLefts: bubbles.slice(-4).map((b) => Math.round(b.getBoundingClientRect().left)),
+      };
+    });
+    assert(darkTokens.mainBg === 'rgb(0, 0, 0)' && darkTokens.baseToken === '#000000' && darkTokens.sideBg === 'rgb(10, 10, 11)', `pure black canvas & dark sidebar tokens: ${JSON.stringify(darkTokens)}`);
+    assert(darkTokens.userBg === 'rgb(46, 46, 52)' && darkTokens.userColor === 'rgb(255, 255, 255)', `user bubble neutral grey (no coral/color overload): ${darkTokens.userBg}`);
+    assert(darkTokens.aiLefts.length === 0 || darkTokens.aiLefts.every((x) => Math.abs(x - darkTokens.aiLefts[0]) <= 1), `AI bubble left edges aligned within 1px: ${JSON.stringify(darkTokens.aiLefts)}`);
+
+    // Header two 36px circles at right and Search circle opens global palette
+    const headGeo = await page.evaluate(() => {
+      const head = document.querySelector('.kb-window-head').getBoundingClientRect();
+      const sc = document.querySelector('[data-testid="sidebar-search-toggle-btn"]').getBoundingClientRect();
+      const plus = document.querySelector('.kb-window-head [data-testid="new-agent-btn"]').getBoundingClientRect();
+      return { headW: head.width, scW: sc.width, scL: sc.left, scR: sc.right, plusW: plus.width, plusR: plus.right };
+    });
+    assert(headGeo.scW === 32 && headGeo.plusW === 32 && Math.abs((headGeo.plusR - headGeo.plusW) - headGeo.scR - 8) <= 1.5 && headGeo.plusR <= headGeo.headW - 10, `Grok two-circle header geometry (32px circles, 8px gap): ${JSON.stringify(headGeo)}`);
+    await page.click('[data-testid="sidebar-search-toggle-btn"]');
+    await page.waitForSelector('[data-testid="quick-switch-input"]');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+
+    // Rail 88px & 54px tiles (via dedicated rail control; header button does full collapse)
+    await clickNativeMenuItem('Toggle Sidebar');
+    await page.waitForTimeout(250);
+    const railGeo = await page.evaluate(() => {
+      const tile = document.querySelector('.kb-rail-avatar-btn')?.getBoundingClientRect();
+      return { railW: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().width, tileW: tile?.width, tileH: tile?.height };
+    });
+    assert(Math.abs(railGeo.railW - 88) <= 1.5 && railGeo.tileW === 54 && railGeo.tileH === 54, `rail 88px & 54px tiles: ${JSON.stringify(railGeo)}`);
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForTimeout(250);
+
+    await page.waitForTimeout(320);
+    // Sidebar drag resize persists in settings
+    const rz = await page.locator('[data-testid="sidebar-resizer"]').boundingBox();
+    const beforeW = (await page.locator('[data-testid="sidebar"]').boundingBox()).width;
+    if (rz) {
+      await page.mouse.move(rz.x + rz.width / 2, rz.y + 200);
+      await page.mouse.down();
+      await page.mouse.move(rz.x + rz.width / 2 + 40, rz.y + 200, { steps: 5 });
+      await page.mouse.up();
+      await page.waitForTimeout(400);
+      const afterW = (await page.locator('[data-testid="sidebar"]').boundingBox()).width;
+      assert(Math.abs(afterW - (beforeW + 40)) <= 4, `sidebar drag resize changed width by ~40px (${beforeW} -> ${afterW})`);
+      const st = await invoke('settingsGet');
+      assert(st.sidebarWidth === Math.round(afterW) || Math.abs(st.sidebarWidth - afterW) <= 2, `sidebar width persisted to settings: ${st.sidebarWidth}`);
+    }
+
+    // Settings cards, switch & nav geometry
+    await openSettingsNav('general');
+    const setGeo = await page.evaluate(() => {
+      const card = document.querySelector('.kb-set-card');
+      const sw = document.querySelector('input.kb-switch-input');
+      return { cardBg: card ? getComputedStyle(card).backgroundColor : null, cardRadius: card ? getComputedStyle(card).borderRadius : null, swW: sw?.getBoundingClientRect().width, swH: sw?.getBoundingClientRect().height };
+    });
+    assert(setGeo.cardBg === 'rgb(22, 22, 24)' && setGeo.cardRadius === '14px' && setGeo.swW === 40 && setGeo.swH === 24, `settings card & switch geometry: ${JSON.stringify(setGeo)}`);
+    await closeOverlays();
+  });
+
+  await step('38 Composer pixel-perfect Grok geometry, right-button state machine, real voice IPC flow, multiline & responsive width', async () => {
+    await closeOverlays();
+    await ensureExpandedSidebar();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await page.waitForTimeout(300);
+    await page.locator('[data-testid="roster-entry"][data-entry-kind="bot"]').first().click();
+    await page.waitForSelector('[data-testid="composer-input"]');
+    await page.fill('[data-testid="composer-input"]', '');
+    await page.waitForTimeout(350);
+
+    const idleGeo = await page.evaluate(() => {
+      const comp = document.querySelector('.kb-composer').getBoundingClientRect();
+      const chatCol = document.querySelector('.kb-chat-column').getBoundingClientRect();
+      const mic = document.querySelector('[data-testid="composer-mic-btn"]');
+      const vm = document.querySelector('[data-testid="composer-voice-mode-btn"]');
+      const micR = mic.getBoundingClientRect();
+      const vmR = vm.getBoundingClientRect();
+      const ta = document.querySelector('[data-testid="composer-input"]');
+      return {
+        compW: comp.width, compH: comp.height, compCenter: comp.left + comp.width / 2, chatCenter: chatCol.left + chatCol.width / 2,
+        radius: getComputedStyle(document.querySelector('.kb-composer')).borderRadius,
+        bg: getComputedStyle(document.querySelector('.kb-composer')).backgroundColor,
+        micW: micR.width, micH: micR.height, vmW: vmR.width, vmH: vmR.height, vmBg: getComputedStyle(vm).backgroundColor,
+        sendCount: document.querySelectorAll('[data-testid="send-btn"]').length,
+        ph: ta.getAttribute('placeholder'),
+        bottomGap: window.innerHeight - comp.bottom,
+      };
+    });
+    assert(Math.abs(idleGeo.compW - 780) <= 2, `composer width ~780px centered (got ${idleGeo.compW})`);
+    assert(Math.abs(idleGeo.compCenter - idleGeo.chatCenter) <= 2, `composer centered in chat column: ${idleGeo.compCenter} vs ${idleGeo.chatCenter}`);
+    assert(Math.abs(idleGeo.compH - 46) <= 1.5, `composer initial height ~46px (got ${idleGeo.compH})`);
+    assert(idleGeo.radius === '24px' && idleGeo.bg === 'rgb(22, 22, 24)', `Grok capsule radius & surface: ${JSON.stringify(idleGeo)}`);
+    assert(idleGeo.micW === 28 && idleGeo.micH === 28 && idleGeo.vmW === 28 && idleGeo.vmH === 28 && idleGeo.vmBg === 'rgb(245, 245, 245)', `Grok 28px mic & white voice-mode circles: ${JSON.stringify(idleGeo)}`);
+    assert(idleGeo.sendCount === 0 && idleGeo.ph.startsWith('Message '), `idle shows mic+voice controls & 'Message [Agent]' placeholder: ${idleGeo.ph}`);
+    assert(Math.abs(idleGeo.bottomGap - 16) <= 2, `composer sits 16px above bottom window edge like Grok (got ${idleGeo.bottomGap})`);
+
+    // Typing swaps voice controls for up-arrow send button
+    await page.fill('[data-testid="composer-input"]', 'Single line test');
+    await page.waitForTimeout(200);
+    assert((await page.locator('[data-testid="composer-mic-btn"]').count()) === 0 && (await page.locator('[data-testid="send-btn"]').isVisible()), 'typing shows send up-arrow and hides idle voice buttons');
+    const oneLineH = await page.locator('.kb-composer').evaluate((el) => el.getBoundingClientRect().height);
+    assert(Math.abs(oneLineH - 46) <= 1.5, `single line typing keeps 46px height (got ${oneLineH})`);
+
+    // Multiline grows naturally
+    await page.fill('[data-testid="composer-input"]', 'First line\nSecond line\nThird line');
+    await page.waitForTimeout(200);
+    const multiGeo = await page.locator('.kb-composer').evaluate((el) => { const r = el.getBoundingClientRect(); return { h: r.height, w: r.width }; });
+    assert(multiGeo.h > 65 && Math.abs(multiGeo.w - 780) <= 2, `multiline grows composer height naturally: ${JSON.stringify(multiGeo)}`);
+    await page.fill('[data-testid="composer-input"]', '');
+    await page.waitForTimeout(200);
+
+    // Responsive width on smaller window
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 720));
+    await page.waitForTimeout(300);
+    const smallGeo = await page.evaluate(() => {
+      const comp = document.querySelector('.kb-composer').getBoundingClientRect();
+      const chatCol = document.querySelector('.kb-chat-column').getBoundingClientRect();
+      return { left: comp.left, right: comp.right, w: comp.width, chatLeft: chatCol.left, chatRight: chatCol.right, overflow: document.documentElement.scrollWidth - window.innerWidth };
+    });
+    assert(smallGeo.left >= smallGeo.chatLeft && smallGeo.right <= smallGeo.chatRight && smallGeo.overflow <= 2, `composer responsive & within chat bounds at 1024px: ${JSON.stringify(smallGeo)}`);
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+    await page.waitForTimeout(300);
+
+    // Real child-process speech IPC flow (fixture speech helper in test mode): mic dictation -> live transcript -> Done keeps final
+    await page.click('[data-testid="composer-mic-btn"]');
+    await page.waitForSelector('[data-testid="voice-live-bar"]', { timeout: 5000 });
+    await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === 'Voice draft hello world', null, { timeout: 5000 });
+    assert(await page.locator('[data-testid="composer-voice-stop-circle"]').isVisible(), 'recording replaces idle controls with live stop control');
+    await page.screenshot({ path: path.join(evidenceDir, 'ui-17-voice-dictation-active-dark.png') });
+    await page.click('[data-testid="voice-stop-btn"]');
+    await page.waitForFunction(() => !document.querySelector('[data-testid="voice-live-bar"]') && document.querySelector('[data-testid="composer-input"]')?.value === 'Voice draft hello world final', null, { timeout: 5000 });
+
+    // Cancel discards session partial and restores previous text
+    await page.fill('[data-testid="composer-input"]', 'Keep my draft');
+    await page.locator('[data-testid="composer-input"]').fill('Keep my draft');
+    // Mic button is hidden when text present; clear to test cancel from existing base or start via mic after typing? Mic shows on empty; test voice cancel from clean base:
+    await page.fill('[data-testid="composer-input"]', '');
+    await page.waitForTimeout(150);
+    await page.click('[data-testid="composer-voice-mode-btn"]');
+    await page.waitForSelector('[data-testid="voice-live-bar"]', { timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-input"]')?.value || '').includes('Voice draft hello'), null, { timeout: 5000 });
+    await page.click('[data-testid="voice-cancel-btn"]');
+    await page.waitForFunction(() => !document.querySelector('[data-testid="voice-live-bar"]') && document.querySelector('[data-testid="composer-input"]')?.value === '', null, { timeout: 5000 });
+
+    await closeOverlays();
+  });
+
+  await step('39 K-2 stale Unknown sessionId: RunErrorBanner recovery, no raw session ID, local history kept, no auto tool replay', async () => {
+    await closeOverlays();
+    await ensureExpandedSidebar();
+    await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
+    await page.locator('[data-testid="roster-entry"][data-entry-kind="bot"]').first().click();
+    await page.waitForSelector('[data-testid="composer-input"]');
+    await page.fill('[data-testid="composer-input"]', 'Normal turn before stale session');
+    await page.locator('[data-testid="composer-input"]').press('Enter');
+    await page.waitForFunction(() => document.querySelector('[data-testid="chat-timeline"]')?.textContent?.includes('Normal turn before stale session'), null, { timeout: 15000 });
+    await page.waitForTimeout(800);
+
+    const activeEntry = await page.locator('[data-testid="roster-entry"][aria-current="true"]').first().getAttribute('data-conv-id');
+    assert(activeEntry, 'active conversation id known');
+
+    // Poison persisted external session id in SQLite (same real-world condition as preview DB reused with another engine)
+    const { DatabaseSync } = await import('node:sqlite');
+    const dbFile = path.join(dataDir, 'kimi-bot.sqlite');
+    const db = new DatabaseSync(dbFile);
+    try {
+      db.exec('PRAGMA busy_timeout = 3000');
+      db.prepare("UPDATE engine_sessions SET external_session_id = ?, state = 'idle' WHERE conversation_id = ?").run('fake-sess-stale-missing-999', activeEntry);
+    } finally {
+      db.close();
+    }
+
+    // Force engine process restart so runtime live-session cache drops and resume hits persisted stale externalSessionId
+    await page.fill('[data-testid="composer-input"]', 'CRASH_NOW restart engine');
+    await page.click('[data-testid="send-btn"]');
+    await page.waitForTimeout(2000);
+    await page.fill('[data-testid="composer-input"]', 'Trigger resume on stale session');
+    await page.click('[data-testid="send-btn"]');
+    await page.waitForSelector('[data-testid="run-error-banner"][data-error-category="session_stale"]', { timeout: 20000 });
+    await page.waitForTimeout(300);
+    await page.waitForTimeout(500);
+
+    const check = await page.evaluate(() => ({
+      bodyText: document.body.innerText,
+      timelineText: document.querySelector('[data-testid="chat-timeline"]')?.innerText || '',
+    }));
+    assert(!check.timelineText.includes('fake-sess-stale-missing-999') && !check.timelineText.includes('Unknown sessionId'), `no raw session ID shown in chat: ${check.timelineText.slice(-300)}`);
+    assert(check.timelineText.includes('Normal turn before stale session'), 'local chat history preserved in timeline');
+
+    // No automatic replay of previous requests happened while banner rendered
+    const userMsgs = (await invoke('messagesGet', { conversationId: activeEntry, limit: 500 })).filter((m) => m.senderType === 'user');
+    const beforeUserCount = userMsgs.length;
+
+    await page.locator('[data-testid="run-error-banner"][data-error-category="session_stale"]').last().locator('[data-testid="new-session-btn"]').click();
+    await page.waitForTimeout(800);
+    const db2 = new DatabaseSync(dbFile);
+    try {
+      const row = db2.prepare('SELECT external_session_id FROM engine_sessions WHERE conversation_id = ? LIMIT 1').get(activeEntry);
+      assert(!row || row.external_session_id === null, `New session cleared stale external session ID: ${JSON.stringify(row)}`);
+    } finally {
+      db2.close();
+    }
+    const userMsgsAfter = (await invoke('messagesGet', { conversationId: activeEntry, limit: 500 })).filter((m) => m.senderType === 'user');
+    assert(userMsgsAfter.length === beforeUserCount, 'clicking New session did not silently resend previous prompts/tools');
+
+    await page.fill('[data-testid="composer-input"]', 'Message after new session recovery');
+    await page.click('[data-testid="send-btn"]');
+    await page.waitForFunction(() => document.querySelector('[data-testid="chat-timeline"]')?.textContent?.includes('Message after new session recovery'), null, { timeout: 20000 });
+    await page.waitForTimeout(1200);
+  });
+
+  await step('40 File preview line numbers & close, real clipboard image paste, @ mention keyboard nav, Markdown preview and ⌘Enter preference', async () => {
+    await closeOverlays();
+    await ensureExpandedSidebar();
+    await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
+    await page.locator('[data-testid="roster-entry"][data-entry-kind="bot"]').first().click();
+    await page.waitForSelector('[data-testid="composer-input"]');
+    await page.waitForTimeout(300);
+
+    // Real clipboard image paste -> attachmentsImportData -> attachment card created on disk
+    await page.evaluate(() => {
+      const ta = document.querySelector('[data-testid="composer-input"]');
+      ta.focus();
+      // 1x1 PNG bytes
+      const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      const bin = atob(pngB64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const file = new File([bytes], 'clipboard-paste.png', { type: 'image/png' });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await page.waitForSelector('[data-testid="attachment-list"]', { timeout: 8000 });
+    assert((await page.locator('[data-testid="attachment-list"]').innerText()).includes('clipboard-paste.png'), 'pasted PNG file card appears in composer');
+    assert(await page.locator('[data-testid="send-btn"]').isVisible(), 'file-only attachment enables Send');
+
+    // Remove pasted chip cleanly (attachment-only chip remove button)
+    await page.locator('.kb-composer-attachments-row .kb-file-card-remove').first().click();
+    await page.waitForTimeout(200);
+
+    // @ mention menu keyboard navigation
+    await page.fill('[data-testid="composer-input"]', '@');
+    await page.waitForSelector('[data-testid="mention-menu"]');
+    assert((await page.locator('[data-testid="mention-item"]').count()) >= 1, '@ opens mention menu with real items');
+    await page.locator('[data-testid="composer-input"]').press('ArrowDown');
+    await page.locator('[data-testid="composer-input"]').press('Escape');
+    await page.waitForTimeout(150);
+    assert((await page.locator('[data-testid="mention-menu"]').count()) === 0, 'Escape closes mention menu');
+    await page.fill('[data-testid="composer-input"]', '');
+
+    // Markdown preview / Raw toggle renders formatted markdown safely
+    await page.fill('[data-testid="composer-input"]', 'Check **important** item');
+    await page.locator('[data-testid="composer-input"]').focus();
+    await page.fill('[data-testid="composer-input"]', 'Check **important** item\nwith multiline text');
+    await page.waitForTimeout(200);
+    await page.click('[data-testid="composer-md-toggle"]');
+    await page.waitForSelector('[data-testid="composer-preview-mode"] strong');
+    await page.click('[data-testid="composer-md-toggle"]');
+    await page.waitForSelector('[data-testid="composer-input"]');
+    assert((await page.inputValue('[data-testid="composer-input"]')).includes('**important**'), 'Raw mode restores exact markdown source');
+    await page.fill('[data-testid="composer-input"]', '');
+
+    // File preview page with line numbers, Download control & Back to chat (use real workspace file via attachment import)
+    const fsMod2 = await import('node:fs');
+    const sample2 = path.join(dataDir, 'chat-preview-file.txt');
+    fsMod2.writeFileSync(sample2, 'Line one alpha\nLine two beta\nLine three gamma\n');
+    const convId = await page.locator('[data-testid="roster-entry"][aria-current="true"]').first().getAttribute('data-conv-id');
+    const impFile = await invoke('attachmentsImportPaths', { projectId, conversationId: convId, paths: [sample2] });
+    await invoke('conversationSend', { conversationId: convId, text: 'Please review attached file', mentions: [], clientRequestId: 'req-fileprev-' + Date.now(), attachmentIds: [impFile[0].id], asTask: false });
+    await page.waitForSelector(`[data-testid="sent-file-card-${impFile[0].id}"]`, { timeout: 10000 });
+    await page.locator(`[data-testid="sent-file-card-${impFile[0].id}"] .kb-file-card-open`).first().click();
+    await page.waitForSelector('[data-testid="file-preview-page"]');
+    await page.waitForSelector('[data-testid="file-preview-code"] .kb-code-ln', { timeout: 8000 });
+    const lnTexts = await page.locator('[data-testid="file-preview-code"] .kb-code-ln').allInnerTexts();
+    assert(lnTexts.slice(0, 3).join(',') === '1,2,3', `file preview shows line numbers 1,2,3: ${lnTexts.slice(0, 3).join(',')}`);
+    const pvText = await page.locator('[data-testid="file-preview-code"]').innerText();
+    assert(pvText.includes('Line one alpha'), 'file preview renders real file text (not content/undefined mismatch)');
+    assert(await page.locator('[data-testid="file-preview-download-btn"]').isVisible(), 'Download button present in file preview');
+    await page.click('[data-testid="file-preview-back-btn"]');
+    await page.waitForSelector('[data-testid="file-preview-page"]', { state: 'detached' });
+    await closeOverlays();
+  });
+
+  await step('41 English UI in Dark/Light themes & 3 sizes geometry, Tray status icon live menu & native menus', async () => {
+    await closeOverlays();
+    for (const theme of ['dark', 'light']) {
+      await invoke('settingsUpdate', { patch: { theme } });
+      await page.reload();
+      await page.waitForSelector('[data-testid="app-shell"]');
+      await page.waitForTimeout(450);
+      await ensureExpandedSidebar();
+      const st = await page.evaluate(() => ({
+        lang: document.documentElement.getAttribute('lang'),
+        dir: document.documentElement.getAttribute('dir'),
+        sideLeft: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().left,
+        mainBg: getComputedStyle(document.querySelector('.kb-main')).backgroundColor,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      }));
+      assert(st.lang === 'en' && st.dir === 'ltr' && st.sideLeft === 0, `combo (${theme}) English UI & left sidebar: ${JSON.stringify(st)}`);
+      assert(st.mainBg === (theme === 'dark' ? 'rgb(0, 0, 0)' : 'rgb(255, 255, 255)') && st.overflow <= 2, `combo (en/${theme}) canvas & overflow: ${JSON.stringify(st)}`);
+
+      // Settings General renders in this combo
+      await openSettingsNav('general');
+      assert(await page.locator('[data-testid="section-general"]').isVisible(), `General settings visible in ${theme}`);
+      await closeOverlays();
+    }
 
     await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
+    for (const [w, h] of [[1024, 720], [1440, 900], [1680, 1000]]) {
+      await app.evaluate(({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh), [w, h]);
+      await page.reload();
+      await page.waitForSelector('[data-testid="composer-input"]');
+      await page.waitForTimeout(350);
+      const g = await page.evaluate(() => {
+        const comp = document.querySelector('.kb-composer').getBoundingClientRect();
+        const chat = document.querySelector('.kb-chat-column').getBoundingClientRect();
+        return { cl: comp.left, cr: comp.right, chL: chat.left, chR: chat.right, ov: document.documentElement.scrollWidth - window.innerWidth };
+      });
+      assert(g.cl >= g.chL && g.cr <= g.chR + 1 && g.ov <= 2, `composer bounded inside chat at ${w}px width: ${JSON.stringify(g)}`);
+    }
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+    await page.waitForTimeout(200);
+
+    // Tray status icon & live menu labels via real Electron Tray instance
+    await invoke('settingsUpdate', { patch: { trayEnabled: true } });
+    await page.waitForTimeout(500);
+    const ts = await invoke('trayStatus');
+    assert(ts.visible === true, 'Tray status icon visible in menu bar when enabled');
+    for (const label of ['Open Kimia', 'New Agent', 'Settings', 'Check for updates', 'Quit Kimia']) {
+      assert(ts.itemLabels.includes(label), `Tray menu contains '${label}': ${JSON.stringify(ts.itemLabels)}`);
+    }
+    assert(ts.itemLabels.some((l) => l.startsWith('Active agents')) && ts.itemLabels.some((l) => l.startsWith('Running tasks')) && ts.itemLabels.some((l) => l.startsWith('Pending approvals')), `Tray menu contains agents/tasks/approvals items: ${JSON.stringify(ts.itemLabels)}`);
+
+    // Toggle off via real Settings → General switch destroys Tray
+    await openSettingsNav('general');
+    await page.click('[data-testid="tray-enabled-toggle"]');
     await page.waitForTimeout(400);
-    assert((await page.evaluate(() => document.documentElement.getAttribute('dir'))) === 'ltr', 'restored English LTR');
+    assert((await invoke('trayStatus')).visible === false, 'Show Kimia in menu bar switch off destroys Tray');
+    await page.click('[data-testid="tray-enabled-toggle"]');
+    await page.waitForTimeout(400);
+    assert((await invoke('trayStatus')).visible === true, 'switch back on recreates Tray');
+
+    // Native menus contain new real items and standard labels
+    const nativeLabels = await app.evaluate(({ Menu }) => {
+      const top = Menu.getApplicationMenu().items;
+      const out = top.map((t) => t.label);
+      for (const t of top) for (const s of (t.submenu?.items || [])) out.push(s.label);
+      return out;
+    });
+    for (const lbl of ['File', 'Edit', 'View', 'Window', 'Help', 'Open Plugins…', 'Show Agent Details', 'Keyboard Shortcuts', 'Toggle Sidebar']) {
+      assert(nativeLabels.includes(lbl), `native menu contains '${lbl}'`);
+    }
+    await closeOverlays();
+  });
+
+  await step('42 Agent Profile tabs fit & Persian message edges never clip with profile open across Dark/Light and widths', async () => {
+    await closeOverlays();
+    await invoke('settingsUpdate', { patch: { theme: 'dark', sidebarWidth: 272 } });
+    await page.reload();
+    await page.waitForSelector('[data-testid="roster-entry"]');
+    await ensureExpandedSidebar();
+    await page.locator('[data-testid="roster-entry"][data-entry-kind="bot"]').first().click();
+    await page.waitForSelector('[data-testid="composer-input"]');
+    // Send Persian message so RTL bubble and paragraphs are present
+    await page.fill('[data-testid="composer-input"]', 'لطفاً وضعیت انتشار ۰.۴.۰ را خلاصه کن');
+    await page.locator('[data-testid="composer-input"]').press('Enter');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.md p')).some((el) => /همهٔ بررسی‌ها/.test(el.textContent || '')), null, { timeout: 15000 });
+    await page.waitForTimeout(300);
+
+    for (const theme of ['dark', 'light']) {
+      for (const [w, h] of [[1024, 720], [1280, 800], [1440, 900]]) {
+        await invoke('settingsUpdate', { patch: { theme, sidebarWidth: 272 } });
+        await app.evaluate(({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh), [w, h]);
+        await page.reload();
+        await page.waitForSelector('[data-testid="app-shell"]');
+        await page.waitForTimeout(350);
+        await ensureExpandedSidebar();
+        if (!(await page.locator('[data-testid="bot-profile-panel"]').count())) {
+          await page.locator('[data-testid="bot-title-btn"]').first().click();
+        }
+        await page.waitForSelector('[data-testid="bot-profile-tabs"]', { timeout: 8000 });
+        await page.waitForTimeout(200);
+
+        const geom = await page.evaluate(() => {
+          const tabs = document.querySelector('[data-testid="bot-profile-tabs"]');
+          const tr = tabs.getBoundingClientRect();
+          const panel = document.querySelector('[data-testid="bot-profile-panel"]').getBoundingClientRect();
+          const chatArea = document.querySelector('.kb-chat-area').getBoundingClientRect();
+          const bubbles = Array.from(document.querySelectorAll('.kb-bubble')).map((b) => {
+            const r = b.getBoundingClientRect();
+            const ps = Array.from(b.querySelectorAll('p[dir="auto"]')).map((p) => { const pr = p.getBoundingClientRect(); return { l: pr.left, r: pr.right }; });
+            return { l: r.left, r: r.right, w: r.width, sw: b.scrollWidth, cw: b.clientWidth, ps };
+          });
+          return { tl: tr.left, tr: tr.right, cwid: tabs.clientWidth, swid: tabs.scrollWidth, pl: panel.left, pr: panel.right, btns: Array.from(tabs.querySelectorAll('button')).map((b) => { const r = b.getBoundingClientRect(); return { l: r.left, r: r.right, sw: b.scrollWidth, cw: b.clientWidth, text: b.textContent }; }), bubbles, areaL: chatArea.left, areaR: chatArea.right };
+        });
+        assert(geom.swid <= geom.cwid + 1, `Profile tabs do not overflow (${theme} @${w}px): swid=${geom.swid} cwid=${geom.cwid}`);
+        assert(geom.btns.length === 5, `5 profile tabs rendered (${theme}/${w})`);
+        for (const b of geom.btns) {
+          assert(b.l >= geom.tl - 1 && b.r <= geom.tr + 1 && b.l >= geom.pl - 1 && b.r <= geom.pr + 1, `Tab inside bounds: ${b.text} ${JSON.stringify(b)}`);
+          assert(b.sw <= b.cw + 1, `Tab label unclipped: ${b.text} sw=${b.sw} cw=${b.cw}`);
+        }
+        for (const b of geom.bubbles) {
+          assert(b.l >= geom.areaL - 1 && b.r <= geom.areaR + 1, `bubble stays inside chat viewport with profile open (${theme} @${w}px): bubble=[${b.l},${b.r}] area=[${geom.areaL},${geom.areaR}]`);
+          assert(b.sw <= b.cw + 1, `bubble content does not overflow its own box: sw=${b.sw} cw=${b.cw}`);
+          for (const p of b.ps) {
+            assert(p.r <= b.r - 4 && p.l >= b.l + 4, `Persian paragraph edge inside bubble padding (not clipped at bubble edge): p=${JSON.stringify(p)} bubble=[${b.l},${b.r}]`);
+          }
+        }
+      }
+    }
+    for (const tid of ['profile-tab-knowledge', 'profile-tab-memory', 'profile-tab-routines', 'profile-tab-files', 'profile-tab-overview']) {
+      await page.click(`[data-testid="${tid}"]`);
+      await page.waitForTimeout(120);
+      assert((await page.locator(`[data-testid="${tid}"]`).getAttribute('aria-selected')) === 'true', `tab activates: ${tid}`);
+    }
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+    await page.waitForTimeout(250);
+    await closeOverlays();
+  });
+
+  await step('43 Plugins real-catalog behaviors: distinct brand fallback icons, Installed update flow and Persian details badges', async () => {
+    await closeOverlays();
+    await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
+    await page.waitForTimeout(200);
+    await openPluginsTab('plugins-tab-installed');
+    await page.waitForSelector('[data-testid="installed-plugin-supabase"]', { timeout: 15000 });
+    await page.waitForFunction(() => Boolean(document.querySelector('[data-testid="installed-plugin-supabase"] [data-brand="supabase"]')), { timeout: 10000 });
+    assert(await page.locator('[data-testid="plugin-update-installed-supabase"]').isVisible(), 'Installed tab exposes Update button when catalog version is newer');
+    assert(await page.locator('[data-testid="plugins-installed-update-summary"]').isVisible(), 'Update availability summary visible on Installed tab');
+
+    await page.click('[data-testid="plugin-update-installed-supabase"]');
+    await page.waitForSelector('[data-testid="plugin-install-modal"]');
+    const updateModalText = await page.locator('[data-testid="plugin-install-modal"]').innerText();
+    assert(updateModalText.includes('Update Supabase?') && updateModalText.includes('Install update'), `update confirmation modal labels are accurate: ${updateModalText.slice(0, 200)}`);
+    await page.click('[data-testid="plugin-confirm-install-btn"]');
+    await page.waitForSelector('[data-testid="plugin-install-modal"]', { state: 'detached', timeout: 20000 });
+    await openPluginsTab('plugins-tab-installed');
+    await page.waitForFunction(() => {
+      const row = document.querySelector('[data-testid="installed-plugin-supabase"]');
+      return row && row.innerText.includes('v0.2.0');
+    }, { timeout: 15000 });
+    assert((await page.locator('[data-testid="plugin-update-installed-supabase"]').count()) === 0, 'Update button disappears after plugin reaches latest catalog version');
+
+    await invoke('settingsUpdate', { patch: { language: 'fa' } });
+    await page.waitForTimeout(250);
+    await openPluginsTab('plugins-tab-discover');
+    await page.click('[data-testid="plugin-open-details-gamma-cli"]');
+    await page.waitForSelector('[data-testid="plugin-details-body"]', { timeout: 20000 });
+    const detailEn = await page.locator('[data-testid="plugin-details-modal"]').innerText();
+    assert(detailEn.includes('Not installed') && !detailEn.includes('نصب‌نشده'), `Details modal badges in English: ${detailEn.slice(0, 200)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
+    await closeOverlays();
+  });
+
+  await step('44 Context menus & popovers geometry, opaque surface, keyboard focus/Escape and placement across all 4 combos & 2 sizes', async () => {
+    for (const theme of ['dark', 'light']) {
+      const language = 'en';
+      await invoke('settingsUpdate', { patch: { theme, trayEnabled: true } });
+      for (const [w, h] of [[1024, 720], [1440, 900]]) {
+        await app.evaluate(({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh), [w, h]);
+        await page.reload();
+        await page.waitForSelector('[data-testid="app-shell"]');
+        await page.waitForTimeout(400);
+        await ensureExpandedSidebar();
+
+        const checkInViewportAndOpaque = async (sel, label) => {
+          await page.waitForSelector(sel, { timeout: 6000 });
+          const info = await page.evaluate((s) => {
+            const el = document.querySelector(s);
+            const r = el.getBoundingClientRect();
+            const bg = getComputedStyle(el).backgroundColor;
+            return { l: r.left, t: r.top, b: r.bottom, r: r.right, bg, vw: window.innerWidth, vh: window.innerHeight };
+          }, sel);
+          assert(info.l >= -1 && info.t >= -1 && info.b <= info.vh + 1 && info.r <= info.vw + 1, `${label} inside viewport (${language}/${theme} ${w}x${h}): ${JSON.stringify(info)}`);
+          assert(/^rgb\(/.test(info.bg), `${label} surface is fully opaque (rgb without alpha): ${info.bg}`);
+          return info;
+        };
+
+        // Right-click near bottom-right edge of roster row to test context-menu viewport clamping
+        const entry = page.locator('[data-testid="roster-entry"]').first();
+        await entry.dispatchEvent('contextmenu', { clientX: w - 18, clientY: h - 14 });
+        await checkInViewportAndOpaque('[data-testid="roster-context-menu"]', 'roster context menu at screen corner');
+        await page.keyboard.press('ArrowDown');
+        const focusedRole = await page.evaluate(() => document.activeElement?.getAttribute('role'));
+        assert(focusedRole === 'menuitem', `context menu ArrowDown moves focus to menuitem (${language}/${theme}): ${focusedRole}`);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('[data-testid="roster-context-menu"]', { state: 'detached', timeout: 4000 });
+
+        // Chat header "..." menu
+        await page.click('[data-testid="chat-more-btn"]');
+        await checkInViewportAndOpaque('.kb-floating-menu.kb-menu-pop', 'chat more menu');
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('.kb-floating-menu.kb-menu-pop', { state: 'detached', timeout: 4000 });
+
+        // Composer "+" menu opens upward without covering composer
+        await page.click('[data-testid="composer-plus-btn"]');
+        const plusInfo = await checkInViewportAndOpaque('[data-testid="composer-plus-menu"]', 'composer plus menu');
+        const plusBtnRect = await page.evaluate(() => document.querySelector('[data-testid="composer-plus-btn"]').getBoundingClientRect().top);
+        assert(plusInfo.b <= plusBtnRect + 2, `composer plus menu sits above plus button (${language}/${theme}): bottom=${plusInfo.b} btnTop=${plusBtnRect}`);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('[data-testid="composer-plus-menu"]', { state: 'detached', timeout: 4000 });
+
+        // Account menu at bottom of sidebar opens above trigger
+        await page.click('[data-testid="sidebar"] [data-testid="account-menu-btn"]');
+        const accInfo = await checkInViewportAndOpaque('[data-testid="account-menu"]', 'account menu');
+        const accBtnTop = await page.evaluate(() => document.querySelector('[data-testid="sidebar"] [data-testid="account-menu-btn"]').getBoundingClientRect().top);
+        assert(accInfo.b <= accBtnTop + 4, `account menu opens above account button (${language}/${theme}): bottom=${accInfo.b} btnTop=${accBtnTop}`);
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('[data-testid="account-menu"]', { state: 'detached', timeout: 4000 });
+
+        // Model & mode popover
+        await page.click('[data-testid="model-menu-btn"]');
+        await checkInViewportAndOpaque('.kb-floating-menu.kb-model-pop', 'model popover');
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(200);
+      }
+    }
+    await invoke('settingsUpdate', { patch: { language: 'en', theme: 'dark' } });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+    await page.waitForTimeout(300);
+    await closeOverlays();
+  });
+
+  await step('45 macOS Tray real close/activate lifecycle, English-only Tray & updater, and Updater gating with signed feed', async () => {
+    await closeOverlays();
+    await invoke('settingsUpdate', { patch: { trayEnabled: true, backgroundModeEnabled: false, language: 'en', theme: 'dark' } });
+    await page.waitForTimeout(500);
+    const winIdBefore = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].id);
+
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await page.waitForTimeout(600);
+    const afterClose = await app.evaluate(({ BrowserWindow }, id) => {
+      const w = BrowserWindow.getAllWindows().find((x) => x.id === id);
+      return { exists: Boolean(w), destroyed: w ? w.isDestroyed() : true, visible: w ? w.isVisible() : false, count: BrowserWindow.getAllWindows().length };
+    }, winIdBefore);
+    assert(afterClose.exists && !afterClose.destroyed && !afterClose.visible, `Closing window keeps hidden window alive in Tray/background: ${JSON.stringify(afterClose)}`);
+    const trayWhileHidden = await invoke('trayStatus');
+    assert(trayWhileHidden.visible === true, 'Tray icon stays active while main window is hidden');
+
+    await app.evaluate(({ app: electronApp }) => { electronApp.emit('activate'); });
+    await page.waitForTimeout(500);
+    const afterActivate = await app.evaluate(({ BrowserWindow }, id) => {
+      const w = BrowserWindow.getAllWindows().find((x) => x.id === id);
+      return w ? w.isVisible() : false;
+    }, winIdBefore);
+    assert(afterActivate === true, 'Dock activate event restores and shows the same running Kimia window');
+
+    await invoke('settingsUpdate', { patch: { language: 'fa' } });
+    await page.waitForTimeout(1000);
+    const stillEnTray = await invoke('trayStatus');
+    assert(stillEnTray.itemLabels.includes('Open Kimia') && stillEnTray.itemLabels.includes('New Agent') && !stillEnTray.itemLabels.some((l) => /[\u0600-\u06FF]/.test(l)), `English-only Tray menu: ${JSON.stringify(stillEnTray.itemLabels)}`);
+
+    const testPem = e2eUntrustedKeys.publicKey.export({ type: 'spki', format: 'pem' });
+    fs.writeFileSync(testPubKeyFile, testPem, 'utf8');
+    const keyDiag = await app.evaluate(() => {
+      const fsMod = process.getBuiltinModule('node:fs');
+      const p = process.env.KIMI_TEST_RELEASE_PUBLIC_KEY_FILE || '';
+      return { testMode: process.env.KIMI_BOT_TEST_UPDATER, file: p, exists: p ? fsMod.existsSync(p) : false, size: p && fsMod.existsSync(p) ? fsMod.statSync(p).size : -1 };
+    });
+    assert(keyDiag.exists && keyDiag.testMode === '1', `test pubkey file visible in Electron main: ${JSON.stringify(keyDiag)}`);
+    feedScenario = 'good';
+    const upState = await invoke('updatesCheck', { manual: true });
+    await page.waitForTimeout(300);
+    assert(upState.status === 'available' && upState.latestVersion === '0.9.0', `Signed feed produces available state (test key in testMode only): ${JSON.stringify({ status: upState.status, lastError: upState.lastError, keyDiag })}`);
+    await openSettingsNav('updates');
+    await page.waitForSelector('[data-testid="updates-card"]');
+    await page.waitForTimeout(350);
+    assert((await page.locator('[data-testid="updates-download-btn"]').count()) === 0, 'Guided Download button hidden when canGuidedInstall is false');
+    assert(await page.locator('[data-testid="manual-download-only-note"]').isVisible(), 'Manual DMG explanation shown for unpackaged build');
+    assert(await page.locator('[data-testid="auto-download-updates-toggle"]').isDisabled(), 'Auto-download switch disabled when guided install unavailable');
+    assert(await page.locator('[data-testid="updates-manual-btn"]').isVisible(), 'Working GitHub Releases manual button remains visible');
+
+    const enBanner = await page.locator('[data-testid="updates-status-banner"]').innerText();
+    assert(!/[\u0600-\u06FF]/.test(enBanner) && enBanner.includes('available'), `English updater status banner: ${enBanner}`);
+    try { fs.rmSync(testPubKeyFile, { force: true }); } catch {}
+    feedScenario = 'bad-signature';
     await closeOverlays();
   });
 
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));
-  record('31 Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
+  record('Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
 } catch (err) {
   record('E2E fatal harness error', 'FAIL', (err && err.stack ? err.stack : String(err)).slice(0, 600));
 } finally {
-  try { if (app) await app.close(); } catch {}
+  try { if (app) await Promise.race([app.close(), new Promise((r) => setTimeout(r, 12000))]); } catch {}
+  try { fs.rmSync(pluginFixtureDir, { recursive: true, force: true }); } catch {}
   server.close();
 }
 

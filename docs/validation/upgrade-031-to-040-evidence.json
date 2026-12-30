@@ -1,0 +1,68 @@
+{
+  "testedAt": "2026-12-30T13:27:18.596Z",
+  "upgradePath": "0.3.1 -> 0.4.0",
+  "bundleIds": {
+    "before": "ai.kimibot.desktop",
+    "after": "ai.kimibot.desktop"
+  },
+  "environment": "macOS arm64, real packaged Kimia 0.3.1 (extracted from Kimia-0.3.1-arm64.zip) and real packaged 0.4.0 candidate ZIP, isolated temp data directory, real macOS Keychain, real SQLite migrations, real install-helper shell script and LaunchServices relaunch.",
+  "simulatedParts": [
+    "Only the GitHub Releases API JSON and asset download HTTP transport were served from a controlled 127.0.0.1 loopback HTTP server (testMode URL whitelist for loopback HTTP)."
+  ],
+  "realCryptography": "Manifest was signed with the real production Ed25519 private key on this Mac and verified inside the real 0.3.1 binary against its embedded production public key (KIMI_TEST_RELEASE_PUBLIC_KEY_FILE was NEVER set). SHA-256 of real 0.4.0 ZIP bytes verified inline. App binary ad-hoc codesign checks, ZIP extraction, SQLite migrations, Keychain and install/rollback helper scripts are real.",
+  "productionDifference": "In a public GitHub Release the same manifest, Ed25519 signature, SHA256SUMS and ZIP bytes are served over HTTPS from api.github.com/github.com/release-assets.githubusercontent.com with production hosts enforced by isTrustedAssetDownloadUrl. No production security setting, Gatekeeper or codesign check was disabled.",
+  "passed": 10,
+  "failed": 0,
+  "results": [
+    {
+      "name": "Real packaged 0.3.1 baseline seeded with chats, project, 2 agents, memory, skill, settings and Keychain-backed MCP secret",
+      "state": "PASS",
+      "detail": "baseVersion=0.3.1, schema=4, msgs=2, mcpTestOk=true, mcpServers=44629179-c9fa-4d76-872d-0a5e05675cab"
+    },
+    {
+      "name": "Corrupted 0.4.0 download rejected by SHA-256 verification and partial files cleaned (no invalid package staged)",
+      "state": "PASS",
+      "detail": "checkStatus=available, dlStatus=error, err=Downloaded file failed checksum (SHA-256) verification and was deleted. Please retry the download., partFiles=0"
+    },
+    {
+      "name": "Auto-download setting enabled automatically downloads arm64 0.4.0 ZIP without manual click, verifies SHA-256 + Ed25519 and stages bundle",
+      "state": "PASS",
+      "detail": "status=downloaded, percent=100, zipRequests=1, msg=Update 0.4.0 verified (SHA-256 + Ed25519 signature) and ready."
+    },
+    {
+      "name": "Guided in-app update accepted and handed off to local helper",
+      "state": "PASS",
+      "detail": "{\"ok\":true,\"code\":\"INSTALLING\",\"message\":\"Closing Kimia to install the update and restart…\",\"reasons\":[]}"
+    },
+    {
+      "name": "External install helper completed swap, relaunched 0.4.0 bundle and verified healthy launch (or install result recorded)",
+      "state": "PASS",
+      "detail": "installResult={\"status\":\"success\",\"code\":\"INSTALLED\",\"version\":\"0.4.0\"}, healthMarkers=0"
+    },
+    {
+      "name": "After upgrade running version is packaged 0.4.0 on exact same userData path and Bundle ID unchanged",
+      "state": "PASS",
+      "detail": "version=0.4.0, userDataMatch=true, bundleId=ai.kimibot.desktop"
+    },
+    {
+      "name": "Projects, 2 agents and all conversation messages preserved across 0.3.1 -> 0.4.0 SQLite upgrade",
+      "state": "PASS",
+      "detail": "projects=1, agents=2, msgsBefore=2, msgsAfter=2, schema=4"
+    },
+    {
+      "name": "Settings (theme, etc.), memory and custom Skills preserved across upgrade",
+      "state": "PASS",
+      "detail": "theme=light, lang=en, memoryFound=true, skillFound=true"
+    },
+    {
+      "name": "MCP server config, Skills/MCP persistence and Keychain-encrypted secret survive and decrypt after upgrade",
+      "state": "PASS",
+      "detail": "mcpPresent=true, masked=true, mcpTestAfterOk=true"
+    },
+    {
+      "name": "Plugins subsystem operational after upgrade (real plugin list call returns array without errors)",
+      "state": "PASS",
+      "detail": "installedPluginsCount=8"
+    }
+  ]
+}

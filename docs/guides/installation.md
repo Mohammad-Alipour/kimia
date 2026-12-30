@@ -11,7 +11,7 @@ Language: **English** · [فارسی](fa/installation.md) · Back to [README](..
 
 ## 1. Install and authenticate Kimi Code CLI
 
-Run the official installer (or read the same command inside Kimia under Settings → Engine):
+Run the official installer (or read the same command inside Kimia under Settings → Providers):
 
 ```bash
 curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash
@@ -20,7 +20,7 @@ kimi login
 
 `kimi login` uses the official device-code OAuth flow and writes credentials under `~/.kimi-code`. Kimia never opens, copies, or stores those token files; it starts `kimi acp` processes that reuse the official CLI login.
 
-Kimia checks standard binary locations automatically (`~/.kimi-code/bin/kimi`, `~/.local/bin/kimi`, `/opt/homebrew/bin/kimi`, `/usr/local/bin/kimi`) and also supports a custom binary path in **Settings → Engine** (without changing global shell config).
+Kimia checks standard binary locations automatically (`~/.kimi-code/bin/kimi`, `~/.local/bin/kimi`, `/opt/homebrew/bin/kimi`, `/usr/local/bin/kimi`) and also supports a custom binary path in **Settings → Providers** (without changing global shell config).
 
 ## 2. Install Kimia from a GitHub Release DMG (once a release is published)
 
@@ -55,7 +55,7 @@ Kimia checks standard binary locations automatically (`~/.kimi-code/bin/kimi`, `
      2. Open **System Settings → Privacy & Security** and scroll down to the **Security** section.
      3. Click **Open Anyway** next to the Kimia entry, confirm with Touch ID or your Mac password, then click **Open**.
    - **Never** disable Gatekeeper globally (`sudo spctl --master-disable`), never run `xattr -dr com.apple.quarantine` / `xattr -cr` on downloaded bundles, and never disable SIP. Kimia never performs any of those actions. Only use Open Anyway on a release you have verified via SHA-256 (and the signed manifest) and downloaded from the official repository Releases page.
-6. Open **Settings → Engine** in Kimia: confirm `Kimi Code CLI Engine` shows `authenticated` and a version, or click **Sign in with official Kimi** (opens a terminal view running `kimi login` and re-checks auth automatically).
+6. Open **Settings → Providers** in Kimia: confirm `Kimi Code CLI Engine` shows `authenticated` and a version, or click **Sign in with official Kimi** (opens a terminal view running `kimi login` and re-checks auth automatically).
 
 ## 3. Homebrew installation (prepared — NOT yet operational remotely)
 

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { UiStreamEvent, UpdateState } from '@kimi-bot/protocol';
+import type { UiStreamEvent, UpdateState, VoiceSnapshot } from '@kimi-bot/protocol';
 
 interface ErrorEnvelope {
   ok: false;
@@ -36,6 +36,11 @@ const bridge = {
     const handler = (_event: Electron.IpcRendererEvent, state: { mode: string; effective: 'dark' | 'light'; systemUsesDark: boolean; dockIconFile: string }) => callback(state);
     ipcRenderer.on('kb:icon-state', handler);
     return () => ipcRenderer.removeListener('kb:icon-state', handler);
+  },
+  onVoice: (callback: (state: VoiceSnapshot) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: VoiceSnapshot) => callback(state);
+    ipcRenderer.on('kb:voice', handler);
+    return () => ipcRenderer.removeListener('kb:voice', handler);
   },
   onUpdates: (callback: (state: UpdateState) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: UpdateState) => callback(state);

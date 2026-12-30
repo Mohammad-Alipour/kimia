@@ -364,6 +364,7 @@ export class AppUpdateManager {
     return { ...this.state };
   }
 
+
   private push(): void {
     if (!this.disposed) this.deps.emit(this.getState());
   }
@@ -456,7 +457,14 @@ export class AppUpdateManager {
       httpGetBuffer(manifestUrl, { allowLoopbackTest: this.testMode, kind: 'asset', maxBytes: MAX_META_BYTES, timeoutMs: 20_000 }),
       httpGetBuffer(sigUrl, { allowLoopbackTest: this.testMode, kind: 'asset', maxBytes: MAX_SIG_BYTES, timeoutMs: 20_000 }),
     ]);
-    const manifest = verifyAndParseReleaseManifest(mRes.body, sRes.body.toString('utf8'));
+    let testKeyPem: string | undefined;
+    if (this.testMode && process.env.KIMI_TEST_RELEASE_PUBLIC_KEY_FILE) {
+      try {
+        const f = process.env.KIMI_TEST_RELEASE_PUBLIC_KEY_FILE;
+        if (fs.existsSync(f) && fs.statSync(f).size < 8192) testKeyPem = fs.readFileSync(f, 'utf8');
+      } catch { testKeyPem = undefined; }
+    }
+    const manifest = verifyAndParseReleaseManifest(mRes.body, sRes.body.toString('utf8'), testKeyPem);
     if (manifest.version !== version) {
       throw new AppError('RELEASE_MANIFEST_INVALID', `Manifest version ${manifest.version} does not match release tag ${version}`);
     }
@@ -537,14 +545,14 @@ export class AppUpdateManager {
           const mb = (asset.sizeBytes / (1024 * 1024)).toFixed(1);
           this.state.statusMessage = `Kimia ${info.version} is available (download size ~${mb} MB).`;
           this.push();
-          if (this.state.autoDownload && !this.isHomebrew) void this.download().catch(() => undefined);
+          if (this.state.autoDownload && !this.isHomebrew && this.getState().canGuidedInstall) void this.download().catch(() => undefined);
         } else if (cmp === 0) {
           this.state.status = 'not-available';
           this.state.statusMessage = `Kimia is up to date (${this.state.currentVersion}).`;
           this.push();
         } else {
           this.state.status = 'not-available';
-          this.state.statusMessage = `Downgrade blocked: latest listed version ${info.version} is older than installed ${this.state.currentVersion}.`;
+          this.state.statusMessage = `You are running Kimia ${this.state.currentVersion}, which is newer than the latest published release v${info.version}. No update needed.`;
           this.push();
         }
         return this.getState();

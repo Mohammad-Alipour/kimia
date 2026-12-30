@@ -8,7 +8,8 @@ Only the latest release line receives security fixes. Older preview builds (`0.1
 
 | Version | Supported |
 |---|---|
-| `0.3.x` (latest) | Yes |
+| `0.4.x` (0.4.0 release line — prepared, owner-approved release pending) | Yes |
+| `0.3.x` (`v0.3.1`, current public release until `0.4.0` ships) | Yes |
 | `< 0.3.0` (including `0.2.x` and `0.1.x` previews) | No — please upgrade |
 
 ## Reporting a vulnerability
@@ -57,7 +58,7 @@ We aim to acknowledge reports within 72 hours and provide a remediation plan or 
 - **Keychain ACL on unsigned local rebuilds:** macOS Keychain items created via `safeStorage` are bound to the app's signing identity. Because local unsigned dev rebuilds change code directory hashes, macOS may prompt for Keychain access approval. Use stable Developer ID signed builds for production to avoid repeated prompts.
 - **Backups and pre-migration snapshots:** pre-migration SQLite snapshots in `backups/` and backups taken before encrypted-secret migration may contain plaintext secrets from before migration. Remove old backups once you confirm migration succeeded; store backups on encrypted disks.
 - **Computer Use TCC consent:** macOS Accessibility and Screen Recording must be granted manually in System Settings. Unrevoked macOS-level permissions outside the app cannot be revoked by Kimia alone; revoking inside Kimia ends Kimia's lease and kills its helper child processes.
-- **Auto-update and unsigned builds:** macOS auto-update requires Developer ID signing and notarization. Unsigned builds are for local development only and refuse automatic installation of updates.
+- **Auto-update and Ad-hoc signing:** official release bundles are **Ad-hoc signed** (`codesign --verify --deep --strict`) without an Apple Developer ID certificate or Apple notarization. Instead of Apple's signed-app auto-update chain, Kimia's custom updater downloads a release manifest (`kimia-release.json`) and detached **Ed25519 signature** (`.sig`) and verifies that signature against a **public key pinned inside the application** before parsing notes or downloading packages; the downloaded architecture-specific ZIP is then verified for exact **SHA-256 and byte size**, and the staged `.app` bundle's own ad-hoc codesign integrity and version are verified before atomic swap. A pre-update SQLite backup is taken and healthy-launch verification gates backup deletion, with automatic rollback on failure. First-launch Gatekeeper prompts on a fresh DMG download are resolved by the user through standard macOS **System Settings → Privacy & Security → Open Anyway** — Kimia never disables Gatekeeper, removes quarantine attributes (`xattr -cr`) or runs `spctl --master-disable`.
 
 ## Documented Follow-Up Plan — Remaining Moderate Dev-Only Advisories (as of 2026-12-27)
 

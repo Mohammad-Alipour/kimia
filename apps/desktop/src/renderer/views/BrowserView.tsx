@@ -75,7 +75,7 @@ export function BrowserView(): React.ReactElement {
       const t = await api('browserTabOpen', { projectId, url, activate: true });
       setActiveTabId(t.id);
     } catch (err) {
-      showToast(`Open tab failed: ${(err as Error).message}`);
+      showToast('Open tab failed' + ': ' + (err as Error).message);
     }
   };
 
@@ -85,7 +85,7 @@ export function BrowserView(): React.ReactElement {
       const t = await api('browserNavigate', { tabId: current.id, url: urlInput });
       setUrlInput(t.url);
     } catch (err) {
-      showToast(`Navigation failed: ${(err as Error).message}`);
+      showToast('Navigation failed' + ': ' + (err as Error).message);
     }
   };
 
@@ -97,10 +97,10 @@ export function BrowserView(): React.ReactElement {
         .map((s, i) => `${i + 1}. ${s.action} ${s.selector ?? ''}${s.value ? ` = ${String(s.value).slice(0, 60)}` : ''}`)
         .join('\n')}\n\n\`\`\`json\n${JSON.stringify(recordedSteps, null, 2)}\n\`\`\`\n`;
       await api('skillWriteCustom', { name: skillName, description: skillDesc, body, approve: false });
-      showToast('Workflow saved as staged skill — review & approve in Skills & MCP before replay.');
+      showToast('Workflow saved as staged skill — review and approve it in Plugins → Skills before replay.');
       setRecordedSteps(null);
     } catch (err) {
-      showToast(`Save skill failed: ${(err as Error).message}`);
+      showToast('Save skill failed' + ': ' + (err as Error).message);
     } finally {
       setSavingSkill(false);
     }
@@ -111,7 +111,7 @@ export function BrowserView(): React.ReactElement {
       <div style={{ padding: '48px 14px 8px', background: 'var(--surface)', borderBottom: '1px solid var(--border)', flexShrink: 0 }} className="titlebar-drag">
         <div className="row mb-8" style={{ gap: 6, overflowX: 'auto' }}>
           {tabs.map((t) => (
-            <div key={t.id} className={`chip ${current?.id === t.id ? 'selected' : ''}`} style={{ background: current?.id === t.id ? 'var(--selected)' : 'var(--surface-2)', cursor: 'pointer', maxWidth: 210 }} onClick={() => void api('browserTabActivate', { tabId: t.id })}>
+            <div key={t.id} className={`chip ${current?.id === t.id ? 'selected' : ''}`} style={{ background: current?.id === t.id ? 'var(--selected)' : 'var(--surface2)', cursor: 'pointer', maxWidth: 210 }} onClick={() => void api('browserTabActivate', { tabId: t.id })}>
               <span className="truncate">{t.title}</span>
               <button
                 className="icon-btn"
@@ -122,30 +122,30 @@ export function BrowserView(): React.ReactElement {
                   const remaining = await api('browserTabsList', { projectId });
                   if (remaining.length) await api('browserTabActivate', { tabId: remaining[remaining.length - 1].id });
                 }}
-                aria-label="Close tab"
+                aria-label={'Close tab'}
               >
                 <X size={11} />
               </button>
             </div>
           ))}
-          <button className="btn btn-sm" disabled={!projectId} onClick={() => void openTab()} title="Open new browser tab" data-testid="browser-new-tab-btn">
-            <Plus size={13} /> Tab
+          <button className="btn btn-sm" disabled={!projectId} onClick={() => void openTab()} title={'Open new browser tab'} data-testid="browser-new-tab-btn">
+            <Plus size={13} /> {'Tab'}
           </button>
         </div>
 
         <div className="row" style={{ gap: 6 }}>
-          <button className="icon-btn" disabled={!current} onClick={() => current && void api('browserHistoryNav', { tabId: current.id, direction: 'back' })} aria-label="Back">
+          <button className="icon-btn" disabled={!current} onClick={() => current && void api('browserHistoryNav', { tabId: current.id, direction: 'back' })} aria-label={'Back'}>
             <ArrowLeft size={15} />
           </button>
-          <button className="icon-btn" disabled={!current} onClick={() => current && void api('browserHistoryNav', { tabId: current.id, direction: 'forward' })} aria-label="Forward">
+          <button className="icon-btn" disabled={!current} onClick={() => current && void api('browserHistoryNav', { tabId: current.id, direction: 'forward' })} aria-label={'Forward'}>
             <ArrowRight size={15} />
           </button>
-          <button className="icon-btn" disabled={!current} onClick={() => current && void api('browserHistoryNav', { tabId: current.id, direction: 'reload' })} aria-label="Reload">
+          <button className="icon-btn" disabled={!current} onClick={() => current && void api('browserHistoryNav', { tabId: current.id, direction: 'reload' })} aria-label={'Reload'}>
             <RotateCw size={14} />
           </button>
           <div className="row grow" style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 10px' }}>
             <Lock size={12} className="muted" />
-            <input ref={urlInputRef} className="grow" style={{ border: 'none', background: 'transparent', outline: 'none', padding: '6px 8px' }} value={urlInput} onChange={(e) => setUrlInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void navigate()} placeholder="https://…" data-testid="browser-url-input" />
+            <input ref={urlInputRef} className="grow" style={{ border: 'none', background: 'transparent', outline: 'none', padding: '6px 8px' }} value={urlInput} onChange={(e) => setUrlInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void navigate()} placeholder={'https://…'} data-testid="browser-url-input" />
           </div>
           <button className="btn btn-sm btn-primary" data-testid="browser-go-btn" disabled={!current} onClick={() => void navigate()}>
             Go
@@ -156,14 +156,14 @@ export function BrowserView(): React.ReactElement {
               <UserCheck size={12} /> Take over
             </button>
           ) : current ? (
-            <button className="btn btn-sm" onClick={() => void api('browserReleaseLease', { tabId: current.id })} data-testid="browser-release-btn" title="Release lease so an agent with browser scope may act on this tab">
+            <button className="btn btn-sm" onClick={() => void api('browserReleaseLease', { tabId: current.id })} data-testid="browser-release-btn" title={'Release lease so an agent with browser scope may act on this tab'}>
               <ShieldCheck size={12} /> Release to agent
             </button>
           ) : null}
 
           <button
             className="icon-btn"
-            title="Screenshot tab"
+            title={'Screenshot tab'}
             disabled={!current}
             onClick={async () => {
               if (!current) return;
@@ -175,7 +175,7 @@ export function BrowserView(): React.ReactElement {
           </button>
 
           {!recording ? (
-            <button className="btn btn-sm" disabled={!current} title="Record redacted clicks & non-password inputs" onClick={async () => { const id = await ensureActiveSelected(); if (id) { await api('browserWorkflowStart', { tabId: id }); setRecording(true); } }}>
+            <button className="btn btn-sm" disabled={!current} title={'Record redacted clicks & non-password inputs'} onClick={async () => { const id = await ensureActiveSelected(); if (id) { await api('browserWorkflowStart', { tabId: id }); setRecording(true); } }}>
               <CircleDot size={13} style={{ color: 'var(--danger)' }} /> Record
             </button>
           ) : (
@@ -195,13 +195,13 @@ export function BrowserView(): React.ReactElement {
           )}
 
           <div style={{ position: 'relative' }}>
-            <button className="icon-btn" title="History" onClick={async () => { setHistoryItems(await api('browserHistoryList', { projectId, limit: 50 })); setShowHistory((v) => !v); }}>
+            <button className="icon-btn" title={'History'} onClick={async () => { setHistoryItems(await api('browserHistoryList', { projectId, limit: 50 })); setShowHistory((v) => !v); }}>
               <History size={15} />
             </button>
             {showHistory && (
               <div className="card" style={{ position: 'absolute', right: 0, top: 34, width: 340, maxHeight: 340, overflowY: 'auto', zIndex: 150, boxShadow: 'var(--shadow)' }}>
                 <div className="row space-between mb-8">
-                  <strong className="small">Recent page visits</strong>
+                  <strong className="small">{'Recent page visits'}</strong>
                   <button className="icon-btn" onClick={() => setShowHistory(false)}>
                     ✕
                   </button>
@@ -211,7 +211,7 @@ export function BrowserView(): React.ReactElement {
                     <span className="truncate small">{h.title || h.url}</span>
                   </button>
                 ))}
-                {historyItems.length === 0 && <div className="small muted">No history yet</div>}
+                {historyItems.length === 0 && <div className="small muted">{'No history yet'}</div>}
               </div>
             )}
           </div>
@@ -221,7 +221,7 @@ export function BrowserView(): React.ReactElement {
           <div className="row small mt-4">
             <Badge tone={current.controller === 'agent' ? 'warn' : 'ok'}>{current.controller === 'agent' ? 'Agent lease active' : 'User controls tab'}</Badge>
             <span className="muted">
-              Profile: {current.profileId} · Origin: {current.origin} · Sandbox: no preload, no Node, isolated storage
+              {'Profile'}: <span dir="ltr">{current.profileId}</span> · {'Origin'}: <span dir="ltr">{current.origin}</span> · {'Sandbox: no preload, no Node, isolated storage'}
             </span>
           </div>
         )}
@@ -230,32 +230,32 @@ export function BrowserView(): React.ReactElement {
       <div style={{ flex: 1, position: 'relative', background: '#1a262e', minHeight: 0 }} ref={placeholderRef}>
         {!current && (
           <div className="empty-state" style={{ height: '100%' }}>
-            <div style={{ fontWeight: 600, color: 'var(--text)' }}>No browser tabs open</div>
+            <div style={{ fontWeight: 600, color: 'var(--text)' }}>{'No browser tabs open'}</div>
             <p className="small muted" style={{ maxWidth: 480 }}>
-              Open a sandboxed Chromium tab. Pages cannot access Kimia IPC or your credentials. Give agents browser access only after enabling Browser scope on an agent and releasing a tab lease.
+              {'Open a sandboxed Chromium tab. Pages cannot access Kimia IPC or your credentials. Give agents browser access only after enabling Browser scope on an agent and releasing a tab lease.'}
             </p>
             <button className="btn btn-primary" onClick={() => void openTab()} disabled={!projectId} data-testid="browser-open-first-tab">
-              Open browser tab
+              {'Open browser tab'}
             </button>
           </div>
         )}
       </div>
 
       {screenshot && (
-        <Modal title="Browser screenshot" onClose={() => setScreenshot(null)} wide>
-          <img src={screenshot} alt="Browser screenshot" style={{ maxWidth: '100%', borderRadius: 8 }} />
+        <Modal title={'Browser screenshot'} onClose={() => setScreenshot(null)} wide>
+          <img src={screenshot} alt={'Browser screenshot'} style={{ maxWidth: '100%', borderRadius: 8 }} />
         </Modal>
       )}
 
       {recordedSteps && (
         <Modal
-          title={`Workflow draft (${recordedSteps.length} steps recorded)`}
+          title={`Workflow draft (${recordedSteps.length} steps recorded)` }
           onClose={() => setRecordedSteps(null)}
           wide
           footer={
             <>
               <button className="btn" onClick={() => setRecordedSteps(null)}>
-                Discard
+                {'Discard'}
               </button>
               <button className="btn btn-primary" disabled={savingSkill || recordedSteps.length === 0} onClick={() => void saveRecordingAsSkill()}>
                 {savingSkill ? 'Saving…' : 'Save staged skill draft'}
@@ -264,14 +264,14 @@ export function BrowserView(): React.ReactElement {
           }
         >
           <p className="small muted">
-            Passwords, hidden fields, file inputs and checkboxes were never recorded. Review selectors and values below, then save as a staged skill. Replay requires approval.
+            {'Passwords, hidden fields, file inputs and checkboxes were never recorded. Review selectors and values below, then save as a staged skill. Replay requires approval.'}
           </p>
           <pre className="pre-box" style={{ maxHeight: 260 }}>
             {JSON.stringify(recordedSteps, null, 2)}
           </pre>
           <div className="form-grid mt-8">
-            <input className="input" value={skillName} onChange={(e) => setSkillName(e.target.value)} placeholder="Skill name" />
-            <input className="input" value={skillDesc} onChange={(e) => setSkillDesc(e.target.value)} placeholder="Description" />
+            <input className="input" value={skillName} onChange={(e) => setSkillName(e.target.value)} placeholder={'Skill name'} />
+            <input className="input" value={skillDesc} onChange={(e) => setSkillDesc(e.target.value)} placeholder={'Description'} />
           </div>
         </Modal>
       )}

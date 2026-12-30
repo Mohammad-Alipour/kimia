@@ -1,15 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Plus, ArrowUp, Square, Paperclip, AtSign, Monitor, MoreHorizontal, ChevronRight, ChevronDown,
-  ListChecks, Wrench, FolderPlus, ShieldAlert, Pin, Pencil, Users, GitBranch, Download, Archive, Trash2, PanelRightClose,
+  Plus, ArrowUp, Square, Paperclip, AtSign, Monitor, MoreHorizontal, ChevronRight,
+  ListChecks, FolderPlus, ShieldAlert, Pin, Pencil, Users, GitBranch, Download, Archive, Trash2, PanelRightClose, PanelLeft, Copy, Mic, ArrowDown, FileText,
 } from 'lucide-react';
-import type { Activity, Agent, Artifact, Message, SessionConfigOption } from '@kimi-bot/protocol';
+import type { Activity, Agent, Artifact, Message, SessionConfigOption, VoiceSnapshot, SkillInfo } from '@kimi-bot/protocol';
 import { api, fmtTime } from '../api.js';
 import { Markdown, Modal, StatusBadge, ConfirmModal } from './common.js';
 import { ApprovalCard } from './ApprovalCard.js';
+import { RunErrorBanner } from './RunErrorBanner.js';
+import { FloatingMenu } from './MenuOverlay.js';
+import { FileCard } from './FileCard.js';
+import { FilePreviewView } from './FilePreviewView.js';
+import { ToolRunCard, RunStatusChip } from './ToolRunCard.js';
+import { isStructuredContent } from '../code-highlight.js';
+import { presentRunError } from '../run-error-presentation.js';
 import { BotAvatar } from './BotAvatar.js';
 import { GitWorktreePanel } from './Inspector.js';
 import { useApp } from '../store.js';
+import type { TranslateFn } from '../i18n.js';
 
 type BaseItem =
   | { type: 'msg'; m: Message; ts: number; seq: number }
@@ -19,9 +27,9 @@ type BaseItem =
 export function ChatView(): React.ReactElement {
   const {
     project, projectId, agents, conversations, activeConversationId, messages, activities, pendingApprovals,
-    engineStatus, activeJobs, sessionConfigRevision, setAgentModal, setLoginModalOpen, openConversation,
+    engineStatus, settings, activeJobs, sessionConfigRevision, setAgentModal, setLoginModalOpen, openConversation,
     openDirectWithAgent, refreshProjects, refreshProjectData, refreshEngine, selectProject, showToast,
-    panel, togglePanel, setPanel, setProfileTab, navigate, setSelectedTaskId, refreshAppState, securityState, artifacts, refreshArtifacts,
+    panel, togglePanel, setPanel, setProfileTab, navigate, setSelectedTaskId, refreshAppState, securityState, artifacts, refreshArtifacts, t, sidebarCollapsed, toggleSidebar,
   } = useApp();
 
   const conversation = conversations.find((c) => c.id === activeConversationId) ?? null;
@@ -32,7 +40,7 @@ export function ChatView(): React.ReactElement {
     return (id ? agents.find((a) => a.id === id) : null) ?? (conversation.agentIds[0] ? agents.find((a) => a.id === conversation.agentIds[0]) ?? null : null);
   }, [conversation, agents, isGroup]);
 
-  const titleText = isGroup ? conversation?.title ?? 'Group' : primaryBot?.name ?? conversation?.title ?? 'Chat';
+  const titleText = isGroup ? conversation?.title ?? t('groupFallbackTitle') : primaryBot?.name ?? conversation?.title ?? t('chatFallbackTitle');
 
   const [text, setText] = useState(() => loadDraft(activeConversationId));
   const [attachments, setAttachments] = useState<Artifact[]>([]);
@@ -50,12 +58,64 @@ export function ChatView(): React.ReactElement {
   const [gitOpen, setGitOpen] = useState(false);
   const [deleteConvOpen, setDeleteConvOpen] = useState(false);
   const [archiveConfirm, setArchiveConfirm] = useState(false);
-  const [previewArtifact, setPreviewArtifact] = useState<{ name: string; content?: string; dataUrl?: string; sizeBytes?: number; type: string } | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [contextFile, setContextFile] = useState<{ id: string; name: string } | null>(null);
+  const [composerErr, setComposerErr] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState<'raw' | 'preview'>('raw');
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionSkills, setMentionSkills] = useState<SkillInfo[]>([]);
+  const [mentionPlugins, setMentionPlugins] = useState<Array<{ id: string; displayName: string; enabled: boolean }>>([]);
   const [stickToBottom, setStickToBottom] = useState(true);
 
   const composingRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const plusBtnRef = useRef<HTMLButtonElement>(null);
+  const modelBtnRef = useRef<HTMLButtonElement>(null);
+  const [voiceSnap, setVoiceSnap] = useState<VoiceSnapshot>({ phase: 'idle', mode: 'dictate', sessionText: '', level: 0, error: null, cancelled: false });
+  const voiceSessionRef = useRef<{ active: boolean; baseText: string }>({ active: false, baseText: '' });
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+
+  const mergeVoiceText = (base: string, addition: string): string => {
+    if (!addition.trim()) return base;
+    return base.trim() ? `${base.trimEnd()} ${addition}` : addition;
+  };
+
+  useEffect(() => {
+    const off = window.kimiBot.onVoice((snap) => {
+      setVoiceSnap(snap);
+      const sess = voiceSessionRef.current;
+      if (snap.phase === 'starting' || snap.phase === 'listening' || snap.phase === 'stopping') {
+        if (sess.active && snap.sessionText.trim()) setText(mergeVoiceText(sess.baseText, snap.sessionText));
+      } else if (snap.phase === 'idle') {
+        if (sess.active) {
+          if (snap.cancelled) setText(sess.baseText);
+          else setText(mergeVoiceText(sess.baseText, snap.sessionText));
+          voiceSessionRef.current = { active: false, baseText: '' };
+        }
+      } else if (snap.phase === 'error') {
+        if (sess.active) {
+          setText(sess.baseText);
+          voiceSessionRef.current = { active: false, baseText: '' };
+        }
+        if (snap.error) showToastRef.current(snap.error);
+      }
+    });
+    return () => off();
+  }, []);
+
+  const voiceActive = voiceSnap.phase === 'starting' || voiceSnap.phase === 'listening' || voiceSnap.phase === 'stopping';
+  const voiceActiveRef = useRef(voiceActive);
+  voiceActiveRef.current = voiceActive;
+
+  useEffect(() => () => {
+    if (voiceSessionRef.current.active) {
+      voiceSessionRef.current.active = false;
+      void api('voiceCancel').catch(() => undefined);
+    }
+  }, []);
   const scrollPosByConv = useRef(new Map<string, number>());
   const prevConvIdRef = useRef<string | null>(null);
   const orderMapRef = useRef(new Map<string, number>());
@@ -75,6 +135,10 @@ export function ChatView(): React.ReactElement {
 
   // Switch conversation: save outgoing draft/attachments/scroll and restore incoming ones.
   useEffect(() => {
+    if (voiceSessionRef.current.active) {
+      voiceSessionRef.current.active = false;
+      void api('voiceCancel').catch(() => undefined);
+    }
     const prevId = prevConvIdRef.current;
     if (prevId && prevId !== activeConversationId) {
       saveDraft(prevId, text);
@@ -89,6 +153,9 @@ export function ChatView(): React.ReactElement {
     setPlusMenuOpen(false);
     setMoreMenuOpen(false);
     setStickToBottom(true);
+    setContextFile(null);
+    setComposerErr(null);
+    setPreviewMode('raw');
     requestAnimationFrame(() => {
       const el = scrollRef.current;
       if (!el) return;
@@ -102,11 +169,17 @@ export function ChatView(): React.ReactElement {
   }, [text, activeConversationId]);
 
   useEffect(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.style.height = 'auto';
-    ta.style.height = `${Math.min(122, Math.max(31, ta.scrollHeight))}px`;
-  }, [text]);
+    let raf = 0;
+    raf = requestAnimationFrame(() => {
+      const ta = textareaRef.current;
+      if (!ta) return;
+      ta.style.height = 'auto';
+      const h = Math.min(132, Math.max(28, ta.scrollHeight));
+      ta.style.height = `${h}px`;
+      ta.style.overflowY = ta.scrollHeight > 132 ? 'auto' : 'hidden';
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [text, attachments.length, contextFile, previewMode]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -115,9 +188,28 @@ export function ChatView(): React.ReactElement {
   }, [messages, activities, convApprovals.length, stickToBottom, isBusy]);
 
   useEffect(() => {
-    if (!projectId) return;
+    if (!projectId) { setMentionSkills([]); return; }
     void refreshArtifacts();
+    void api('skillsList', { projectId }).then((list: SkillInfo[]) => setMentionSkills(Array.isArray(list) ? list.filter((sk) => sk.reviewState !== 'staged') : [])).catch(() => setMentionSkills([]));
   }, [projectId, refreshArtifacts]);
+
+  useEffect(() => {
+    void api('pluginsInstalled', {}).then((list: Array<{ id: string; displayName: string; enabled: boolean }>) => setMentionPlugins(Array.isArray(list) ? list : [])).catch(() => setMentionPlugins([]));
+  }, []);
+
+  useEffect(() => { setMentionIndex(0); }, [mentionFilter]);
+
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPlusMenuOpen(false);
+        setModelMenuOpen(false);
+        setMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, []);
 
   const orderSeq = (key: string): number => {
     const m = orderMapRef.current;
@@ -150,15 +242,22 @@ export function ChatView(): React.ReactElement {
   const emergencyStopped = Boolean(securityState?.emergencyStopped);
 
   const send = useCallback(async () => {
+    if (voiceSessionRef.current.active || voiceActiveRef.current) {
+      voiceSessionRef.current.active = false;
+      void api('voiceCancel').catch(() => undefined);
+    }
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0) || !activeConversationId || !project) return;
+    if ((!trimmed && attachments.length === 0 && !contextFile) || !activeConversationId || !project) return;
     const clientRequestId = `req-${crypto.randomUUID()}`;
     const sentText = text;
-    const attIds = attachments.map((a) => a.id);
+    const attIds = Array.from(new Set([...attachments.map((a) => a.id), ...(contextFile ? [contextFile.id] : [])]));
     const prevText = text;
     const prevAtt = attachments;
     setText('');
     setAttachments([]);
+    setContextFile(null);
+    setPreviewMode('raw');
+    setComposerErr(null);
     saveDraft(activeConversationId, '');
     setMentionFilter(null);
     setPlusMenuOpen(false);
@@ -176,16 +275,78 @@ export function ChatView(): React.ReactElement {
     } catch (err) {
       setText(prevText);
       setAttachments(prevAtt);
-      showToast(`Send failed: ${(err as Error).message}`);
+      const msg = (err as Error).message || ('Send failed');
+      setComposerErr(msg.replace(/sessionId[:=]\s*\S+/gi, '').replace(/fake-sess-[a-z0-9-]+/gi, '').slice(0, 300));
+      showToast(msg.replace(/sessionId[:=]\s*\S+/gi, '[session]').slice(0, 160));
     }
-  }, [activeConversationId, attachments, project, selectedMentions, sendAsTask, showToast, text]);
+  }, [activeConversationId, attachments, contextFile, project, selectedMentions, sendAsTask, showToast, text]);
+
+  const startVoice = async (mode: 'dictate' | 'voice') => {
+    if (voiceActive) {
+      if (mode === 'dictate' || voiceSnap.mode === mode) {
+        try { await api('voiceStop'); } catch (err) { showToast((err as Error).message); }
+        return;
+      }
+      voiceSessionRef.current.active = false;
+      await api('voiceCancel').catch(() => undefined);
+    }
+    voiceSessionRef.current = { active: true, baseText: text };
+    try {
+      await api('voiceStart', { mode, locale: 'en-US' });
+    } catch (err) {
+      voiceSessionRef.current = { active: false, baseText: '' };
+      showToast((err as Error).message);
+    }
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (mentionFilter !== null && e.key === 'Escape') { setMentionFilter(null); return; }
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Escape' && mentionFilter !== null) { e.preventDefault(); setMentionFilter(null); return; }
+    if (mentionFilter !== null && mentionItems.length > 0) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); setMentionIndex((i) => (i + 1) % mentionItems.length); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); setMentionIndex((i) => (i - 1 + mentionItems.length) % mentionItems.length); return; }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); chooseMentionItem(mentionItems[Math.min(mentionIndex, mentionItems.length - 1)]!); return; }
+    }
+    if (e.key === 'Enter') {
       if (composingRef.current || e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229) return;
+      const cmd = e.metaKey || e.ctrlKey;
+      const shouldSend = settings.sendWithCmdEnter ? cmd : (!e.shiftKey || cmd);
+      if (shouldSend) { e.preventDefault(); void send(); }
+    }
+  };
+
+  const importClipboardFiles = async (files: FileList | File[]) => {
+    if (!projectId) return;
+    const arr = Array.from(files).slice(0, 10);
+    if (!arr.length) return;
+    const paths: string[] = [];
+    const blobs: File[] = [];
+    for (const f of arr) {
+      const p = window.kimiBot.getPathForFile(f);
+      if (p) paths.push(p);
+      else blobs.push(f);
+    }
+    try {
+      const added: Artifact[] = [];
+      if (paths.length) added.push(...(await api('attachmentsImportPaths', { projectId, conversationId: activeConversationId, paths })));
+      for (const b of blobs) {
+        const buf = new Uint8Array(await b.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+        const ext = (b.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        const name = b.name && b.name.includes('.') ? b.name : `clipboard-${Date.now()}.${ext}`;
+        const one = await api('attachmentsImportData', { projectId, conversationId: activeConversationId, name, dataBase64: btoa(bin) });
+        added.push(one);
+      }
+      if (added.length) { setAttachments((prev) => [...prev, ...added]); void refreshArtifacts(); }
+    } catch (err) {
+      showToast(t('attachFailedToast', { msg: (err as Error).message }));
+    }
+  };
+
+  const onPasteComposer = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (e.clipboardData.files && e.clipboardData.files.length > 0) {
       e.preventDefault();
-      void send();
+      void importClipboardFiles(e.clipboardData.files);
     }
   };
 
@@ -197,18 +358,50 @@ export function ChatView(): React.ReactElement {
     else setMentionFilter(null);
   };
 
-  const insertMention = (a: Agent) => {
+  const mentionItems = useMemo(() => {
+    if (mentionFilter === null || !conversation) return [] as Array<{ key: string; kind: 'agent' | 'plugin' | 'skill'; label: string; value: string; statusText?: string; kindLabel: string; agent?: Agent }>;
+    const q = mentionFilter.trim().toLowerCase();
+    const out: Array<{ key: string; kind: 'agent' | 'plugin' | 'skill'; label: string; value: string; statusText?: string; kindLabel: string; agent?: Agent }> = [];
+    for (const a of agents) {
+      if (a.archivedAt) continue;
+      if (isGroup && !conversation.agentIds.includes(a.id)) continue;
+      if (q && !a.name.toLowerCase().includes(q)) continue;
+      out.push({ key: `a:${a.id}`, kind: 'agent', label: a.name, value: `@${a.name.replace(/\s+/g, '')}`, kindLabel: 'Bot', agent: a });
+    }
+    for (const plg of mentionPlugins) {
+      if (q && !plg.displayName.toLowerCase().includes(q)) continue;
+      out.push({ key: `p:${plg.id}`, kind: 'plugin', label: plg.displayName, value: plg.displayName, statusText: plg.enabled ? t('pluginStatusEnabled') : t('pluginStatusDisabled'), kindLabel: 'Plugin' });
+    }
+    for (const sk of mentionSkills) {
+      if (q && !sk.name.toLowerCase().includes(q)) continue;
+      const enabled = Array.isArray(sk.enabledScopes) && sk.enabledScopes.length > 0;
+      out.push({ key: `s:${sk.id}`, kind: 'skill', label: sk.name, value: sk.name, statusText: enabled ? t('pluginStatusEnabled') : t('pluginStatusDisabled'), kindLabel: 'Skill' });
+    }
+    return out.slice(0, 10);
+  }, [mentionFilter, conversation, agents, mentionPlugins, mentionSkills, isGroup, t]);
+
+  const insertTextToken = (token: string) => {
     const el = textareaRef.current;
     const pos = el?.selectionStart ?? text.length;
     const before = text.slice(0, pos);
     const replaced = before.match(/@([\p{L}\p{N}_-]*)$/u)
-      ? before.replace(/@([\p{L}\p{N}_-]*)$/u, `@${a.name.replace(/\s+/g, '')} `)
-      : `${before}@${a.name.replace(/\s+/g, '')} `;
+      ? before.replace(/@([\p{L}\p{N}_-]*)$/u, token)
+      : `${before}${token}`;
     setText(replaced + text.slice(pos));
-    if (!selectedMentions.includes(a.id)) setSelectedMentions((prev) => [...prev, a.id]);
     setMentionFilter(null);
     setPlusMenuOpen(false);
     setTimeout(() => el?.focus(), 10);
+  };
+
+  const insertMention = (a: Agent) => {
+    insertTextToken(`@${a.name.replace(/\s+/g, '')} `);
+    if (!selectedMentions.includes(a.id)) setSelectedMentions((prev) => [...prev, a.id]);
+    setPlusMenuOpen(false);
+  };
+
+  const chooseMentionItem = (it: { kind: 'agent' | 'plugin' | 'skill'; value: string; agent?: Agent }) => {
+    if (it.kind === 'agent' && it.agent) insertMention(it.agent);
+    else insertTextToken(it.value + ' ');
   };
 
   const pickAttachments = async () => {
@@ -218,7 +411,7 @@ export function ChatView(): React.ReactElement {
       const res = await api('attachmentsPick', { projectId, conversationId: activeConversationId });
       if (Array.isArray(res) && res.length) { setAttachments((prev) => [...prev, ...res]); void refreshArtifacts(); }
     } catch (err) {
-      showToast(`Attach failed: ${(err as Error).message}`);
+      showToast(t('attachFailedToast', { msg: (err as Error).message }));
     }
   };
 
@@ -232,58 +425,107 @@ export function ChatView(): React.ReactElement {
         setAttachments((prev) => [...prev, ...added]); void refreshArtifacts();
       }
     } catch (err) {
-      showToast(`Drop attach failed: ${(err as Error).message}`);
+      showToast(t('dropAttachFailedToast', { msg: (err as Error).message }));
     }
   };
-
-  const mentionCandidates = mentionFilter !== null && conversation
-    ? (isGroup ? agents.filter((a) => conversation.agentIds.includes(a.id)) : agents.filter((a) => !a.archivedAt)).filter(
-        (a) => !mentionFilter || a.name.toLowerCase().replace(/\s+/g, '').includes(mentionFilter) || a.name.toLowerCase().includes(mentionFilter),
-      )
-    : [];
 
   const headerRight = conversation && (
     <div className="kb-head-right">
       {!isGroup && (
-        <button className={`computer-btn ${panel === 'computer' ? 'active' : ''}`} onClick={() => togglePanel('computer')} aria-label="View agent computer" title="Agent computer" data-testid="computer-btn">
+        <button className={`computer-btn ${panel === 'computer' ? 'active' : ''}`} onClick={() => togglePanel('computer')} aria-label={t('viewComputerAria')} title={t('agentComputerTitle')} data-testid="computer-btn">
           <Monitor size={17} />
         </button>
       )}
       <div style={{ position: 'relative' }}>
-        <button className={`kb-icon-btn ${moreMenuOpen ? 'active' : ''}`} onClick={() => setMoreMenuOpen((v) => !v)} aria-label="Conversation actions" data-testid="chat-more-btn">
+        <button ref={moreBtnRef} className={`kb-icon-btn ${moreMenuOpen ? 'active' : ''}`} onClick={() => setMoreMenuOpen((v) => !v)} aria-haspopup="menu" aria-expanded={moreMenuOpen} aria-label={t('conversationActions')} data-testid="chat-more-btn">
           <MoreHorizontal size={18} />
         </button>
         {moreMenuOpen && (
-          <>
-            <div className="kb-pop-backdrop" onClick={() => setMoreMenuOpen(false)} />
-            <div className="kb-menu-pop right" role="menu">
-              <button role="menuitem" onClick={() => { setPanel('profile'); setProfileTab('Overview'); setMoreMenuOpen(false); }}><PanelRightClose size={14} /> {isGroup ? 'Group details' : 'Bot profile'}</button>
+          <FloatingMenu anchorRef={moreBtnRef} placement="bottom" align="end" className="kb-menu-pop" onClose={() => setMoreMenuOpen(false)} style={{ minWidth: 240 }}>
+              <button role="menuitem" onClick={() => { setPanel('profile'); setProfileTab('Overview'); setMoreMenuOpen(false); }}><PanelRightClose size={14} /> {isGroup ? t('groupDetailsItem') : t('botProfileItem')}</button>
               <button role="menuitem" onClick={async () => { await api('conversationUpdate', { conversationId: conversation.id, patch: { pinned: !conversation.pinned } }); await refreshProjectData(); setMoreMenuOpen(false); }}>
-                <Pin size={14} /> {conversation.pinned ? 'Unpin conversation' : 'Pin conversation'}
+                <Pin size={14} /> {conversation.pinned ? t('unpinConversation') : t('pinConversation')}
               </button>
-              <button role="menuitem" onClick={() => { setRenameVal(conversation.title); setRenameOpen(true); setMoreMenuOpen(false); }}><Pencil size={14} /> Rename</button>
-              {isGroup && <button role="menuitem" onClick={() => { setDelegateOpen(true); setMoreMenuOpen(false); }} data-testid="group-delegate-btn"><Users size={14} /> Delegate via coordinator…</button>}
-              {project?.repos.some((r) => r.isGit) && <button role="menuitem" onClick={() => { setGitOpen(true); setMoreMenuOpen(false); }} data-testid="git-worktrees-btn"><GitBranch size={14} /> Git & worktrees</button>}
-              <button role="menuitem" onClick={() => { navigate('browser'); setMoreMenuOpen(false); }}>Open browser workspace</button>
+              <button role="menuitem" onClick={() => { setRenameVal(conversation.title); setRenameOpen(true); setMoreMenuOpen(false); }}><Pencil size={14} /> {t('renameAction')}</button>
+              {isGroup && <button role="menuitem" onClick={() => { setDelegateOpen(true); setMoreMenuOpen(false); }} data-testid="group-delegate-btn"><Users size={14} /> {t('delegateCoordinatorItem')}</button>}
+              {project?.repos.some((r) => r.isGit) && <button role="menuitem" onClick={() => { setGitOpen(true); setMoreMenuOpen(false); }} data-testid="git-worktrees-btn"><GitBranch size={14} /> {t('gitWorktreesItem')}</button>}
+              <button role="menuitem" onClick={() => { navigate('browser'); setMoreMenuOpen(false); }}>{t('openBrowserWorkspace')}</button>
               <button role="menuitem" onClick={async () => {
                 const r = await api('conversationExportMarkdown', { conversationId: conversation.id });
-                if (r) showToast(`Exported: ${r.exportedTo}`);
+                if (r) showToast(t('exportSuccessToast', { path: r.exportedTo }));
                 setMoreMenuOpen(false);
-              }}><Download size={14} /> Export chat as Markdown</button>
+              }}><Download size={14} /> {t('exportMarkdownItem')}</button>
               <div className="kb-menu-sep" />
-              <button role="menuitem" onClick={() => { setArchiveConfirm(true); setMoreMenuOpen(false); }}><Archive size={14} /> Archive conversation</button>
-              {isGroup && <button role="menuitem" className="danger" onClick={() => { setDeleteConvOpen(true); setMoreMenuOpen(false); }}><Trash2 size={14} /> Delete group conversation…</button>}
-            </div>
-          </>
+              <button role="menuitem" onClick={() => { setArchiveConfirm(true); setMoreMenuOpen(false); }}><Archive size={14} /> {t('archiveConversationItem')}</button>
+              {isGroup && <button role="menuitem" className="danger" onClick={() => { setDeleteConvOpen(true); setMoreMenuOpen(false); }}><Trash2 size={14} /> {t('deleteGroupConvItem')}</button>}
+          </FloatingMenu>
         )}
       </div>
+    </div>
+  );
+
+  const isComposerExpanded: boolean = text.includes('\n') || text.length > 90 || attachments.length > 0 || contextFile != null;
+  const hasContentToSend: boolean = Boolean(text.trim() || attachments.length > 0 || contextFile);
+
+  const plusControl = (
+    <div style={{ position: 'relative', flexShrink: 0 }}>
+      <button ref={plusBtnRef} type="button" className="kb-plus-circle" onClick={() => setPlusMenuOpen((v) => !v)} aria-haspopup="menu" aria-expanded={plusMenuOpen} aria-label={t('attachFileItem')} data-testid="composer-plus-btn">
+        <Plus size={17} />
+      </button>
+      {plusMenuOpen && (
+        <FloatingMenu anchorRef={plusBtnRef} placement="top" className="kb-plus-menu" onClose={() => setPlusMenuOpen(false)} testId="composer-plus-menu" autoFocus={false} style={{ width: 272, maxWidth: 'calc(100vw - 16px)' }}>
+            <button role="menuitem" onClick={() => void pickAttachments()} data-testid="attach-btn"><Paperclip size={15} /> {t('attachFileItem')}</button>
+            <div className="kb-menu-sub-label"><AtSign size={13} /> {t('mentionBotLabel')}</div>
+            <div className="kb-mention-grid">
+              {(isGroup ? agents.filter((a) => conversation && conversation.agentIds.includes(a.id)) : agents.filter((a) => !a.archivedAt)).slice(0, 8).map((a) => (
+                <button key={a.id} role="menuitem" onClick={() => insertMention(a)}>{a.name}</button>
+              ))}
+            </div>
+            <div className="kb-menu-sep" />
+            <label className="kb-menu-toggle">
+              <input type="checkbox" checked={sendAsTask} onChange={(e) => setSendAsTask(e.target.checked)} />
+              <span className="fill">{t('sendAsTrackedTask')}</span>
+            </label>
+        </FloatingMenu>
+      )}
+    </div>
+  );
+
+  const rightControls = voiceActive ? (
+    <button type="button" className="kb-voice-recording-btn" onClick={() => void api('voiceStop').catch((err) => showToast((err as Error).message))} aria-label={t('voiceStoppingLabel')} title={t('voiceStoppingLabel')} disabled={voiceSnap.phase === 'stopping'} data-testid="composer-voice-stop-circle">
+      <Square size={10} fill="currentColor" />
+    </button>
+  ) : isBusy && hasContentToSend ? (
+    <>
+      <button type="button" className="kb-composer-icon-btn kb-busy-stop-btn" onClick={() => conversation && void api('conversationCancel', { conversationId: conversation.id, agentId: isGroup ? undefined : primaryBot?.id })} aria-label={t('stopTurnAria')} title={t('stopTurnAria')} data-testid="stop-turn-btn">
+        <Square size={11} fill="currentColor" />
+      </button>
+      <button type="button" className="kb-send" disabled={!engineReady} onClick={() => void send()} aria-label={t('sendMessageAria')} data-testid="send-btn"><ArrowUp size={16} /></button>
+    </>
+  ) : isBusy ? (
+    <button type="button" className="kb-send stop" onClick={() => conversation && void api('conversationCancel', { conversationId: conversation.id, agentId: isGroup ? undefined : primaryBot?.id })} aria-label={t('stopAgentAria')} title={t('stopAgentTitle')} data-testid="stop-turn-btn"><Square size={11} fill="currentColor" /></button>
+  ) : hasContentToSend ? (
+    <button type="button" className="kb-send" disabled={!engineReady} onClick={() => void send()} aria-label={t('sendMessageAria')} data-testid="send-btn"><ArrowUp size={16} /></button>
+  ) : (
+    <div className="kb-composer-right-idle">
+      <button type="button" className="kb-composer-icon-btn" onClick={() => void startVoice('dictate')} aria-label={t('voiceInputAction')} title={t('voiceInputAction')} data-testid="composer-mic-btn">
+        <Mic size={15} />
+      </button>
+      <button type="button" className="kb-voice-btn" onClick={() => void startVoice('voice')} aria-label={t('voiceModeAction')} title={t('voiceModeAction')} data-testid="composer-voice-mode-btn">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+          <path d="M4 10v4M8 6.5v11M12 3v18M16 7v10M20 10v4" />
+        </svg>
+      </button>
     </div>
   );
 
   return (
     <div className="kb-chat-column" data-testid="chat-view">
       <header className="kb-chat-head">
-        <button className="kb-bot-title" onClick={() => { setProfileTab('Overview'); togglePanel('profile'); }} aria-label="Open bot profile" data-testid="bot-title-btn">
+        <button className="kb-icon-btn kb-side-toggle-in-head" onClick={toggleSidebar} aria-label={sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar'} data-testid="sidebar-toggle-btn">
+          <PanelLeft size={17} />
+        </button>
+        <button className="kb-bot-title" onClick={() => { setProfileTab('Overview'); togglePanel('profile'); }} aria-label={t('openBotProfile')} data-testid="bot-title-btn">
           <BotAvatar agent={primaryBot} seed={isGroup ? conversation?.id : undefined} group={isGroup} size={20} showPresence={false} />
           <h1 className="ellipsis">{titleText}</h1>
         </button>
@@ -291,24 +533,21 @@ export function ChatView(): React.ReactElement {
         <div className="kb-head-right">
           {conversation && (
             <div style={{ position: 'relative' }}>
-              <button className={`kb-icon-btn ${modelMenuOpen ? 'active' : ''}`} onClick={() => setModelMenuOpen((v) => !v)} aria-label="Model and approval mode" title="Model & mode" data-testid="model-menu-btn" style={{ fontSize: 11 }}>
+              <button ref={modelBtnRef} className={`kb-icon-btn ${modelMenuOpen ? 'active' : ''}`} onClick={() => setModelMenuOpen((v) => !v)} aria-haspopup="dialog" aria-expanded={modelMenuOpen} aria-label={t('modelAndModeAria')} title={t('modelAndModeTitle')} data-testid="model-menu-btn" style={{ fontSize: 11 }}>
                 <ModeGlyph />
               </button>
               {modelMenuOpen && (
-                <>
-                  <div className="kb-pop-backdrop" onClick={() => setModelMenuOpen(false)} />
-                  <div className="kb-model-pop" role="dialog" aria-label="Model and mode">
-                    <ModelSelect cfgId="model" label="Model" snapshot={snapshot} engineModels={engineStatus?.availableModels ?? []} conversationId={conversation.id} onUpdated={async () => setSnapshot(await api('sessionConfigSnapshot', { conversationId: conversation.id }))} />
-                    <ModelSelect cfgId="thinking" label="Thinking" snapshot={snapshot} engineThinking={engineStatus?.availableThinking ?? []} conversationId={conversation.id} onUpdated={async () => setSnapshot(await api('sessionConfigSnapshot', { conversationId: conversation.id }))} />
+                <FloatingMenu anchorRef={modelBtnRef} placement="bottom" align="end" role="dialog" autoFocus={false} className="kb-model-pop" label={t('modelAndModeDialog')} onClose={() => setModelMenuOpen(false)}>
+                    <ModelSelect cfgId="model" label={t('labelModel')} snapshot={snapshot} engineModels={engineStatus?.availableModels ?? []} conversationId={conversation.id} onUpdated={async () => setSnapshot(await api('sessionConfigSnapshot', { conversationId: conversation.id }))} />
+                    <ModelSelect cfgId="thinking" label={t('labelThinking')} snapshot={snapshot} engineThinking={engineStatus?.availableThinking ?? []} conversationId={conversation.id} onUpdated={async () => setSnapshot(await api('sessionConfigSnapshot', { conversationId: conversation.id }))} />
                     <div className="kb-model-row">
-                      <span>Mode</span>
+                      <span>{t('labelMode')}</span>
                       <select className="select" value={snapshot?.currentModeId === 'plan' ? 'plan' : 'default'} onChange={async (e) => { await api('conversationSetMode', { conversationId: conversation.id, modeId: e.target.value }); setSnapshot(await api('sessionConfigSnapshot', { conversationId: conversation.id })); }} data-testid="mode-select">
-                        <option value="default">Always Ask (Default)</option>
-                        <option value="plan">Plan mode</option>
+                        <option value="default">{t('alwaysAskDefaultOpt')}</option>
+                        <option value="plan">{t('planModeOpt')}</option>
                       </select>
                     </div>
-                  </div>
-                </>
+                </FloatingMenu>
               )}
             </div>
           )}
@@ -318,26 +557,26 @@ export function ChatView(): React.ReactElement {
 
       {emergencyStopped && (
         <div className="kb-banner danger" role="alert" data-testid="emergency-banner">
-          <ShieldAlert size={15} /> <span className="fill">Emergency Stop is active. Running, queued and starting turns, gateway tools and leases are stopped.</span>
-          <button className="btn btn-sm btn-primary" onClick={async () => { await api('securityResumeAfterStop'); await refreshAppState(); }} data-testid="resume-stop-btn">Resume workspace</button>
+          <ShieldAlert size={15} /> <span className="fill">{t('emergencyStopActiveMsg')}</span>
+          <button className="btn btn-sm btn-primary" onClick={async () => { await api('securityResumeAfterStop'); await refreshAppState(); }} data-testid="resume-stop-btn">{t('resumeWorkspace')}</button>
         </div>
       )}
       {!engineReady && !emergencyStopped && (
         <div className={`kb-banner ${engineProbePending ? '' : 'warn'}`} data-testid="engine-setup-banner">
           {engineProbePending ? (
-            <span className="small muted">Checking Kimi engine…</span>
+            <span className="small muted">{t('checkingEngine')}</span>
           ) : engineStatus?.authState === 'auth_required' ? (
             <>
-              <span className="fill small">Kimi sign-in required to run bots.</span>
-              <button className="btn btn-sm btn-primary" onClick={() => setLoginModalOpen(true)} data-testid="open-login-btn">Sign in with Kimi</button>
-              <button className="btn btn-sm" onClick={() => void refreshEngine()}>Retry</button>
+              <span className="fill small">{t('kimiSignInRequired')}</span>
+              <button className="btn btn-sm btn-primary" onClick={() => setLoginModalOpen(true)} data-testid="open-login-btn">{t('signInWithKimiBtn')}</button>
+              <button className="btn btn-sm" onClick={() => void refreshEngine()}>{t('retryAction')}</button>
             </>
           ) : (
             <>
-              <span className="fill small">Kimi Code CLI 2.x was not found automatically.</span>
-              <button className="btn btn-sm btn-primary" onClick={() => void api('engineSelectBinary')}>Locate CLI</button>
-              <button className="btn btn-sm" onClick={() => void api('engineOpenInstallGuide')}>Install guide</button>
-              <button className="btn btn-sm" onClick={() => void api('engineProbe', { force: true }).then(() => refreshEngine())}>Retry</button>
+              <span className="fill small">{t('cliNotFoundBanner')}</span>
+              <button className="btn btn-sm btn-primary" onClick={() => void api('engineSelectBinary')}>{t('locateCliBtn')}</button>
+              <button className="btn btn-sm" onClick={() => void api('engineOpenInstallGuide')}>{t('installGuideBtn')}</button>
+              <button className="btn btn-sm" onClick={() => void api('engineProbe', { force: true }).then(() => refreshEngine())}>{t('retryAction')}</button>
             </>
           )}
         </div>
@@ -346,26 +585,27 @@ export function ChatView(): React.ReactElement {
       {!project ? (
         <div className="kb-empty-hero">
           <div className="kb-hero-mark"><BotAvatar seed="kb-lead" size={56} showPresence={false} /></div>
-          <h2>Add a local workspace to meet your teammates</h2>
-          <p>Choose a project folder on this Mac. Bots keep their own chat, memory and files there and always ask before acting.</p>
+          <h2>{t('onboardTitle')}</h2>
+          <p>{t('onboardBody')}</p>
           <button className="btn btn-primary" onClick={async () => {
             const created = await api('projectCreate', {});
             if (created) { await refreshProjects(); selectProject(created.id); }
-          }} data-testid="onboarding-choose-folder"><FolderPlus size={15} /> Choose workspace folder</button>
+          }} data-testid="onboarding-choose-folder"><FolderPlus size={15} /> {t('chooseWorkspaceFolderBtn')}</button>
         </div>
       ) : agents.filter((a) => !a.archivedAt).length === 0 && !conversation ? (
         <div className="kb-empty-hero">
-          <h2>Meet your first bot</h2>
-          <p>Persistent teammate with its own name, avatar, memory and tools. Powered by your official Kimi Code login.</p>
-          <button className="btn btn-primary" onClick={() => setAgentModal({ open: true, agent: null })} data-testid="create-first-agent-btn"><Plus size={15} /> Create a bot</button>
+          <h2>{t('meetFirstBotTitle')}</h2>
+          <p>{t('meetFirstBotBody')}</p>
+          <button className="btn btn-primary" onClick={() => setAgentModal({ open: true, agent: null })} data-testid="create-first-agent-btn"><Plus size={15} /> {t('createBotBtn')}</button>
         </div>
       ) : !conversation ? (
         <div className="kb-empty-hero">
-          <p>Select a bot or group on the left, or start a new one.</p>
+          <p>{t('selectBotPrompt')}</p>
           {agents[0] && <button className="btn btn-primary" onClick={() => void openDirectWithAgent(agents[0].id)}>Open {agents[0].name}</button>}
         </div>
       ) : (
         <>
+          <div className="kb-chat-scroll-wrap">
           <div
             className="kb-chat-area"
             ref={scrollRef}
@@ -377,17 +617,15 @@ export function ChatView(): React.ReactElement {
             }}
           >
             <div className="kb-transcript">
-              <div className="kb-date">{timelineDateLabel(messages)}</div>
+              <div className="kb-date">{timelineDateLabel(messages, t)}</div>
               {messages.length === 0 && (
                 <div className="kb-day-intro">
                   <BotAvatar agent={primaryBot} seed={isGroup ? conversation.id : undefined} group={isGroup} size={40} />
-                  <div className="mt-4">{isGroup ? `This group has ${conversation.agentIds.length} bots. Mention @BotName to address specific bots; others stay silent.` : `Say hello to ${titleText} to start working together.`}</div>
+                  <div className="mt-4">{isGroup ? t('emptyGroupIntro', { count: conversation.agentIds.length }) : t('sayHelloTo', { name: titleText })}</div>
                 </div>
               )}
               {timeline.map((item) => {
-                if (item.type === 'msg') return <MessageBubble key={`m-${item.m.id}`} m={item.m} isGroup={Boolean(isGroup)} agents={agents} artifacts={artifacts} onOpenArtifact={async (id) => {
-                  try { setPreviewArtifact(await api('artifactPreview', { artifactId: id })); } catch (e) { showToast((e as Error).message); }
-                }} onOpenTask={(taskId) => { setSelectedTaskId(taskId); navigate('tasks'); }} />;
+                if (item.type === 'msg') return <MessageBubble key={`m-${item.m.id}`} m={item.m} isGroup={Boolean(isGroup)} agents={agents} artifacts={artifacts} onOpenArtifact={(id) => setPreviewId(id)} onOpenTask={(taskId) => { setSelectedTaskId(taskId); navigate('tasks'); }} />;
                 if (item.type === 'act') return <ActivityInline key={`a-${item.a.id}`} a={item.a} />;
                 return <HandoffLine key={`h-${item.items[0].id}`} items={item.items} agents={agents} />;
               })}
@@ -400,105 +638,173 @@ export function ChatView(): React.ReactElement {
               {(isBusy || convApprovals.length > 0) && (
                 <div className="kb-running-note" role="status" aria-live="polite" data-testid="running-status-note">
                   <span className="typing"><i /><i /><i /></span>
-                  <span>{convApprovals.length > 0 ? 'Waiting for your approval' : 'Working…'}</span>
+                  <span>{convApprovals.length > 0 ? t('waitingForApproval') : t('workingStatus')}</span>
                 </div>
               )}
             </div>
           </div>
+          {!stickToBottom && (
+            <button type="button" className="kb-scroll-bottom-btn" onClick={() => { const el = scrollRef.current; if (el) { el.scrollTop = el.scrollHeight; setStickToBottom(true); } }} aria-label={t('scrollToBottomLabel')} title={t('scrollToBottomLabel')} data-testid="scroll-to-bottom-btn">
+              <ArrowDown size={16} />
+            </button>
+          )}
+          </div>
 
+          {contextFile && (
+            <div className="kb-compose-wrap" style={{ paddingBottom: 0 }}>
+              <div className="kb-compose-inner">
+                <div className="kb-composer-context-bar" data-testid="composer-context-file-bar">
+                  <FileText size={13} /> <span className="ellipsis" dir="ltr">{contextFile.name}</span>
+                  <span className="fill" />
+                  <button type="button" className="kb-chip-x" onClick={() => setContextFile(null)} aria-label={t('closeAction')} data-testid="remove-context-file-btn">×</button>
+                </div>
+              </div>
+            </div>
+          )}
+          {previewMode === 'preview' ? (
+            <footer className="kb-compose-wrap" onDragOver={(e) => e.preventDefault()} onDrop={(e) => void onDrop(e)}>
+              <div className="kb-compose-inner">
+                <div className="kb-composer expanded-mode multiline" data-testid="composer-preview-mode">
+                  <div className="kb-composer-top-row">
+                    <div className="md composer-preview-box">{text.trim() ? <Markdown content={text} /> : <span className="muted">{t('composerPreviewLabel')}</span>}</div>
+                  </div>
+                  <div className="kb-composer-bottom-row">
+                    {plusControl}
+                    <span className="fill" />
+                    {settings.renderMarkdownInComposer && (
+                      <button type="button" className="kb-md-toggle-pill active" onClick={() => setPreviewMode('raw')} data-testid="composer-md-toggle">{t('composerRawLabel')}</button>
+                    )}
+                    {rightControls}
+                  </div>
+                </div>
+              </div>
+            </footer>
+          ) : (
           <footer className="kb-compose-wrap" onDragOver={(e) => e.preventDefault()} onDrop={(e) => void onDrop(e)}>
             <div className="kb-compose-inner">
-              {mentionCandidates.length > 0 && (
-                <div className="mention-pop" role="listbox" aria-label="Mention teammate">
-                  {mentionCandidates.slice(0, 6).map((a) => (
-                    <button key={a.id} className="nav-item" onMouseDown={(e) => { e.preventDefault(); insertMention(a); }}>
-                      <BotAvatar agent={a} size={22} showPresence={false} /> <span>{a.name}</span> <span className="small muted">{a.role}</span>
-                    </button>
-                  ))}
+              {mentionFilter !== null && mentionItems.length > 0 && (
+                <div className="kb-mention-menu" role="listbox" aria-label={t('mentionTeammateAria')} data-testid="mention-menu">
+                  {mentionItems.map((it, idx) => {
+                    const prevKind = idx > 0 ? mentionItems[idx - 1]!.kind : null;
+                    return (
+                      <React.Fragment key={it.key}>
+                        {prevKind !== it.kind && <div className="kb-mention-group">{it.kind === 'agent' ? t('mentionAgentGroup') : it.kind === 'plugin' ? t('mentionPluginGroup') : t('mentionSkillsGroup')}</div>}
+                        <button type="button" role="option" aria-selected={idx === mentionIndex} className={`kb-mention-item ${idx === mentionIndex ? 'active' : ''}`} onMouseDown={(e) => { e.preventDefault(); chooseMentionItem(it); }} onMouseEnter={() => setMentionIndex(idx)} data-testid="mention-item">
+                          {it.agent ? <BotAvatar agent={it.agent} size={20} showPresence={false} /> : <FileText size={15} className="dim" />}
+                          <span className="ellipsis" dir="auto">{it.label}</span>
+                          {it.statusText && <span className="m-status">{it.statusText}</span>}
+                          <span className="m-kind">{it.kindLabel}</span>
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
                 </div>
               )}
-              {attachments.length > 0 && (
-                <div className="kb-attachment-list" data-testid="attachment-list">
-                  {attachments.map((a) => (
-                    <span key={a.id} className="kb-attachment-chip">
-                      <Paperclip size={12} /> <span className="ellipsis">{a.name}</span>
-                      <button className="kb-chip-x" onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))} aria-label={`Remove ${a.name}`}><Square size={8} /></button>
-                    </span>
-                  ))}
-                </div>
-              )}
-              <div className="kb-composer">
-                <div style={{ position: 'relative', flexShrink: 0 }}>
-                  <button className="kb-plus-circle" onClick={() => setPlusMenuOpen((v) => !v)} aria-label="Add attachment or mention" data-testid="composer-plus-btn">
-                    <Plus size={17} />
-                  </button>
-                  {plusMenuOpen && (
+              {voiceSnap.phase !== 'idle' && (
+                <div className={`kb-voice-bar ${voiceSnap.phase === 'error' ? 'error' : ''}`} role="status" data-testid="voice-live-bar">
+                  <span className={`kb-voice-dot ${voiceSnap.phase === 'listening' ? 'live' : ''}`} />
+                  <span className="kb-voice-status-label">
+                    {voiceSnap.phase === 'starting' ? t('voiceStartingLabel') : voiceSnap.phase === 'stopping' ? t('voiceStoppingLabel') : t('voiceListeningLabel')}
+                  </span>
+                  <span className="kb-voice-meter" aria-hidden="true">
+                    {Array.from({ length: 10 }).map((_, idx) => <i key={idx} className={voiceSnap.level * 10 > idx ? 'on' : ''} />)}
+                  </span>
+                  <span className="kb-voice-preview ellipsis" dir="auto">{voiceSnap.sessionText || t('voiceEmptyHint')}</span>
+                  {voiceSnap.phase === 'error' ? (
+                    <button type="button" className="kb-voice-bar-btn" onClick={() => setVoiceSnap((prev) => ({ ...prev, phase: 'idle', error: null }))}>{t('voiceDoneBtn')}</button>
+                  ) : (
                     <>
-                      <div className="kb-pop-backdrop" onClick={() => setPlusMenuOpen(false)} />
-                      <div className="kb-plus-menu" role="menu" data-testid="composer-plus-menu">
-                        <button role="menuitem" onClick={() => void pickAttachments()} data-testid="attach-btn"><Paperclip size={15} /> Attach file</button>
-                        <div className="kb-menu-sub-label"><AtSign size={13} /> Mention a bot</div>
-                        <div className="kb-mention-grid">
-                          {(isGroup ? agents.filter((a) => conversation.agentIds.includes(a.id)) : agents.filter((a) => !a.archivedAt)).slice(0, 8).map((a) => (
-                            <button key={a.id} role="menuitem" onClick={() => insertMention(a)}>{a.name}</button>
-                          ))}
-                        </div>
-                        <div className="kb-menu-sep" />
-                        <label className="kb-menu-toggle">
-                          <input type="checkbox" checked={sendAsTask} onChange={(e) => setSendAsTask(e.target.checked)} />
-                          <span className="fill">Send as tracked task</span>
-                        </label>
-                      </div>
+                      <button type="button" className="kb-voice-bar-btn" onClick={() => void api('voiceCancel').catch(() => undefined)} data-testid="voice-cancel-btn">{t('voiceCancelBtn')}</button>
+                      <button type="button" className="btn btn-primary kb-voice-bar-done" onClick={() => void api('voiceStop').catch(() => undefined)} disabled={voiceSnap.phase === 'stopping'} data-testid="voice-stop-btn">{t('voiceDoneBtn')}</button>
                     </>
                   )}
                 </div>
-                <textarea
-                  ref={textareaRef}
-                  value={text}
-                  onChange={(e) => onTextChange(e.target.value, e.target.selectionStart)}
-                  onKeyDown={handleKeyDown}
-                  onCompositionStart={() => { composingRef.current = true; }}
-                  onCompositionEnd={() => { composingRef.current = false; }}
-                  placeholder={`Message ${titleText}`}
-                  aria-label="Write a message"
-                  rows={1}
-                  dir="auto"
-                  data-testid="composer-input"
-                />
-                {isBusy && (text.trim() || attachments.length > 0) ? (
+              )}
+              {composerErr && (
+                <div className="kb-composer-context-bar kb-composer-error" role="alert" data-testid="composer-error">
+                  <span className="fill" dir="auto">{composerErr.replace(/sessionId[:=]\s*\S+/gi, '').slice(0, 240)}</span>
+                  <button type="button" className="kb-md-toggle-pill" onClick={() => void send()}>{t('runErrRetry')}</button>
+                  <button type="button" className="kb-chip-x" onClick={() => setComposerErr(null)} aria-label={t('closeAction')}>×</button>
+                </div>
+              )}
+              <div className={`kb-composer ${isComposerExpanded ? 'expanded-mode multiline' : ''}`}>
+                {isComposerExpanded ? (
                   <>
-                    <button className="kb-icon-btn kb-inline-stop" onClick={() => void api('conversationCancel', { conversationId: conversation.id, agentId: isGroup ? undefined : primaryBot?.id })} aria-label="Stop running turn" data-testid="stop-turn-btn">
-                      <Square size={15} />
-                    </button>
-                    <button className="kb-send" disabled={!engineReady} onClick={() => void send()} aria-label="Send message" data-testid="send-btn"><ArrowUp size={17} /></button>
+                    <div className="kb-composer-top-row">
+                      {attachments.length > 0 && (
+                        <div className="kb-composer-attachments-row" data-testid="attachment-list">
+                          {attachments.map((a) => (
+                            <FileCard key={a.id} name={a.name} sizeBytes={a.sizeBytes} contentType={a.contentType} onRemove={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))} removeLabel={t('removeAttachmentAria', { name: a.name })} />
+                          ))}
+                        </div>
+                      )}
+                      <textarea
+                        ref={textareaRef}
+                        value={text}
+                        onChange={(e) => onTextChange(e.target.value, e.target.selectionStart)}
+                        onKeyDown={handleKeyDown}
+                        onPaste={onPasteComposer}
+                        onCompositionStart={() => { composingRef.current = true; }}
+                        onCompositionEnd={() => { composingRef.current = false; }}
+                        placeholder={contextFile ? t('messageAboutFile', { name: contextFile.name }) : attachments.length > 0 ? t('composerAddMessageOrSend') : t('messagePlaceholder', { name: titleText })}
+                        aria-label={t('writeMessageAria')}
+                        rows={2}
+                        dir="auto"
+                        data-testid="composer-input"
+                      />
+                    </div>
+                    <div className="kb-composer-bottom-row">
+                      {plusControl}
+                      <span className="fill" />
+                      {settings.renderMarkdownInComposer && text.trim().length > 0 && (
+                        <button type="button" className="kb-md-toggle-pill" onClick={() => setPreviewMode('preview')} title={t('composerPreviewLabel')} data-testid="composer-md-toggle">M↓</button>
+                      )}
+                      {rightControls}
+                    </div>
                   </>
-                ) : isBusy ? (
-                  <button className="kb-send stop" onClick={() => void api('conversationCancel', { conversationId: conversation.id, agentId: isGroup ? undefined : primaryBot?.id })} aria-label="Stop agent" title="Stop agent" data-testid="stop-turn-btn"><Square size={12} fill="currentColor" /></button>
                 ) : (
-                  <button className="kb-send" disabled={(!text.trim() && attachments.length === 0) || !engineReady} onClick={() => void send()} aria-label="Send message" data-testid="send-btn"><ArrowUp size={17} /></button>
+                  <>
+                    {plusControl}
+                    <textarea
+                      ref={textareaRef}
+                      value={text}
+                      onChange={(e) => onTextChange(e.target.value, e.target.selectionStart)}
+                      onKeyDown={handleKeyDown}
+                      onPaste={onPasteComposer}
+                      onCompositionStart={() => { composingRef.current = true; }}
+                      onCompositionEnd={() => { composingRef.current = false; }}
+                      placeholder={contextFile ? t('messageAboutFile', { name: contextFile.name }) : t('messagePlaceholder', { name: titleText })}
+                      aria-label={t('writeMessageAria')}
+                      rows={1}
+                      dir="auto"
+                      data-testid="composer-input"
+                    />
+                    {rightControls}
+                  </>
                 )}
               </div>
             </div>
           </footer>
+          )}
         </>
       )}
 
       {renameOpen && conversation && (
-        <Modal title="Rename conversation" onClose={() => setRenameOpen(false)} footer={<><button className="btn" onClick={() => setRenameOpen(false)}>Cancel</button><button className="btn btn-primary" onClick={async () => { await api('conversationUpdate', { conversationId: conversation.id, patch: { title: renameVal.trim() || conversation.title } }); await refreshProjectData(); setRenameOpen(false); }}>Save</button></>}>
+        <Modal title={t('renameConversationTitle')} onClose={() => setRenameOpen(false)} footer={<><button className="btn" onClick={() => setRenameOpen(false)}>{t('cancelAction')}</button><button className="btn btn-primary" onClick={async () => { await api('conversationUpdate', { conversationId: conversation.id, patch: { title: renameVal.trim() || conversation.title } }); await refreshProjectData(); setRenameOpen(false); }}>{t('saveAction')}</button></>}>
           <input className="input" value={renameVal} onChange={(e) => setRenameVal(e.target.value)} maxLength={200} autoFocus />
         </Modal>
       )}
       {delegateOpen && conversation && isGroup && <DelegateModal conversation={conversation} agents={agents} onClose={() => setDelegateOpen(false)} />}
       {gitOpen && (
-        <Modal title="Git & isolated worktrees" onClose={() => setGitOpen(false)} wide testId="git-modal">
+        <Modal title={'Git & isolated worktrees'} onClose={() => setGitOpen(false)} wide testId="git-modal">
           <GitWorktreePanel />
         </Modal>
       )}
       {archiveConfirm && conversation && (
         <ConfirmModal
-          title="Archive this conversation?"
-          body="It is hidden from the active chat list. Message history stays stored locally and bot memory/routines are unchanged."
-          confirmLabel="Archive"
+          title={t('archiveConvConfirmTitle')}
+          body={t('archiveConvConfirmBody')}
+          confirmLabel={t('archiveBtnLabel')}
           onCancel={() => setArchiveConfirm(false)}
           onConfirm={async () => {
             await api('conversationUpdate', { conversationId: conversation.id, patch: { archived: true } });
@@ -512,9 +818,9 @@ export function ChatView(): React.ReactElement {
       )}
       {deleteConvOpen && conversation && (
         <ConfirmModal
-          title="Delete group conversation?"
-          body="Deletes this group's messages and conversation record from local storage. Bot profiles, memories and files are kept."
-          confirmLabel="Delete"
+          title={t('deleteGroupConfirmTitle')}
+          body={t('deleteGroupConfirmBody')}
+          confirmLabel={t('deleteAction')}
           danger
           onCancel={() => setDeleteConvOpen(false)}
           onConfirm={async () => {
@@ -525,10 +831,21 @@ export function ChatView(): React.ReactElement {
           }}
         />
       )}
-      {previewArtifact && (
-        <Modal title={previewArtifact.name} onClose={() => setPreviewArtifact(null)} wide>
-          {previewArtifact.type === 'image' && previewArtifact.dataUrl ? <img src={previewArtifact.dataUrl} alt={previewArtifact.name} style={{ maxWidth: '100%', borderRadius: 10 }} /> : <pre className="pre-box" style={{ maxHeight: 460 }} dir="auto">{previewArtifact.content ?? 'Binary or large file'}</pre>}
-        </Modal>
+      {previewId && (
+        <div className="kb-file-preview-overlay">
+        <FilePreviewView
+          artifactId={previewId}
+          knownArtifact={artifacts.find((a) => a.id === previewId) ?? null}
+          onClose={() => setPreviewId(null)}
+          onReplyInMainChat={(id, name) => { setContextFile({ id, name }); setPreviewId(null); setTimeout(() => textareaRef.current?.focus(), 50); }}
+          onAskInChat={async (artifactId, _name, text) => {
+            if (!activeConversationId) return;
+            await api('conversationSend', { conversationId: activeConversationId, text, mentions: [], clientRequestId: `req-${crypto.randomUUID()}`, attachmentIds: [artifactId], asTask: false });
+            setPreviewId(null);
+            setStickToBottom(true);
+          }}
+        />
+        </div>
       )}
     </div>
   );
@@ -555,13 +872,13 @@ function saveDraft(convId: string, value: string): void {
   } catch { /* ignore */ }
 }
 
-function timelineDateLabel(messages: Message[]): string {
+function timelineDateLabel(messages: Message[], t: TranslateFn): string {
   const iso = messages[0]?.createdAt;
   const d = iso ? new Date(iso) : new Date();
-  if (Number.isNaN(d.getTime())) return 'Today';
+  if (Number.isNaN(d.getTime())) return t('todayLabel');
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) return `Today ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-  return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  if (d.toDateString() === now.toDateString()) return `${t('todayLabel')} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
 function ModelSelect({ cfgId, label, snapshot, engineModels, engineThinking, conversationId, onUpdated }: {
@@ -573,7 +890,7 @@ function ModelSelect({ cfgId, label, snapshot, engineModels, engineThinking, con
   conversationId: string;
   onUpdated: () => Promise<void>;
 }): React.ReactElement | null {
-  const { showToast } = useApp();
+  const { showToast, t } = useApp();
   const opt = (snapshot?.configOptions ?? []).find((o) => o.id === cfgId);
   const fallback = cfgId === 'model' ? engineModels ?? [] : engineThinking ?? [];
   const choices = opt?.options
@@ -587,7 +904,7 @@ function ModelSelect({ cfgId, label, snapshot, engineModels, engineThinking, con
       <select className="select" value={current} onChange={async (e) => {
         try { await api('conversationSetOption', { conversationId, configId: cfgId, value: e.target.value }); await onUpdated(); } catch (err) { showToast((err as Error).message); }
       }}>
-        {current === '' && <option value="">Default</option>}
+        {current === '' && <option value="">{t('defaultOptionLabel')}</option>}
         {choices.map((c) => <option key={c.value} value={c.value}>{c.name}</option>)}
       </select>
     </label>
@@ -596,10 +913,17 @@ function ModelSelect({ cfgId, label, snapshot, engineModels, engineThinking, con
 
 function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTask }: {
   m: Message; isGroup: boolean; agents: Agent[]; artifacts: Artifact[];
-  onOpenArtifact: (id: string) => Promise<void>;
+  onOpenArtifact: (id: string) => void | Promise<void>;
   onOpenTask: (taskId: string) => void;
 }): React.ReactElement {
+  const { t, showToast } = useApp();
   if (m.kind === 'notice') {
+    const runErr = presentRunError(m.content, m.metadata);
+    if (runErr) return <RunErrorBanner err={runErr} conversationId={m.conversationId} />;
+    if (m.metadata?.type === 'session_recovery') {
+      const txt = m.metadata.mode === 'new' ? t('sessionRecoveryNewNotice') : m.metadata.mode === 'resume' ? t('sessionRecoveryResumeNotice') : t('sessionRecoveryNoIdNotice');
+      return <div className="kb-notice-line" data-testid="message-notice" dir="auto">{txt}</div>;
+    }
     return <div className="kb-notice-line" data-testid="message-notice" dir="auto">{m.content}</div>;
   }
   if (m.kind === 'task_receipt') {
@@ -618,7 +942,7 @@ function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTa
         {m.metadata?.taskId ? (
           <div className="kb-card-foot">
             <span className="fill" />
-            <button className="btn btn-soft btn-sm" onClick={() => onOpenTask(String(m.metadata?.taskId))} data-testid="open-receipt-task-btn">Review task <ChevronRight size={13} /></button>
+            <button className="btn btn-soft btn-sm" onClick={() => onOpenTask(String(m.metadata?.taskId))} data-testid="open-receipt-task-btn">{t('reviewTaskBtn')} <ChevronRight size={13} /></button>
           </div>
         ) : null}
       </div>
@@ -637,7 +961,7 @@ function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTa
             <div className="kb-msg-atts">
               {attIds.map((id) => {
                 const art = artifacts.find((a) => a.id === id);
-                return <button key={id} className="kb-file-pill" onClick={() => void onOpenArtifact(id)}><Paperclip size={12} /> {art?.name ?? 'Attachment'}</button>;
+                return <FileCard key={id} name={art?.name ?? 'File'} sizeBytes={art?.sizeBytes} contentType={art?.contentType} onOpen={() => onOpenArtifact(id)} testId={`sent-file-card-${id}`} />;
               })}
             </div>
           )}
@@ -651,9 +975,15 @@ function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTa
     <article className={`kb-msg bot ${isGroup ? 'group-message' : ''}`} data-testid="agent-message">
       {isGroup && <BotAvatar agent={senderAgent} seed={senderAgent?.avatarSeed ?? m.senderId ?? senderName} size={23} showPresence={false} />}
       <div className="kb-message-body">
-        {isGroup && <div className="kb-sender"><strong>{senderName}</strong><time>{fmtTime(m.createdAt)}</time></div>}
-        <div className="kb-bubble">
+        {isGroup && <div className="kb-sender"><strong>{senderName}</strong><time className="mono" dir="ltr">{fmtTime(m.createdAt)}</time></div>}
+        <div className={`kb-bubble ${isStructuredContent(String(m.content)) ? 'structured' : ''}`}>
           <Markdown content={String(m.content)} />
+        </div>
+        <div className="kb-msg-actions">
+          <time className="kb-msg-time" dateTime={m.createdAt}>{fmtTime(m.createdAt)}</time>
+          <button type="button" className="kb-msg-copy-btn" aria-label={t('copyAction')} title={t('copyAction')} data-testid="copy-message-btn" onClick={() => { void navigator.clipboard.writeText(String(m.content)).then(() => showToast(t('copiedAction'))).catch(() => undefined); }}>
+            <Copy size={12} /> <span>{t('copyAction')}</span>
+          </button>
         </div>
       </div>
     </article>
@@ -662,6 +992,7 @@ function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTa
 
 function ActivityInline({ a }: { a: Activity }): React.ReactElement {
   const [open, setOpen] = useState(false);
+  const { t } = useApp();
   if (a.kind === 'plan') {
     const entries = (a.payload.entries ?? []) as Array<{ content: string; status: string }>;
     const done = entries.filter((e) => e.status === 'completed').length;
@@ -670,8 +1001,9 @@ function ActivityInline({ a }: { a: Activity }): React.ReactElement {
       <div className="kb-inline-card" data-testid="plan-activity">
         <div className="kb-card-head" onClick={() => setOpen((v) => !v)} style={{ cursor: 'pointer' }}>
           <span className="kb-card-icon"><ListChecks size={15} /></span>
-          <span className="fill"><span className="kb-card-title">Plan</span><span className="kb-card-sub">{done} of {entries.length} steps complete</span></span>
-          <span className={`kb-state-pill ${allDone ? 'ok' : ''}`}>{allDone && <span className="kb-dot live" />}{allDone ? 'Done' : `${done}/${entries.length}`}</span>
+          <span className="fill"><span className="kb-card-title">{t('planTitle')}</span><span className="kb-card-sub">{t('stepsCompleteSub', { done, total: entries.length })}</span></span>
+          <span className="small dim mono" dir="ltr">{done}/{entries.length}</span>
+          <RunStatusChip kind={allDone ? 'completed' : 'running'} />
         </div>
         <div className="kb-report-list">
           {(open ? entries : entries.slice(0, 5)).map((e, i) => (
@@ -687,35 +1019,18 @@ function ActivityInline({ a }: { a: Activity }): React.ReactElement {
   if (a.kind === 'thought') {
     return (
       <details className="kb-thought-line">
-        <summary>Thinking summary</summary>
+        <summary>{t('thinkingSummary')}</summary>
         <div className="pre-box" dir="auto">{String(a.payload.text ?? '')}</div>
       </details>
     );
   }
   if (a.kind !== 'tool') return <></>;
-  const outText = String(a.payload.outputText ?? '');
-  const rawInput = a.payload.rawInput;
-  const command = rawInput && typeof rawInput === 'object' && typeof (rawInput as Record<string, unknown>).command === 'string' ? String((rawInput as Record<string, unknown>).command) : null;
-  return (
-    <div className="kb-tool-line" data-testid="tool-activity">
-      <button className="kb-tool-head" onClick={() => setOpen((v) => !v)}>
-        <Wrench size={13} />
-        <span className="fill ellipsis" dir="ltr">{command ? `$ ${command}` : a.title}</span>
-        <StatusBadge status={a.status} />
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-      </button>
-      {open && (
-        <div className="kb-tool-body">
-          {!command && rawInput != null && <pre className="pre-box" dir="ltr">{typeof rawInput === 'string' ? rawInput : JSON.stringify(rawInput, null, 2)}</pre>}
-          {outText && <pre className="pre-box" dir="auto">{outText}</pre>}
-        </div>
-      )}
-    </div>
-  );
+  return <ToolRunCard a={a} />;
 }
 
 function HandoffLine({ items, agents }: { items: Message[]; agents: Agent[] }): React.ReactElement {
   const [open, setOpen] = useState(false);
+  const { t } = useApp();
   const [detail, setDetail] = useState<{ title: string; taskId: string; messages: Message[]; status: string } | null>(null);
 
   const botIds: string[] = [];
@@ -733,14 +1048,14 @@ function HandoffLine({ items, agents }: { items: Message[]; agents: Agent[] }): 
           <span className="mini-avatars">
             {shownBots.map((b) => <BotAvatar key={b.id} agent={b} size={15} showPresence={false} />)}
           </span>
-          <span>{items.length} messages with {Math.max(1, botIds.length)} Bot{botIds.length === 1 ? '' : 's'}</span>
+          <span>{t('handoffMessagesCount', { count: items.length, bots: Math.max(1, botIds.length) })}</span>
           <ChevronRight size={13} />
         </button>
       </div>
       {open && (
-        <Modal title={`Teammate exchange · ${items.length} message${items.length === 1 ? '' : 's'}`} onClose={() => { setOpen(false); setDetail(null); }} wide>
+        <Modal title={t('teammateExchangeTitle', { count: items.length })} onClose={() => { setOpen(false); setDetail(null); }} wide>
           <div className="form-grid-1">
-            <p className="small muted">Internal handoffs and task dispatches between your bots. Open a task's exchange to inspect the agents' internal conversation.</p>
+            <p className="small muted">{t('teammateExchangeBody')}</p>
             {items.map((m) => (
               <div key={m.id} className="kb-line-item">
                 <div className="fill">
@@ -751,7 +1066,7 @@ function HandoffLine({ items, agents }: { items: Message[]; agents: Agent[] }): 
                   <button className="btn btn-sm" onClick={async () => {
                     const d = await api('taskDetail', { taskId: String(m.metadata?.taskId) });
                     setDetail({ title: d.task.brief.slice(0, 100), taskId: d.task.id, messages: d.messages ?? [], status: d.task.status });
-                  }}>View agent exchange</button>
+                  }}>{t('viewAgentExchange')}</button>
                 ) : null}
               </div>
             ))}
@@ -763,7 +1078,7 @@ function HandoffLine({ items, agents }: { items: Message[]; agents: Agent[] }): 
                 </div>
                 {detail.messages.map((mm) => (
                   <div key={mm.id} className="kb-sub-msg" dir="auto">
-                    <small className="dim">{mm.senderType === 'user' ? 'Delegator brief' : mm.senderType === 'system' ? 'System' : mm.agentName ?? 'Bot'} · {fmtTime(mm.createdAt)}</small>
+                    <small className="dim">{mm.senderType === 'user' ? t('delegatorBriefLabel') : mm.senderType === 'system' ? t('systemLabel') : mm.agentName ?? t('botFallbackName')} · {fmtTime(mm.createdAt)}</small>
                     <div>{mm.content}</div>
                   </div>
                 ))}
@@ -777,7 +1092,7 @@ function HandoffLine({ items, agents }: { items: Message[]; agents: Agent[] }): 
 }
 
 function DelegateModal({ conversation, agents, onClose }: { conversation: { id: string; agentIds: string[] }; agents: Agent[]; onClose: () => void }): React.ReactElement {
-  const { showToast, refreshProjectData } = useApp();
+  const { showToast, refreshProjectData, t } = useApp();
   const members = agents.filter((a) => conversation.agentIds.includes(a.id));
   const defaultCoord = members.find((m) => m.role === 'tech-lead') ?? members[0];
   const [coordId, setCoordId] = useState(defaultCoord?.id ?? '');
@@ -791,25 +1106,25 @@ function DelegateModal({ conversation, agents, onClose }: { conversation: { id: 
     try {
       await api('groupDelegationRun', { conversationId: conversation.id, coordinatorAgentId: coordId, brief, specialistAgentIds: specialists, parallel });
       await refreshProjectData();
-      showToast('Delegation request sent to coordinator.');
+      showToast(t('delegationSentToast'));
       onClose();
     } catch (err) {
-      showToast(`Delegation failed: ${(err as Error).message}`);
+      showToast(t('delegationFailedToast', { msg: (err as Error).message }));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal title="Delegate via coordinator" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy || !brief.trim() || specialists.length === 0} onClick={() => void run()} data-testid="run-delegation-btn">Start delegation</button></>}>
+    <Modal title={t('delegateModalTitle')} onClose={onClose} footer={<><button className="btn" onClick={onClose}>{t('cancelAction')}</button><button className="btn btn-primary" disabled={busy || !brief.trim() || specialists.length === 0} onClick={() => void run()} data-testid="run-delegation-btn">{t('startDelegationBtn')}</button></>}>
       <div className="form-grid-1">
-        <label className="field-label">Goal / brief<textarea className="textarea" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} /></label>
-        <label className="field-label">Coordinator<select className="select" value={coordId} onChange={(e) => setCoordId(e.target.value)}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
-        <div className="field-label">Specialists</div>
+        <label className="field-label">{t('goalBriefLabel')}<textarea className="textarea" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} /></label>
+        <label className="field-label">{t('coordinatorLabel')}<select className="select" value={coordId} onChange={(e) => setCoordId(e.target.value)}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+        <div className="field-label">{t('specialistsLabel')}</div>
         {members.filter((m) => m.id !== coordId).map((m) => (
           <label key={m.id} className="check-row"><input type="checkbox" checked={specialists.includes(m.id)} onChange={(e) => setSpecialists((prev) => e.target.checked ? [...prev, m.id] : prev.filter((x) => x !== m.id))} />{m.name}</label>
         ))}
-        <label className="check-row"><input type="checkbox" checked={parallel} onChange={(e) => setParallel(e.target.checked)} />Delegate in parallel</label>
+        <label className="check-row"><input type="checkbox" checked={parallel} onChange={(e) => setParallel(e.target.checked)} />{t('delegateParallelLabel')}</label>
       </div>
     </Modal>
   );
