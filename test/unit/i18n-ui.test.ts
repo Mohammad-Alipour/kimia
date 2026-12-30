@@ -117,7 +117,7 @@ describe('English-only UI contract with full multilingual RTL content preservati
 
     const chatSrc = readFileSync(fileURLToPath(new URL('../../apps/desktop/src/renderer/components/ChatView.tsx', import.meta.url)), 'utf8');
     expect(chatSrc).toContain('dir="auto"');
-    expect(chatSrc).toContain("sidebarHidden ? 'Show Sidebar' : 'Hide Sidebar'");
+    expect(chatSrc).toContain("sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar'");
   });
 
   it('supports formatted placeholder interpolation in English strings', () => {

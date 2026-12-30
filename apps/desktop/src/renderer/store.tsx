@@ -38,7 +38,6 @@ interface AppContextValue {
   routines: Routine[];
   engineStatus: EngineStatus | null;
   settings: AppSettings;
-  sidebarHidden: boolean;
   setSidebarCollapsed(on: boolean): void;
   setSidebarRailMode(on: boolean): void;
   t: TranslateFn;
@@ -150,20 +149,14 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     setSidebarCollapsedState(on);
     try { localStorage.setItem('kb.sidebarCollapsed.v1', on ? '1' : '0'); } catch { /* ignore */ }
   }, []);
-  // Full collapse: sidebar column width becomes 0 while main content expands; previous width kept in --sidebar-w.
-  const [sidebarHidden, setSidebarHidden] = useState<boolean>(() => {
-    try { return localStorage.getItem('kb.sidebarHidden.v2') === '1'; } catch { return false; }
-  });
-  const toggleSidebar = useCallback(() => {
-    setSidebarHidden((prev) => {
-      const next = !prev;
-      try { localStorage.setItem('kb.sidebarHidden.v2', next ? '1' : '0'); } catch { /* ignore */ }
-      return next;
-    });
+  // Toggle Sidebar switches between full sidebar and the 88px Compact Icon Rail (never hides to 0px, so traffic lights never overlap buttons).
+  useEffect(() => {
+    try { localStorage.removeItem('kb.sidebarHidden.v2'); } catch { /* ignore */ }
   }, []);
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed(!sidebarCollapsed);
+  }, [sidebarCollapsed, setSidebarCollapsed]);
   const setSidebarRailMode = useCallback((on: boolean) => {
-    setSidebarHidden(false);
-    try { localStorage.setItem('kb.sidebarHidden.v2', '0'); } catch { /* ignore */ }
     setSidebarCollapsed(on);
   }, [setSidebarCollapsed]);
   const [settingsSection, setSettingsSectionState] = useState<SettingsSection>(() => {
@@ -683,7 +676,6 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     settings,
     t,
     sidebarCollapsed,
-    sidebarHidden,
     setSidebarCollapsed,
     setSidebarRailMode,
     settingsSection,

@@ -681,9 +681,6 @@ function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
       </div>
 
       <div className="kb-rail-bottom">
-        <button type="button" className="kb-rail-icon-btn" onClick={() => app.setSidebarRailMode(false)} title="Show full sidebar" aria-label="Show full sidebar" data-testid="rail-expand-btn">
-          <PanelLeft size={18} />
-        </button>
         <button
           ref={newBtnRef}
           type="button"

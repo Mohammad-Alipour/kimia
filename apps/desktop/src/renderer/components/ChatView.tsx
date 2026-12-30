@@ -29,7 +29,7 @@ export function ChatView(): React.ReactElement {
     project, projectId, agents, conversations, activeConversationId, messages, activities, pendingApprovals,
     engineStatus, settings, activeJobs, sessionConfigRevision, setAgentModal, setLoginModalOpen, openConversation,
     openDirectWithAgent, refreshProjects, refreshProjectData, refreshEngine, selectProject, showToast,
-    panel, togglePanel, setPanel, setProfileTab, navigate, setSelectedTaskId, refreshAppState, securityState, artifacts, refreshArtifacts, t, sidebarHidden, toggleSidebar,
+    panel, togglePanel, setPanel, setProfileTab, navigate, setSelectedTaskId, refreshAppState, securityState, artifacts, refreshArtifacts, t, sidebarCollapsed, toggleSidebar,
   } = useApp();
 
   const conversation = conversations.find((c) => c.id === activeConversationId) ?? null;
@@ -522,7 +522,7 @@ export function ChatView(): React.ReactElement {
   return (
     <div className="kb-chat-column" data-testid="chat-view">
       <header className="kb-chat-head">
-        <button className="kb-icon-btn kb-side-toggle-in-head" onClick={toggleSidebar} aria-label={sidebarHidden ? 'Show Sidebar' : 'Hide Sidebar'} aria-expanded={!sidebarHidden} title={sidebarHidden ? 'Show Sidebar' : 'Hide Sidebar'} data-testid="sidebar-toggle-btn">
+        <button className="kb-icon-btn kb-side-toggle-in-head" onClick={toggleSidebar} aria-label={sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar'} data-testid="sidebar-toggle-btn">
           <PanelLeft size={17} />
         </button>
         <button className="kb-bot-title" onClick={() => { setProfileTab('Overview'); togglePanel('profile'); }} aria-label={t('openBotProfile')} data-testid="bot-title-btn">

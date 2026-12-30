@@ -169,7 +169,6 @@ function buildAppMenu(): void {
       label: L.viewMenu,
       submenu: [
         { label: L.toggleSidebar, accelerator: 'CmdOrCtrl+B', click: sendMenu('toggle-sidebar') },
-        { label: 'Compact Icon Rail', click: sendMenu('toggle-rail') },
         { label: 'Show Agent Details', click: sendMenu('toggle-agent-details') },
         { type: 'separator' },
         { label: L.chatWorkspace, click: sendMenu('nav-chat') },

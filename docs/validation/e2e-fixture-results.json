@@ -154,7 +154,7 @@
       "detail": ""
     },
     {
-      "name": "31 Full Sidebar collapse (width 0) vs Rail mode (88px), Cmd+B, previous-width restore, draft/scroll preservation and restart persistence",
+      "name": "31 Sidebar toggle collapses to Compact Icon Rail (88px, clear of macOS traffic lights) and restores previous width via button, Cmd+B, menu and restart",
       "state": "PASS",
       "detail": ""
     },

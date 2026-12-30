@@ -118,18 +118,20 @@ describe('macOS window, background and Tray lifecycle policy and English-only na
   });
 });
 
-describe('Sidebar full-collapse vs Rail-mode policy and geometry CSS contract', () => {
+describe('Sidebar Compact Rail toggle policy and geometry CSS contract', () => {
   const css = fs.readFileSync(path.resolve('apps/desktop/src/renderer/styles.css'), 'utf8');
   const storeSrc = fs.readFileSync(path.resolve('apps/desktop/src/renderer/store.tsx'), 'utf8');
 
-  it('full collapse uses 0px sidebar track and preserves rail 88px mode separately with animation and reduced-motion guard', () => {
-    expect(css).toMatch(/\.kb-app\.sidebar-hidden\s*\{\s*grid-template-columns:\s*0px minmax\(0, 1fr\);?\s*\}/);
-    expect(css).toMatch(/\.kb-app\.sidebar-hidden\.with-panel\s*\{\s*grid-template-columns:\s*0px minmax\(0, 1fr\)/);
+  it('Toggle Sidebar collapses to the 88px Compact Icon Rail (never 0px), persists width and clears legacy hidden state', () => {
+    expect(css).not.toContain('.kb-app.sidebar-hidden');
     expect(css).toMatch(/\.kb-app\.sidebar-collapsed\s*\{\s*grid-template-columns:\s*88px minmax\(0, 1fr\)/);
     expect(css).toMatch(/\.kb-app\s*\{[^}]*transition:\s*grid-template-columns/);
     expect(css).toContain('.reduced-motion .kb-app');
-    expect(storeSrc).toContain("localStorage.getItem('kb.sidebarHidden.v2')");
+    expect(css).toContain('.kb-side-toggle-in-head { color: var(--muted); -webkit-app-region: no-drag; }');
     expect(storeSrc).toContain("localStorage.getItem('kb.sidebarCollapsed.v1')");
+    expect(storeSrc).toContain("localStorage.removeItem('kb.sidebarHidden.v2')");
+    expect(storeSrc).not.toContain("useState<boolean>(() => {\n    try { return localStorage.getItem('kb.sidebarHidden.v2')");
+    expect(storeSrc).toContain('setSidebarCollapsed(!sidebarCollapsed)');
     const mainSrc = fs.readFileSync(path.resolve('apps/desktop/src/main/index.ts'), 'utf8');
     expect(mainSrc).toContain("accelerator: 'CmdOrCtrl+B', click: sendMenu('toggle-sidebar')");
     expect(storeSrc).toContain("e.key.toLowerCase() === 'b'");

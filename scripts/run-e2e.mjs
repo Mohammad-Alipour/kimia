@@ -290,14 +290,9 @@ async function clickNativeMenuItem(label) {
 
 async function ensureExpandedSidebar() {
   const cls = (await page.locator('.kb-app').getAttribute('class').catch(() => '')) || '';
-  if (cls.includes('sidebar-hidden')) {
-    await page.click('[data-testid="sidebar-toggle-btn"]').catch(() => undefined);
-    await page.waitForTimeout(260);
-  }
-  const cls2 = (await page.locator('.kb-app').getAttribute('class').catch(() => '')) || '';
-  if (cls2.includes('sidebar-collapsed')) {
-    await page.click('[data-testid="rail-expand-btn"]').catch(() => undefined);
-    await page.waitForTimeout(250);
+  if (cls.includes('sidebar-collapsed')) {
+    await page.keyboard.press('Meta+b').catch(() => undefined);
+    await page.waitForTimeout(300);
   }
 }
 
@@ -1011,8 +1006,9 @@ try {
     await closeOverlays();
   });
 
-  await step('31 Full Sidebar collapse (width 0) vs Rail mode (88px), Cmd+B, previous-width restore, draft/scroll preservation and restart persistence', async () => {
+  await step('31 Sidebar toggle collapses to Compact Icon Rail (88px, clear of macOS traffic lights) and restores previous width via button, Cmd+B, menu and restart', async () => {
     await closeOverlays();
+    await page.evaluate(() => { try { localStorage.setItem('kb.sidebarCollapsed.v1', '0'); } catch {} });
     await ensureExpandedSidebar();
     await page.locator('[data-testid="roster-entry"]').first().click();
     await page.waitForSelector('[data-testid="composer-input"]');
@@ -1040,51 +1036,60 @@ try {
     await app.evaluate(({ BrowserWindow }, sz) => BrowserWindow.getAllWindows()[0].setSize(sz[0], sz[1]), winSzBeforeNarrow);
     await page.waitForTimeout(300);
 
+    // Collapse via header Toggle Sidebar button -> 88px Compact Rail (never 0px, never overlaps traffic lights)
     await page.click('[data-testid="sidebar-toggle-btn"]');
     await page.waitForTimeout(350);
     const collapsed = await page.evaluate(() => {
+      const appEl = document.querySelector('.kb-app');
       const sb = document.querySelector('[data-testid="sidebar"]').getBoundingClientRect();
-      const btn = document.querySelector('[data-testid="sidebar-toggle-btn"]').getBoundingClientRect();
+      const btnEl = document.querySelector('[data-testid="sidebar-toggle-btn"]');
+      const btn = btnEl.getBoundingClientRect();
       const chatEl = document.querySelector('[data-testid="chat-view"]') || document.querySelector('.kb-chat-column');
       const chat = chatEl.getBoundingClientRect();
-      const cs = getComputedStyle(document.querySelector('[data-testid="sidebar"]'));
+      const firstAvatar = document.querySelector('.kb-rail-avatar-btn')?.getBoundingClientRect();
       return {
-        sbW: sb.width, opacity: cs.opacity, btnVisible: btn.width > 0 && btn.height > 0, btnLeft: btn.left,
+        sbW: sb.width, sbX: sb.x, isCollapsedClass: appEl.classList.contains('sidebar-collapsed'), hasHiddenClass: appEl.classList.contains('sidebar-hidden'),
+        railPresent: Boolean(document.querySelector('[data-testid="sidebar-rail"]')),
+        btnW: btn.width, btnH: btn.height, btnLeft: btn.left, btnTop: btn.top,
+        btnAppRegion: getComputedStyle(btnEl).getPropertyValue('-webkit-app-region') || getComputedStyle(btnEl).webkitAppRegion,
+        firstAvatarTop: firstAvatar?.top ?? null, redundantExpandBtnAbsent: !document.querySelector('[data-testid="rail-expand-btn"]'),
         chatL: chat.left, chatR: chat.right, winW: window.innerWidth,
-        title: document.querySelector('[data-testid="sidebar-toggle-btn"]').getAttribute('title'),
-        aria: document.querySelector('[data-testid="sidebar-toggle-btn"]').getAttribute('aria-label'),
-        hasHiddenClass: document.querySelector('.kb-app').classList.contains('sidebar-hidden'),
+        title: btnEl.getAttribute('title'), aria: btnEl.getAttribute('aria-label'),
         draft: document.querySelector('[data-testid="composer-input"]').value,
         messages: document.querySelectorAll('.kb-bubble').length,
       };
     });
-    assert(collapsed.hasHiddenClass && collapsed.sbW <= 1, `sidebar width collapses to 0 (actual ${collapsed.sbW}): ${JSON.stringify(collapsed)}`);
-    assert(collapsed.btnVisible && collapsed.btnLeft < 60 && collapsed.title === 'Show Sidebar' && collapsed.aria === 'Show Sidebar', 'toggle button stays accessible at top-left with Show Sidebar tooltip in collapsed state');
-    assert(collapsed.chatL <= 2 && Math.abs(collapsed.chatR - collapsed.winW) <= 2, `main chat expands into freed sidebar space: ${JSON.stringify(collapsed)}`);
-    assert(collapsed.draft === draftText, `sidebar collapse preserves composer draft: expected=${draftText} got=${collapsed.draft}`);
-    assert(typeof before.msgCount === 'number' && collapsed.messages === before.msgCount, `sidebar collapse preserves loaded messages count (${before.msgCount} -> ${collapsed.messages})`);
+    assert(collapsed.isCollapsedClass && !collapsed.hasHiddenClass && Math.abs(collapsed.sbW - 88) <= 1.5 && collapsed.railPresent, `sidebar collapses to 88px Compact Icon Rail (not 0px hide): ${JSON.stringify(collapsed)}`);
+    assert(collapsed.btnW > 0 && collapsed.btnLeft >= 88 && collapsed.title === 'Show Sidebar' && collapsed.aria === 'Show Sidebar', `toggle button stays accessible to the right of rail, clear of macOS traffic lights (x=14..74), with Show Sidebar tooltip: ${JSON.stringify(collapsed)}`);
+    assert(collapsed.firstAvatarTop === null || collapsed.firstAvatarTop >= 34, `rail icons start below macOS traffic lights (y<=30): ${collapsed.firstAvatarTop}`);
+    assert(collapsed.redundantExpandBtnAbsent, 'redundant bottom rail expand button is removed (header toggle handles expand/collapse)');
+    assert(Math.abs(collapsed.chatL - 88) <= 2 && Math.abs(collapsed.chatR - collapsed.winW) <= 2, `main chat reclaims freed space next to 88px rail: ${JSON.stringify(collapsed)}`);
+    assert(collapsed.draft === draftText && collapsed.messages === before.msgCount, `rail collapse preserves composer draft and loaded messages: ${JSON.stringify(collapsed)}`);
 
+    // Expand via the same header button -> exact previous width (288px)
     await page.click('[data-testid="sidebar-toggle-btn"]');
     await page.waitForTimeout(350);
     const restored = await page.evaluate(() => ({
       sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width,
       title: document.querySelector('[data-testid="sidebar-toggle-btn"]').getAttribute('title'),
       draft: document.querySelector('[data-testid="composer-input"]').value,
+      roster: Boolean(document.querySelector('[data-testid="bot-roster"]')),
     }));
-    assert(Math.abs(restored.sbW - before.sbW) <= 2 && restored.title === 'Hide Sidebar' && restored.draft === draftText, `sidebar restored at previous width with draft intact: ${JSON.stringify(restored)}`);
+    assert(Math.abs(restored.sbW - before.sbW) <= 2 && restored.title === 'Hide Sidebar' && restored.draft === draftText && restored.roster, `header button restores full sidebar at previous 288px width with draft intact: ${JSON.stringify(restored)}`);
 
+    // Cmd+B toggles rail once per press (no double toggle)
     await page.keyboard.press('Meta+b');
     await page.waitForTimeout(450);
-    let afterCmdB = await page.evaluate(() => ({ hidden: document.querySelector('.kb-app').classList.contains('sidebar-hidden'), sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width }));
-    assert(afterCmdB.hidden && afterCmdB.sbW <= 2, `Cmd+B collapses sidebar completely once (no double toggle): ${JSON.stringify(afterCmdB)}`);
+    let afterCmdB = await page.evaluate(() => ({ rail: document.querySelector('.kb-app').classList.contains('sidebar-collapsed'), sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width }));
+    assert(afterCmdB.rail && Math.abs(afterCmdB.sbW - 88) <= 1.5, `Cmd+B collapses sidebar to 88px rail once (no double toggle): ${JSON.stringify(afterCmdB)}`);
     await page.keyboard.press('Meta+b');
     await page.waitForTimeout(450);
-    afterCmdB = await page.evaluate(() => ({ hidden: document.querySelector('.kb-app').classList.contains('sidebar-hidden'), sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width }));
-    assert(!afterCmdB.hidden && Math.abs(afterCmdB.sbW - before.sbW) <= 2, `second Cmd+B restores sidebar at previous width: ${JSON.stringify(afterCmdB)}`);
+    afterCmdB = await page.evaluate(() => ({ rail: document.querySelector('.kb-app').classList.contains('sidebar-collapsed'), sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width }));
+    assert(!afterCmdB.rail && Math.abs(afterCmdB.sbW - before.sbW) <= 2, `second Cmd+B restores sidebar at previous width: ${JSON.stringify(afterCmdB)}`);
 
-    await page.click('[data-testid="sidebar-toggle-btn"]');
-    await page.waitForTimeout(350);
-    await invoke('settingsUpdate', { patch: { sidebarWidth: Math.round(before.sbW) } });
+    // Native View -> Toggle Sidebar menu collapses to rail, and rail persists across full app restart
+    await clickNativeMenuItem('Toggle Sidebar');
+    assert(await page.locator('.kb-app.sidebar-collapsed [data-testid="sidebar-rail"]').count() === 1, 'View > Toggle Sidebar menu item collapses to rail');
     await page.evaluate(() => { window.kimiBot.invoke('appRequestQuit', { mode: 'quit_stop' }).catch(() => undefined); return true; }).catch(() => undefined);
     await page.waitForTimeout(1200).catch(() => undefined);
     await app.close().catch(() => undefined);
@@ -1093,36 +1098,32 @@ try {
     await page.waitForSelector('[data-testid="sidebar-toggle-btn"]', { timeout: 20000 });
     await page.waitForTimeout(500);
     const afterRestart = await page.evaluate(() => ({
+      rail: document.querySelector('.kb-app').classList.contains('sidebar-collapsed'),
       hidden: document.querySelector('.kb-app').classList.contains('sidebar-hidden'),
       sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width,
       btnVisible: document.querySelector('[data-testid="sidebar-toggle-btn"]').getBoundingClientRect().width > 0,
       title: document.querySelector('[data-testid="sidebar-toggle-btn"]').getAttribute('title'),
     }));
-    assert(afterRestart.hidden && afterRestart.btnVisible && afterRestart.title === 'Show Sidebar', `full-hidden sidebar persists after full app restart and toggle stays accessible: ${JSON.stringify(afterRestart)}`);
+    assert(afterRestart.rail && !afterRestart.hidden && Math.abs(afterRestart.sbW - 88) <= 1.5 && afterRestart.btnVisible && afterRestart.title === 'Show Sidebar', `rail mode persists after full app restart with accessible header toggle: ${JSON.stringify(afterRestart)}`);
 
+    // Expanding again from rail via the header toggle restores saved full width
     await page.click('[data-testid="sidebar-toggle-btn"]');
-    await page.waitForTimeout(400);
-    const reopenedW = await page.evaluate(() => document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width);
-    assert(Math.abs(reopenedW - 288) <= 2, `sidebar reopened at saved 288px width after restart: ${reopenedW}`);
-
-    await clickNativeMenuItem('Compact Icon Rail');
-    await page.waitForSelector('[data-testid="sidebar-rail"]');
-    const railBox = await page.locator('[data-testid="sidebar"]').boundingBox();
-    assert(railBox && Math.abs(railBox.width - 88) <= 1.5 && railBox.x === 0, `Compact Icon Rail shows 88px rail at left: ${JSON.stringify(railBox)}`);
-    assert(!(await page.locator('.kb-app').getAttribute('class')).includes('sidebar-hidden'), 'rail mode never applies full-hidden 0px width');
-    assert((await page.locator('[data-testid="sidebar-rail-avatar"]').count()) >= 1, 'rail agent avatars present');
-    await page.click('[data-testid="rail-search-btn"]');
-    await page.waitForSelector('[data-testid="quick-switch-input"]');
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
-    await page.click('[data-testid="rail-expand-btn"]');
     await page.waitForTimeout(350);
     const afterRailExpand = await page.evaluate(() => ({
       sbW: document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width,
-      hidden: document.querySelector('.kb-app').classList.contains('sidebar-hidden'),
+      collapsed: document.querySelector('.kb-app').classList.contains('sidebar-collapsed'),
       roster: Boolean(document.querySelector('[data-testid="bot-roster"]')),
     }));
-    assert(!afterRailExpand.hidden && Math.abs(afterRailExpand.sbW - 288) <= 2 && afterRailExpand.roster, `rail expand button restores full 288px sidebar: ${JSON.stringify(afterRailExpand)}`);
+    assert(!afterRailExpand.collapsed && Math.abs(afterRailExpand.sbW - 288) <= 2 && afterRailExpand.roster, `header toggle from persisted rail restores full 288px sidebar: ${JSON.stringify(afterRailExpand)}`);
+
+    // Legacy kb.sidebarHidden.v2='1' from an earlier build is ignored/cleared and never hides sidebar
+    await page.evaluate(() => { localStorage.setItem('kb.sidebarHidden.v2', '1'); localStorage.setItem('kb.sidebarCollapsed.v1', '0'); });
+    await page.reload();
+    await page.waitForSelector('[data-testid="sidebar"]');
+    await page.waitForTimeout(400);
+    const legacyHiddenW = await page.evaluate(() => document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width);
+    const legacyStored = await page.evaluate(() => localStorage.getItem('kb.sidebarHidden.v2'));
+    assert(legacyHiddenW > 200 && legacyStored === null, `legacy sidebarHidden localStorage is migrated/cleared so sidebar never disappears: w=${legacyHiddenW}, stored=${legacyStored}`);
 
     await page.fill('[data-testid="sidebar-search"]', 'zzz-no-such-agent-filter');
     await page.waitForTimeout(200);
@@ -1134,7 +1135,7 @@ try {
 
   await step('32 Persian content RTL right-aligned in English-only UI (bubbles, composer, code LTR non-overlap, Vazirmatn)', async () => {
     await closeOverlays();
-    await page.evaluate(() => { try { localStorage.removeItem('kb.sidebarHidden.v2'); localStorage.setItem('kb.sidebarCollapsed.v1', '0'); } catch {} });
+    await page.evaluate(() => { try { localStorage.setItem('kb.sidebarCollapsed.v1', '0'); } catch {} });
     await invoke('settingsUpdate', { patch: { theme: 'dark' } });
     await page.reload();
     await page.waitForSelector('[data-testid="sidebar"]');
@@ -1510,7 +1511,7 @@ try {
 
   await step('37 Pure-black #000000 dark tokens, neutral user bubbles, fixed AI left edge and sidebar header geometry', async () => {
     await closeOverlays();
-    await page.evaluate(() => { try { localStorage.removeItem('kb.sidebarHidden.v2'); localStorage.setItem('kb.sidebarCollapsed.v1', '0'); } catch {} });
+    await page.evaluate(() => { try { localStorage.setItem('kb.sidebarCollapsed.v1', '0'); } catch {} });
     await page.reload();
     await page.waitForSelector('[data-testid="roster-entry"]');
     await ensureExpandedSidebar();
@@ -1550,14 +1551,14 @@ try {
     await page.waitForTimeout(150);
 
     // Rail 88px & 54px tiles (via dedicated rail control; header button does full collapse)
-    await clickNativeMenuItem('Compact Icon Rail');
+    await clickNativeMenuItem('Toggle Sidebar');
     await page.waitForTimeout(250);
     const railGeo = await page.evaluate(() => {
       const tile = document.querySelector('.kb-rail-avatar-btn')?.getBoundingClientRect();
       return { railW: document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect().width, tileW: tile?.width, tileH: tile?.height };
     });
     assert(Math.abs(railGeo.railW - 88) <= 1.5 && railGeo.tileW === 54 && railGeo.tileH === 54, `rail 88px & 54px tiles: ${JSON.stringify(railGeo)}`);
-    await page.click('[data-testid="rail-expand-btn"]');
+    await page.click('[data-testid="sidebar-toggle-btn"]');
     await page.waitForTimeout(250);
 
     await page.waitForTimeout(320);
