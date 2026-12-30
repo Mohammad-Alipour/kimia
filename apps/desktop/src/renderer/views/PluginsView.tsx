@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, Plug, AlertTriangle, Trash2, ExternalLink, Search } from 'lucide-react';
 import { comparePluginVersions, type InstalledPlugin, type PluginDetails, type PluginMarketplaceEntry } from '@kimi-bot/protocol';
 import { api } from '../api.js';
@@ -21,6 +21,8 @@ export function PluginsView(): React.ReactElement {
   const [filter, setFilter] = useState<FilterKind>('all');
   const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0; }, [pluginsTab]);
 
   const [installTarget, setInstallTarget] = useState<{ entry?: PluginMarketplaceEntry; custom?: boolean } | null>(null);
   const [customSource, setCustomSource] = useState('');
@@ -211,7 +213,7 @@ export function PluginsView(): React.ReactElement {
             />
           </label>
           {pluginsTab === 'discover' && (
-            <div className="kb-filter-pills" role="group" aria-label="Categories">
+            <div className="kb-filter-pills" role="group" aria-label={lang === 'fa' ? 'دسته‌بندی‌ها' : 'Categories'}>
               {([
                 ['all', te('plgFilterAll', lang)],
                 ['official', te('plgFilterOfficial', lang)],
@@ -238,7 +240,7 @@ export function PluginsView(): React.ReactElement {
         </div>
       )}
 
-      <div className="plugins-scroll-body" data-testid={`plugins-body-${pluginsTab}`}>
+      <div ref={scrollBodyRef} className="plugins-scroll-body" data-testid={`plugins-body-${pluginsTab}`}>
         {pluginsTab === 'discover' && (
           <>
             {market === null && marketErr === null && (
@@ -267,25 +269,27 @@ export function PluginsView(): React.ReactElement {
                     <div key={m.id} className="kb-plugin-card" data-testid={`plugin-card-${m.id}`}>
                       <div className="kb-plugin-card-head">
                         <PluginIcon size={40} iconUrl={m.iconUrl} pluginId={isInstalled ? m.id : undefined} name={m.displayName} />
-                        <button className="kb-plugin-title-btn fill" onClick={() => void openDetails(m.id, isInstalled, m.iconUrl)} title={m.displayName}>
+                        <button className="kb-plugin-title-btn fill" onClick={() => void openDetails(m.id, isInstalled, m.iconUrl)} title={m.displayName} data-testid={`plugin-open-details-${m.id}`}>
                           <b dir="auto">{m.displayName}</b>
-                          {m.version && <span className="mono small muted" dir="ltr">v{m.version}</span>}
+                          {m.version && <span className="mono kb-ver-inline" dir="ltr">v{m.version}</span>}
                         </button>
                         {hasUpdate ? (
-                          <button className="btn btn-sm btn-primary" onClick={() => startInstall(m)} data-testid={`plugin-update-${m.id}`}>{te('plgUpdate', lang)}</button>
-                        ) : isInstalled ? (
-                          <button className="btn btn-sm" onClick={() => void openDetails(m.id, true, m.iconUrl)}>{te('plgInstalledBadge', lang)}</button>
-                        ) : (
-                          <button className="btn btn-sm btn-primary" onClick={() => startInstall(m)} data-testid={`plugin-install-${m.id}`}>{te('plgInstall', lang)}</button>
-                        )}
+                          <button className="btn btn-sm btn-primary kb-plugin-cta-btn" onClick={() => startInstall(m)} data-testid={`plugin-update-${m.id}`}>{te('plgUpdate', lang)}</button>
+                        ) : !isInstalled ? (
+                          <button className="btn btn-sm kb-plugin-install-cta" onClick={() => startInstall(m)} data-testid={`plugin-install-${m.id}`}>{te('plgInstall', lang)}</button>
+                        ) : null}
                       </div>
                       <p className="kb-plugin-desc" dir="auto">{m.shortDescription || m.description}</p>
                       <div className="kb-plugin-meta-row">
-                        <Badge tone={m.tier === 'official' || m.classification === 'official' ? 'info' : 'muted'}>{m.tier === 'curated' ? te('plgFilterCurated', lang) : te('plgFilterOfficial', lang)}</Badge>
+                        <span className="kb-tier-tag">{m.tier === 'curated' ? te('plgFilterCurated', lang) : te('plgFilterOfficial', lang)}</span>
                         {m.billing === 'paid' && <Badge tone="warn">{te('plgPaidLabel', lang)}</Badge>}
-                        {isInstalled && inst && <span className={`small ${inst.enabled ? 'green' : 'muted'}`}>{inst.enabled ? te('plgEnabledLabel', lang) : te('plgDisabledLabel', lang)}</span>}
-                        <span className="fill" />
-                        <button className="kb-link-btn small" onClick={() => void openDetails(m.id, isInstalled, m.iconUrl)} data-testid={`plugin-open-details-${m.id}`}>{te('plgDetails', lang)}</button>
+                        {hasUpdate ? (
+                          <span className="kb-state-tag update">{tr('plgUpdateAvailableBadge')}</span>
+                        ) : isInstalled && inst ? (
+                          <span className={`kb-state-tag ${inst.enabled ? 'ok' : ''}`}>{inst.enabled ? te('plgEnabledLabel', lang) : te('plgDisabledLabel', lang)}</span>
+                        ) : isInstalled ? (
+                          <span className="kb-state-tag ok">{tr('plgInstalledStatusBadge')}</span>
+                        ) : null}
                       </div>
                     </div>
                   );

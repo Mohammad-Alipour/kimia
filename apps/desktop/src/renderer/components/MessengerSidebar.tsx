@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Plus, Plug, ChevronRight, Settings2, Layers3, Activity,
-  PanelLeft, Pencil, Pin, ArrowUp, ArrowDown, EyeOff, Users, Trash2, ShieldCheck, Terminal, Cpu, ListChecks, ShieldAlert, Database, Download, Palette, Bot, Info, MoreHorizontal,
+  Languages, PanelLeft, Pencil, Pin, ArrowUp, ArrowDown, EyeOff, Users, Trash2, ShieldCheck, Terminal, Cpu, ListChecks, ShieldAlert, Database, Download, Palette, Bot, Info, MoreHorizontal,
 } from 'lucide-react';
 import type { Agent, Conversation, Project } from '../types.js';
 import { api } from '../api.js';
 import { Modal, ConfirmModal } from './common.js';
 import { BotAvatar } from './BotAvatar.js';
+import { bi } from '../i18n.js';
 import { useApp, type ViewKey } from '../store.js';
 import { SETTINGS_SECTION_IDS, settingsSectionLabel, type SettingsSection } from '../settings-sections.js';
 import { te } from '../locales-extra.js';
@@ -40,11 +41,10 @@ export function MessengerSidebar(): React.ReactElement {
     project, projects, projectId, agents, conversations, activeConversationId, previews, unread,
     openConversation, openDirectWithAgent, selectProject, setAgentModal, setPanel,
     navigate, showToast, refreshProjects, refreshProjectData, engineStatus, securityState, refreshAppState, t, lang,
-    activeView, settingsSection, setSettingsSection, openSettings, openPlugins, sidebarCollapsed,
+    activeView, settingsSection, setSettingsSection, openSettings, openPlugins, sidebarCollapsed, setQuickSwitchOpen, pendingApprovals, refreshSettings,
   } = useApp();
 
   const [filter, setFilter] = useState('');
-  const [searchOpen, setSearchOpen] = useState(true);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const updateState = useUpdateState();
@@ -79,14 +79,9 @@ export function MessengerSidebar(): React.ReactElement {
       if (detail === 'new-group') setGroupModal({});
       if (detail === 'new-bot') setAgentModal({ open: true, agent: null });
     };
-    const onFocusSearch = () => {
-      setSearchOpen(true);
-      setTimeout(() => document.querySelector<HTMLInputElement>('[data-testid="sidebar-search"]')?.focus(), 80);
-    };
     window.addEventListener('keydown', onKey);
     window.addEventListener('kb:internal-menu', onMenu);
-    window.addEventListener('kb:focus-sidebar-search', onFocusSearch);
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('kb:internal-menu', onMenu); window.removeEventListener('kb:focus-sidebar-search', onFocusSearch); };
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('kb:internal-menu', onMenu); };
   }, [setAgentModal]);
 
   useEffect(() => {
@@ -164,10 +159,18 @@ export function MessengerSidebar(): React.ReactElement {
         <span className="kb-entry-col">
           <span className="kb-entry-top">
             <span className="kb-entry-name ellipsis" dir="auto">{it.name}</span>
-            {it.pinned && <Pin size={11} className="kb-pin-indicator" aria-label="Pinned" />}
+            {it.pinned && <Pin size={11} className="kb-pin-indicator" aria-label={t('pinnedLabel')} />}
             <time dir="ltr">{formatClock(it.time, lang)}</time>
           </span>
           <span className="kb-entry-bottom">
+            {(() => {
+              const convId = it.kind === 'group' ? it.conv.id : it.conversationId;
+              const hasApproval = convId ? pendingApprovals.some((ap) => ap.conversationId === convId) : false;
+              const working = it.kind === 'bot' ? it.agent.status === 'working' : it.conv.agentIds.some((id) => agents.find((a) => a.id === id)?.status === 'working');
+              if (hasApproval) return <span className="kb-row-status needs" dir="auto">{t('statusNeedsApproval')}</span>;
+              if (working) return <span className="kb-row-status working" dir="auto">{t('statusWorking')}</span>;
+              return null;
+            })()}
             <span className="kb-preview ellipsis" dir="auto">{it.preview.replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').slice(0, 120)}</span>
             {it.unread && <span className="kb-unread" aria-label={t('unreadMessagesAria')} />}
           </span>
@@ -254,6 +257,7 @@ export function MessengerSidebar(): React.ReactElement {
   const workspaceLabel = project?.name ?? t('selectWorkspaceLabel');
   const sectionIcons: Record<SettingsSection, React.ComponentType<{ size?: number }>> = {
     general: Settings2,
+    language: Languages,
     appearance: Palette,
     providers: Cpu,
     agents: Bot,
@@ -280,18 +284,10 @@ export function MessengerSidebar(): React.ReactElement {
     <aside className="kb-sidebar" aria-label={t('sidebarAria')} data-testid="sidebar">
       <div className="kb-window-head">
         <button
-          className={`kb-window-circle-btn ${searchOpen ? 'active' : ''}`}
-          onClick={() => {
-            if (!searchOpen) {
-              setSearchOpen(true);
-              setTimeout(() => document.querySelector<HTMLInputElement>('[data-testid="sidebar-search"]')?.focus(), 50);
-            } else {
-              setSearchOpen(false);
-            }
-          }}
-          aria-label={t('searchAction')}
-          title={t('searchAction')}
-          aria-expanded={searchOpen}
+          className="kb-window-circle-btn"
+          onClick={() => setQuickSwitchOpen(true)}
+          aria-label={t('globalSearchAction')}
+          title={`${t('globalSearchAction')} (⌘K)`}
           data-testid="sidebar-search-toggle-btn"
         >
           <Search size={18} />
@@ -356,10 +352,10 @@ export function MessengerSidebar(): React.ReactElement {
         </div>
       ) : (
         <>
-      <div className="kb-sidebar-top" style={{ display: searchOpen ? 'block' : 'none' }}>
+      <div className="kb-sidebar-top">
         <label className="kb-search">
           <Search size={16} />
-          <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setSearchOpen(false); setFilter(''); } }} placeholder={t('searchAction')} aria-label={t('searchConversationsAria')} data-testid="sidebar-search" />
+          <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('filterAgentsPh')} aria-label={t('filterAgentsPh')} data-testid="sidebar-search" />
         </label>
       </div>
 
@@ -383,7 +379,7 @@ export function MessengerSidebar(): React.ReactElement {
             <>
               {pinnedList.length > 0 && (
                 <div className="kb-pinned-section" data-testid="pinned-section">
-                  <div className="kb-roster-group-label"><Pin size={11} /> <span>Pinned</span></div>
+                  <div className="kb-roster-group-label"><Pin size={11} /> <span>{t('pinnedLabel')}</span></div>
                   {pinnedList.map((it) => renderRosterItem(it))}
                 </div>
               )}
@@ -534,6 +530,15 @@ export function MessengerSidebar(): React.ReactElement {
           onSave={async (title) => { await api('conversationUpdate', { conversationId: renameConv.id, patch: { title } }); await refreshProjectData(); setRenameConv(null); }}
         />
       )}
+      <div
+        className="kb-sidebar-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={bi(lang, 'Resize sidebar', 'تغییر عرض سایدبار')}
+        data-testid="sidebar-resizer"
+        onMouseDown={(e) => startSidebarResize(e, refreshSettings)}
+      />
+
       {deleteBot && (
         <ConfirmModal
           title={t('deleteNamedTitle', { name: deleteBot.name })}
@@ -714,11 +719,8 @@ function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
         <button
           type="button"
           className="kb-rail-icon-btn"
-          onClick={() => {
-            toggleSidebar();
-            setTimeout(() => { window.dispatchEvent(new Event('kb:focus-sidebar-search')); }, 150);
-          }}
-          title={t('searchAction')}
+          onClick={() => app.setQuickSwitchOpen(true)}
+          title={t('globalSearchAction')}
           aria-label={t('searchAction')}
           data-testid="rail-search-btn"
         >
@@ -742,7 +744,7 @@ function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
             className="kb-rail-avatar-account"
             onClick={() => { setRailAccOpen((v) => !v); setRailNewOpen(false); }}
             aria-expanded={railAccOpen}
-            aria-label="Workspace menu"
+            aria-label={app.lang === 'fa' ? 'منوی فضای کاری' : 'Workspace menu'}
             data-testid="account-menu-btn"
           >
             <span className="kb-user-avatar">{((app.project?.name || 'K').slice(0, 2)).toUpperCase()}</span>
@@ -776,4 +778,27 @@ function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
       {groupOpen && <GroupModal initialMembers={[]} onClose={() => setGroupOpen(false)} />}
     </div>
   );
+}
+
+function startSidebarResize(e: React.MouseEvent, refreshSettings: () => Promise<void>): void {
+  e.preventDefault();
+  e.stopPropagation();
+  const startX = e.clientX;
+  const appEl = document.querySelector<HTMLElement>('.kb-app');
+  const csW = appEl ? parseFloat(getComputedStyle(appEl).getPropertyValue('--sidebar-w')) : NaN;
+  const startW = !Number.isNaN(csW) ? csW : 272;
+  let latest = startW;
+  const onMove = (ev: MouseEvent) => {
+    latest = Math.max(232, Math.min(360, Math.round(startW + (ev.clientX - startX))));
+    if (appEl) appEl.style.setProperty('--sidebar-w', `${latest}px`);
+  };
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    document.body.style.cursor = '';
+    void api('settingsUpdate', { patch: { sidebarWidth: latest } }).then(() => refreshSettings()).catch(() => undefined);
+  };
+  document.body.style.cursor = 'col-resize';
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
 }

@@ -1,5 +1,24 @@
 # Implementation status — Kimi Bot
 
+## 2026-12-30 — Final v0.4.0 UI Audit pass (PR #18, authoritative current status — NOT merged, NOT released)
+
+- **Branch/PR:** `feat/ui-ux-v0.4-overhaul` → PR #18 (`https://github.com/Mohammad-Alipour/kimia/pull/18`). Continued from `565e021`. **No Merge, no tag, no Release, no `0.4.0` public release.** Release/Updater/Homebrew/Bundle ID (`ai.kimibot.desktop`)/Keychain/data paths untouched. `AGENTS.md` updated for the new owner localization policy.
+- **Owner overrides honored:** pure black `#000000` dark main background (not `#121214`), neutral grey user bubbles (`#2e2e34` dark / `#202020` light, coral & bot-colored bubbles removed), English default + **complete Persian UI** via Settings → Language (10 sections, instant apply, persisted, sidebar left LTR, Persian text RTL Vazirmatn, code LTR, native macOS menus English).
+- **Audit bugs K-1..K-7 fixed (root causes, not negative margins):**
+  - K-1 measured root cause: `scroll-body` zero top padding (card top `167` == filter bottom `167`) + stale scroll offset hiding row-1 heads under filter bar; fixed layout flex rows, opaque filter bar, top padding `22px`, scroll reset on tab change, compact single-CTA cards, pairwise non-overlap E2E at 3 widths.
+  - K-2 `Unknown sessionId`: confirmed `fake-sess-…` from preview fixture DB persisted and later resumed against a new engine process. Structured `run_error` notices (`packages/core/src/run-errors.ts`) + `RunErrorBanner` with Start new session / Retry session / Copy technical details; legacy raw notices sanitized by `presentRunError`. Local history preserved, no auto prompt/tool replay, context not falsely claimed restored.
+  - K-3/K-4/K-5/K-6: fixed AI left-edge alignment (±1px asserted) and shared short/structured bubble system; safe React-token syntax highlighting (no innerHTML) with quiet Wrap/Copy non-overlap; global `Cmd+K` palette vs single sidebar filter input; property-level CSS merge eliminating duplicate conflicting selector blocks while preserving `display: grid`; single `--sidebar-w` persisted drag resize.
+- **New real capabilities wired to backend:** composer expanded bottom-toolbar, Markdown/Raw preview, multi-source `@` menu (agents, installed plugins, skills with real Enabled/Disabled status) with keyboard nav, attachment cards + file-only send, reply-with-file context bar, real clipboard image/file paste (`importAttachmentData` + `attachmentsImportData` IPC), `Cmd+Enter` preference (`sendWithCmdEnter`), inline composer error state; unified `ToolRunCard` status chips & Command/Output/Copy; Agent `Knowledge` tab + model/workspace info; full-area File Preview (line numbers, syntax highlight, native Download `artifactExport`, Pin, `Esc`/Back to chat, contextual bottom composer + continue-in-chat composer handoff, fixed `artifactPreview` `text` field usage); independent Electron Tray status icon with live agents/tasks/approvals submenus and menu items, `trayEnabled` toggle in General settings and `trayStatus` read-only IPC; native menu items `Open Plugins…`, `Show Agent Details`, `Keyboard Shortcuts`.
+- **Roadmap-only (no fake UI):** Cloud Computer/sandbox, Secret Vault UI, Account Sync added to `ROADMAP.md` `Planned / Not Started`.
+- **Local verification results (macOS arm64, Kimi CLI 2.11.0):**
+  - `npm run lint` PASS, `npm run typecheck` PASS, `npm run secret:scan` PASS.
+  - `npm test` — **24 files / 132 tests passed**.
+  - `KIMI_BOT_NO_LIVE_PROVIDER=1 npm run test:e2e` — **PASS=42 FAIL=0**.
+  - `npm run smoke:acp` (real Kimi CLI ACP) — **15 PASS / 0 FAIL / 0 BLOCKED** (negotiation, real prompt stream, permission reject/allow-once, cancel, resume after restart, concurrency).
+  - Arm64 DMG & ZIP built & verified (`verify-dmg.sh` + `verify-package-arch.mjs --arch arm64` PASS, ad-hoc codesign strict valid, all helpers universal slices verified). Local review copy: `~/Downloads/Kimia-0.4.0-arm64-review.dmg` (SHA-256 recorded in delivery report; not published).
+  - Final real Electron gallery in 4 combos (`English/Dark`, `English/Light`, `Persian/Dark`, `Persian/Light`) and 3 sizes captured with `pageErrors = 0` (visually reviewed with ReadMediaFile); full-resolution ZIP `~/Downloads/Kimia-v0.4-UI-Audit-Complete-Review.zip` (`unzip -t` clean).
+
+
 ## 2026-12-29 (follow-up) — Pixel-perfect Grok Composer with real native Speech dictation, agent-colored bubbles & sidebar header fixes (PR #18, NOT merged, NOT released)
 
 - **Owner rules:** English-only UI; Persian content RTL right-aligned (`dir="auto"` + Vazirmatn); code LTR left-aligned; PR #18 unmerged; `0.4.0` not published; Bundle ID, data paths, Keychain service names, Release/Updater/Homebrew settings untouched.

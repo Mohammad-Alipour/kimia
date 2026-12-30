@@ -25,7 +25,7 @@ Kimia is a local-first macOS desktop workspace for persistent AI teammates and a
 
 ## Screenshots (demo data)
 
-Interface screenshots below were captured from the real redesigned application UI (the `0.4.0` interface branch, not a separate published `0.4.0` release) in an isolated demo workspace with **synthetic demo data and a simulated demo ACP responder** (no real user account, no private paths, no API keys). The interface is English-only; the Persian content screenshot shows Persian text in messages rendered right-aligned RTL in Vazirmatn while the interface stays English and code blocks stay LTR.
+Interface screenshots below were captured from the real redesigned application UI (the `0.4.0` interface branch, not a separate published `0.4.0` release) in an isolated demo workspace with **synthetic demo data and a simulated demo ACP responder** (no real user account, no private paths, no API keys). The interface defaults to English and also offers full Persian UI localization via **Settings → Language** (instant apply, persisted, left sidebar fixed, Persian text RTL in Vazirmatn, code blocks LTR; native macOS menus stay English). The Persian content screenshot shows Persian messages rendered right-aligned RTL in Vazirmatn.
 
 - Dark workspace, Markdown table and code block: `docs/media/demo-chat-dark.png`
 - English UI with RTL Persian message content (Vazirmatn) and LTR code: `docs/media/demo-chat-persian-content.png`
@@ -144,7 +144,7 @@ npm run verify:dist   # verifies arm64, bundle id, codesign, icons, installs and
 - **Memory, routines & terminal:** reviewed/confirmed memory with SQLite FTS5, cron-scheduled routines (`croner`) with concurrency/missed-run policies while the Mac is awake, integrated xterm PTY terminal backed by a native helper.
 - **Computer Use (opt-in, target-locked):** macOS Accessibility + Screen Recording consent, explicit lease per target window, per-action window/owner/bounds checks, in-flight helper process abort on Stop / Emergency Stop / lease expiry / window change. Native physical input requires user-granted macOS TCC permissions (not auto-granted; unverified without TCC on this machine).
 - **Lifecycle & safety tools:** Emergency Stop revoking gateway tokens, browser leases, CU leases and active turns; sanitized diagnostics export; online SQLite backups with dry-run restore; background tray mode (while Mac is awake).
-- **App Icon picker & updater UI:** Dock icon **Dark / Light / System** independent of UI theme, and Settings → About → Updates with real check/download progress via Kimia's custom Ed25519-verified updater (see below), plus an English-only interface with proper RTL Persian content direction preservation.
+- **App Icon picker & updater UI:** Dock icon **Dark / Light / System** independent of UI theme, and Settings → About → Updates with real check/download progress via Kimia's custom Ed25519-verified updater (see below), plus English default UI with full Persian localization option and proper RTL Persian content direction preservation.
 
 ## Update system reality on macOS (custom updater, no Apple Developer ID needed)
 

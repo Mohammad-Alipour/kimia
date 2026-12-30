@@ -45,6 +45,7 @@ export const IPC_CONTRACT = {
   updatesDismissNotice: { req: z.object({}).optional() },
 
   // Native macOS speech-to-text (dictation & voice mode)
+  trayStatus: { req: z.object({}).optional() },
   voiceGetStatus: { req: z.object({ locale: z.string().max(32).optional() }).optional() },
   voiceStart: { req: z.object({ mode: z.enum(['dictate', 'voice']), locale: z.string().max(32).optional() }) },
   voiceStop: { req: z.object({}).optional() },
@@ -208,6 +209,7 @@ export const IPC_CONTRACT = {
   appRestoreBackup: { req: z.object({ backupPath: z.string().min(1), confirmed: z.literal(true) }) },
   appRevealPath: { req: z.object({ path: z.string().min(1) }) },
   attachmentsImportPaths: { req: z.object({ projectId: id, conversationId: optId, paths: z.array(z.string().min(1)).min(1).max(20) }) },
+  attachmentsImportData: { req: z.object({ projectId: id, conversationId: optId, name: z.string().min(1).max(120), dataBase64: z.string().min(1).max(20_000_000) }) },
   openExternalUrl: { req: z.object({ url: z.string().url().max(2048) }) },
 } as const satisfies Record<string, MethodSpec>;
 

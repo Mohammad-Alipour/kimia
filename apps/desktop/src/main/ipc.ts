@@ -20,6 +20,8 @@ export interface MainContext {
   plugins: KimiPluginManager;
   voice: VoiceDictationManager;
   onRequestQuitMode: (mode: 'background' | 'quit_stop' | 'cancel') => void;
+  onSettingsApplied?: (s: ReturnType<Orchestrator['settingsGet']>) => void;
+  getTrayStatus?: () => { visible: boolean; itemLabels: string[] };
   refreshMenu?: (lang: string) => void;
 }
 
@@ -72,6 +74,8 @@ async function dispatch(
 ): Promise<unknown> {
   const { win } = ctx;
   switch (channel) {
+    case 'trayStatus':
+      return ctx.getTrayStatus ? ctx.getTrayStatus() : { visible: false, itemLabels: [] };
     case 'voiceGetStatus':
       return ctx.voice.getStatus(p.locale ? String(p.locale) : undefined);
     case 'voiceStart':
@@ -114,6 +118,7 @@ async function dispatch(
       if ('autoCheckUpdates' in patchObj || 'autoDownloadUpdates' in patchObj || 'betaUpdates' in patchObj) {
         ctx.updater.applySettings(updated);
       }
+      ctx.onSettingsApplied?.(updated);
       return updated;
     }
     case 'appIconSet': {
@@ -472,6 +477,8 @@ async function dispatch(
       }, 800);
       return res;
     }
+    case 'attachmentsImportData':
+      return orch.importAttachmentData(p as never);
     case 'attachmentsImportPaths': {
       return orch.importAttachments({ projectId: String(p.projectId), conversationId: p.conversationId as string | undefined, paths: p.paths as string[] });
     }

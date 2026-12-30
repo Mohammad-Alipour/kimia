@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { en, t, bi, localizeStatus } from '../../apps/desktop/src/renderer/i18n.js';
+import { en, fa, t, bi, localizeStatus } from '../../apps/desktop/src/renderer/i18n.js';
+import { formatBytes, mapToolStatus } from '../../apps/desktop/src/renderer/file-utils.js';
 import { te } from '../../apps/desktop/src/renderer/locales-extra.js';
 import { nativeMenuLabels } from '../../apps/desktop/src/main/menu-i18n.js';
 import { SETTINGS_SECTION_IDS, mapLegacySettingsTab } from '../../apps/desktop/src/renderer/settings-sections.js';
 import { Orchestrator } from '@kimi-bot/core';
 
-describe('English-only UI contract with preserved RTL Persian content styling', () => {
+describe('Localization contract: English default, complete Persian option, left sidebar and LTR code', () => {
   it('native macOS menus are always English and contain no Persian labels', () => {
     const labels = Object.values(nativeMenuLabels());
     for (const label of labels) {
@@ -18,25 +19,31 @@ describe('English-only UI contract with preserved RTL Persian content styling', 
     expect(nativeMenuLabels().skillsMcp).toBe('Plugins');
   });
 
-  it('settings sidebar has real English sections with no Persian language selector section', () => {
-    expect(SETTINGS_SECTION_IDS.length).toBe(9);
-    expect(SETTINGS_SECTION_IDS).not.toContain('language');
-    expect(mapLegacySettingsTab('language')).toBe('general');
+  it('settings sidebar has 10 real sections including Language and complete Persian translations', () => {
+    expect(SETTINGS_SECTION_IDS.length).toBe(10);
+    expect(SETTINGS_SECTION_IDS).toContain('language');
+    expect(mapLegacySettingsTab('language')).toBe('language');
     expect(te('plgDiscover', 'en')).toBe('Discover');
-    expect(te('plgInstalledTab', 'en')).toBe('Installed');
+    for (const key of Object.keys(en) as Array<keyof typeof en>) {
+      expect(fa[key], `Persian translation present for ${key}`).toBeTruthy();
+    }
+    expect(t('settings', 'fa')).not.toBe('Settings');
   });
 
-  it('backend settings force language to en even if legacy DB or caller supplies fa', () => {
+  it('backend settings default to English and persist language switching to fa and back to en', () => {
     const fakeStore = {
-      s: { language: 'fa', theme: 'dark' },
+      s: { language: 'en', theme: 'dark' },
       getSettings() { return { ...this.s }; },
       updateSettings(p: Record<string, unknown>) { this.s = { ...this.s, ...p }; return { ...this.s }; },
     };
     const ctx = { store: fakeStore, turnEngine: { emitStream() { /* no-op */ } } };
-    const got = (Orchestrator.prototype.settingsGet as (this: unknown) => { language: string }).call(ctx);
-    expect(got.language).toBe('en');
-    (Orchestrator.prototype.settingsUpdate as (this: unknown, p: Record<string, unknown>) => unknown).call(ctx, { language: 'fa', theme: 'light' });
-    expect(fakeStore.s.language).toBe('en');
+    const getS = Orchestrator.prototype.settingsGet as (this: unknown) => { language: string };
+    const setS = Orchestrator.prototype.settingsUpdate as (this: unknown, p: Record<string, unknown>) => unknown;
+    expect(getS.call(ctx).language).toBe('en');
+    setS.call(ctx, { language: 'fa', theme: 'light' });
+    expect(getS.call(ctx).language).toBe('fa');
+    setS.call(ctx, { language: 'en' });
+    expect(getS.call(ctx).language).toBe('en');
     expect(fakeStore.s.theme).toBe('light');
   });
 
@@ -57,5 +64,13 @@ describe('English-only UI contract with preserved RTL Persian content styling', 
     expect(en.settingsTitle).toBe('Settings');
     expect(bi('en', 'Open', 'باز کردن')).toBe('Open');
     expect(localizeStatus('pending', 'en', 'Pending')).toBe('Pending');
+  });
+
+  it('file formatting and tool status mapping helpers are truthful', () => {
+    expect(formatBytes(152)).toBe('152B');
+    expect(formatBytes(2048)).toContain('KB');
+    expect(mapToolStatus('in_progress')).toBe('running');
+    expect(mapToolStatus('completed')).toBe('completed');
+    expect(mapToolStatus('failed')).toBe('failed');
   });
 });

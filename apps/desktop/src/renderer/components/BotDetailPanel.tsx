@@ -216,8 +216,8 @@ function safeHost(u: string): string {
 
 export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
   const __lang = useApp().lang;
-  const { setPanel, setProfileTab, profileTab, setAgentModal, showToast, refreshProjectData, activeConversationId, project, openPlugins } = useApp();
-  const tabs = ['Overview', 'Memory', 'Routines', 'Files'];
+  const { setPanel, setProfileTab, profileTab, setAgentModal, showToast, refreshProjectData, activeConversationId, project, openPlugins, settings } = useApp();
+  const tabs = ['Overview', 'Knowledge', 'Memory', 'Routines', 'Files'];
   const [memoryItems, setMemoryItems] = useState<MemoryEntry[]>([]);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [addMemOpen, setAddMemOpen] = useState(false);
@@ -227,7 +227,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
   const [mcp, setMcp] = useState<McpServerDef[]>([]);
 
   useEffect(() => {
-    if (profileTab !== 'Overview') return;
+    if (profileTab !== 'Overview' && profileTab !== 'Knowledge') return;
     void api('skillsList', { projectId: bot.projectId }).then((s: SkillInfo[]) => setSkills(s.filter((x) => x.reviewState !== 'staged' || x.enabledScopes.length > 0))).catch(() => undefined);
     void api('mcpList', { projectId: bot.projectId }).then(setMcp).catch(() => undefined);
   }, [profileTab, bot.projectId]);
@@ -243,7 +243,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
   };
 
   return (
-    <aside className="kb-detail-panel" aria-label="Bot details" data-testid="bot-profile-panel">
+    <aside className="kb-detail-panel" aria-label={bi(__lang, 'Bot details', 'جزئیات ایجنت')} data-testid="bot-profile-panel">
       <PanelTopBar title={bi(__lang, 'Bot profile', 'پروفایل ایجنت')} onClose={() => setPanel(null)} />
       <div className="kb-panel-body">
         <div className="kb-profile-card">
@@ -252,8 +252,8 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
           <p>{statusLabel(bot.role.replace('-', ' '))}</p>
           <div className="kb-profile-actions">
             <button className="btn btn-soft btn-sm" onClick={() => setAgentModal({ open: true, agent: bot })} data-testid="edit-profile-btn"><PenTool size={12} />{bi(__lang, 'Edit profile', 'ویرایش پروفایل')}</button>
-            <button className="btn btn-soft btn-sm" onClick={async () => { await api('agentUpdate', { agentId: bot.id, patch: { pinned: !bot.pinned } }); await refreshProjectData(); showToast(bot.pinned ? 'Unpinned' : 'Pinned to top of roster'); }} data-testid="pin-bot-btn">
-              <Pin size={12} /> {bot.pinned ? 'Unpin' : 'Pin'}
+            <button className="btn btn-soft btn-sm" onClick={async () => { await api('agentUpdate', { agentId: bot.id, patch: { pinned: !bot.pinned } }); await refreshProjectData(); showToast(bot.pinned ? (bi(__lang, 'Unpinned', 'سنجاق برداشته شد')) : bi(__lang, 'Pinned to top of roster', 'در بالای فهرست سنجاق شد')); }} data-testid="pin-bot-btn">
+              <Pin size={12} /> {bot.pinned ? bi(__lang, 'Unpin', 'برداشتن سنجاق') : bi(__lang, 'Pin', 'سنجاق')}
             </button>
           </div>
         </div>
@@ -265,6 +265,11 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
 
         {profileTab === 'Overview' && (
           <>
+            <section className="kb-panel-section">
+              <h2>{bi(__lang, 'Model & workspace', 'مدل و فضای کاری')}</h2>
+              <div className="small muted" dir="auto"><b>{bi(__lang, 'Model', 'مدل')}:</b> {bot.modelPref || settings.defaultModel || bi(__lang, 'CLI session default', 'پیش‌فرض نشست CLI')} · Kimi Code</div>
+              {project?.repos[0] && <div className="small dim mono mt-4" dir="ltr">{project.repos[0].canonicalPath}</div>}
+            </section>
             <section className="kb-panel-section">
               <h2>{bi(__lang, 'Role & responsibilities', 'نقش و مسئولیت\u200cها')}</h2>
               <p className="kb-body-muted" dir="auto">{bot.instructions || 'No custom standing instructions.'}</p>
@@ -317,7 +322,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
             </div>
             {addMemOpen && (
               <div className="form-grid-1" style={{ marginBottom: 10, gap: 8 }}>
-                <textarea className="textarea" rows={3} value={memBody} onChange={(e) => setMemBody(e.target.value)} placeholder="Always ask before pushing changes." data-testid="profile-memory-input" />
+                <textarea className="textarea" rows={3} value={memBody} onChange={(e) => setMemBody(e.target.value)} placeholder={bi(__lang, 'Always ask before pushing changes.', 'مثلاً پیش از ارسال تغییرات همیشه بپرس.')} data-testid="profile-memory-input" />
                 <div className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
                   <button className="btn btn-sm" onClick={() => setAddMemOpen(false)}>{bi(__lang, 'Cancel', 'لغو')}</button>
                   <button className="btn btn-sm btn-primary" disabled={!memBody.trim()} onClick={async () => {
@@ -329,7 +334,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
                 </div>
               </div>
             )}
-            {memoryItems.length === 0 && <p className="small dim">No saved memories for this bot or shared project yet. Memory proposals from the bot appear here as candidates to confirm.</p>}
+            {memoryItems.length === 0 && <p className="small dim">{bi(__lang, 'No saved memories for this bot or shared project yet. Memory proposals from the bot appear here as candidates to confirm.', 'هنوز حافظه‌ای برای این ایجنت یا پروژهٔ مشترک ذخیره نشده است.')}</p>}
             {memoryItems.map((m) => (
               <div key={m.id} className="kb-line-item">
                 <span className="ic"><BookOpen size={14} /></span>
@@ -350,6 +355,42 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
           </section>
         )}
 
+        {profileTab === 'Knowledge' && (
+          <>
+            <section className="kb-panel-section">
+              <div className="row space-between" style={{ marginBottom: 8 }}>
+                <h2 style={{ margin: 0 }}>{bi(__lang, 'Skills', 'مهارت‌ها')}</h2>
+                <button type="button" className="kb-link-btn" onClick={() => { setPanel(null); openPlugins('skills'); }}>{__lang === 'fa' ? 'مدیریت مهارت‌ها' : 'Manage skills'}</button>
+              </div>
+              {skills.length === 0 && <p className="small dim">{__lang === 'fa' ? 'مهارتی ثبت نشده است.' : 'No skills configured.'}</p>}
+              {skills.slice(0, 12).map((sk) => (
+                <div key={sk.id} className="kb-line-item">
+                  <span className="ic"><BookOpen size={14} /></span>
+                  <div className="fill">
+                    <b dir="auto">{sk.name}</b>
+                    <p dir="auto">{sk.description}</p>
+                  </div>
+                  <StatusBadge status={sk.enabledScopes.length > 0 ? 'active' : 'disabled'} />
+                </div>
+              ))}
+            </section>
+            <section className="kb-panel-section">
+              <h2>{bi(__lang, 'Rules', 'قواعد')}</h2>
+              <p className="kb-body-muted" dir="auto">{bot.instructions || (project?.rules as string | undefined) || (__lang === 'fa' ? 'قاعدهٔ سفارشی ثبت نشده است.' : 'No custom rules yet')}</p>
+              <button className="kb-link-btn mt-4" onClick={() => setAgentModal({ open: true, agent: bot })}>{bi(__lang, 'Edit agent instructions', 'ویرایش دستورهای ایجنت')}</button>
+            </section>
+            <section className="kb-panel-section">
+              <h2>{bi(__lang, 'References', 'مرجع‌ها')}</h2>
+              {project?.repos.length ? project.repos.map((r) => (
+                <div key={r.id} className="kb-line-item">
+                  <span className="ic"><Layers3 size={14} /></span>
+                  <div className="fill"><b dir="auto">{r.canonicalPath.split('/').pop()}</b><small dir="ltr" className="mono">{r.canonicalPath}</small></div>
+                </div>
+              )) : <p className="small dim">{__lang === 'fa' ? 'مرجعی ثبت نشده است.' : 'No references yet'}</p>}
+            </section>
+          </>
+        )}
+
         {profileTab === 'Routines' && <BotRoutinesSection agentId={bot.id} />}
 
         {profileTab === 'Files' && (
@@ -360,7 +401,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
       </div>
 
       {policyOpen && (
-        <Modal title="Action approval policy" onClose={() => setPolicyOpen(false)}>
+        <Modal title={bi(__lang, 'Action approval policy', 'سیاست تأیید عملیات')} onClose={() => setPolicyOpen(false)}>
           <div className="form-grid-1">
             <p className="small muted">Always Ask is enforced for non-read-only shell commands and every file write through the client boundary. Auto and YOLO modes are blocked by app policy.</p>
             <button className="btn" onClick={async () => {
@@ -548,6 +589,7 @@ function RoutineFormModal({ agentId, onClose }: { agentId: string; onClose: () =
 }
 
 function profileTabLabel(key: string, lang: 'en' | 'fa'): string {
+  if (key === 'Knowledge') return lang === 'fa' ? 'دانش و قواعد' : 'Knowledge';
   if (lang !== 'fa') return key;
   switch (key) {
     case 'Overview': return 'نمای کلی';

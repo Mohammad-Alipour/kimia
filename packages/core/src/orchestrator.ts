@@ -244,12 +244,12 @@ export class Orchestrator {
   // ---------------------------------------------------------------- Settings & engine
 
   settingsGet() {
-    return { ...this.store.getSettings(), language: 'en' as const };
+    return this.store.getSettings();
   }
 
   settingsUpdate(patch: Partial<AppSettings>) {
     const cur = this.store.getSettings();
-    const next = this.store.updateSettings({ ...patch, language: 'en' });
+    const next = this.store.updateSettings(patch);
     if (patch.launchAtLogin !== undefined && patch.launchAtLogin !== cur.launchAtLogin) {
       // Handled by Electron main listener via stream; keep value persisted.
     }
@@ -1776,6 +1776,36 @@ ${input.description}`;
       }));
     }
     return out;
+  }
+
+  importAttachmentData(input: { projectId: string; conversationId?: string; name: string; dataBase64: string }): Artifact {
+    const project = this.store.getProject(input.projectId);
+    if (!project) throw new AppError('NOT_FOUND', 'Project not found');
+    const cleanName = path.basename(input.name).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'paste-image.png';
+    const ext = path.extname(cleanName).toLowerCase();
+    const allowed = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.txt', '.md', '.json', '.csv', '.pdf']);
+    const safeExt = allowed.has(ext) ? ext : '.png';
+    const finalName = ext === safeExt ? cleanName : `${cleanName.replace(/\.[^.]*$/, '')}${safeExt}`;
+    const buf = Buffer.from(input.dataBase64, 'base64');
+    if (!buf.length) throw new AppError('EMPTY_ATTACHMENT', 'Pasted attachment data is empty');
+    if (buf.length > 15 * 1024 * 1024) throw new AppError('ATTACHMENT_TOO_LARGE', 'Pasted attachment exceeds 15 MB limit');
+    const root = path.join(this.appDataDir, 'attachments', project.id);
+    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+    const id = newId();
+    const dest = path.join(root, `${id.slice(0, 8)}-${finalName}`);
+    fs.writeFileSync(dest, buf, { mode: 0o600 });
+    const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+    return this.store.insertArtifact({
+      projectId: project.id,
+      conversationId: input.conversationId ?? null,
+      taskId: null,
+      name: finalName,
+      canonicalPath: dest,
+      contentType: guessMime(safeExt),
+      sizeBytes: buf.length,
+      sha256,
+      provenance: 'user-attachment',
+    });
   }
 
   artifactList(opts?: { projectId?: string; conversationId?: string; taskId?: string }) {

@@ -14,9 +14,10 @@ import type { Agent, AppIconMode } from '../types.js';
 type PatchFn = (patch: Record<string, unknown>) => Promise<void>;
 
 function usePatchSettings(): PatchFn {
-  const { lang, showToast } = useApp();
+  const { lang, showToast, refreshSettings } = useApp();
   return async (patch: Record<string, unknown>) => {
     await api('settingsUpdate', { patch });
+    await refreshSettings();
     const nextLang: LanguageCode = patch.language === 'fa' ? 'fa' : patch.language === 'en' ? 'en' : lang;
     showToast(t('prefsSavedToast', nextLang));
   };
@@ -68,6 +69,7 @@ export function SettingsView(): React.ReactElement {
       </div>
       {settingsSection === 'general' && <GeneralSection />}
       {settingsSection === 'appearance' && <AppearanceSection />}
+      {settingsSection === 'language' && <LanguageSection />}
       {settingsSection === 'providers' && <ProvidersSection />}
       {settingsSection === 'agents' && <AgentsSection />}
       {settingsSection === 'permissions' && <PermissionsSection />}
@@ -102,6 +104,9 @@ function GeneralSection(): React.ReactElement {
       </Group>
 
       <Group title={te('grpStartupBg', lang)} footer={bi(lang, String(appState?.sleepDisclosure ?? ''), 'اجرای پس‌زمینه فقط زمانی که مک روشن و بیدار است (یا به برق متصل است و خواب نمی‌رود) کار می‌کند. خوابیدن یا خاموش کردن سیستم، اجرای موتور محلی را متوقف می‌کند؛ روتین‌های ازدست‌رفته طبق سیاست اجرای عقب‌افتادهٔ خود اجرا می‌شوند.')}>
+        <Row label={t('showInMenuBarLabel', lang)} desc={t('showInMenuBarDesc', lang)}>
+          <SwitchToggle checked={settings.trayEnabled} label={t('showInMenuBarLabel', lang)} testid="tray-enabled-toggle" onChange={(v) => void set({ trayEnabled: v })} />
+        </Row>
         <Row label={t('backgroundTray', lang)} desc={te('descBgTray', lang)}>
           <SwitchToggle checked={settings.backgroundModeEnabled} label={t('backgroundTray', lang)} testid="background-mode-toggle" onChange={(v) => void set({ backgroundModeEnabled: v })} />
         </Row>
@@ -187,6 +192,29 @@ function GeneralSection(): React.ReactElement {
   );
 }
 
+function LanguageSection(): React.ReactElement {
+  const { settings } = useApp();
+  const lang = useLang();
+  const set = usePatchSettings();
+  return (
+    <div data-testid="section-language">
+      <Group>
+        <Row label={t('languageInterfaceLabel', lang)} desc={t('languageInterfaceDesc', lang)}>
+          <select
+            className="select kb-control-select"
+            value={settings.language === 'fa' ? 'fa' : 'en'}
+            onChange={(e) => void set({ language: e.target.value })}
+            data-testid="ui-language-select"
+          >
+            <option value="en">English</option>
+            <option value="fa">فارسی</option>
+          </select>
+        </Row>
+      </Group>
+    </div>
+  );
+}
+
 function AppearanceSection(): React.ReactElement {
   const { settings } = useApp();
   const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
@@ -207,6 +235,15 @@ function AppearanceSection(): React.ReactElement {
             <option value="no">{t('off', lang)}</option>
             <option value="yes">{t('on', lang)}</option>
           </select>
+        </Row>
+      </Group>
+
+      <Group title={t('composerGroupTitle', lang)}>
+        <Row label={t('sendWithCmdEnterLabel', lang)} desc={t('sendWithCmdEnterDesc', lang)}>
+          <SwitchToggle checked={settings.sendWithCmdEnter} label={t('sendWithCmdEnterLabel', lang)} testid="send-with-cmd-enter-toggle" onChange={(v) => void set({ sendWithCmdEnter: v })} />
+        </Row>
+        <Row label={t('renderMarkdownSettingLabel', lang)} desc={t('renderMarkdownSettingDesc', lang)}>
+          <SwitchToggle checked={settings.renderMarkdownInComposer} label={t('renderMarkdownSettingLabel', lang)} testid="render-markdown-toggle" onChange={(v) => void set({ renderMarkdownInComposer: v })} />
         </Row>
       </Group>
 

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Copy, Check, X } from 'lucide-react';
+import { Copy, Check, X, WrapText } from 'lucide-react';
+import { tokenizeCode, langDisplayName } from '../code-highlight.js';
 import { statusLabel, statusTone, api } from '../api.js';
 import { localizeStatus, bi } from '../i18n.js';
 import { useApp } from '../store.js';
@@ -138,31 +139,38 @@ function CodeBlock({ children }: { children?: React.ReactNode }): React.ReactEle
   const { t, lang } = useApp();
   const [wrap, setWrap] = useState(false);
   const raw = extractCodeText(children).replace(/\n$/, '');
-  let langLabel = '';
+  let langTag = '';
   try {
     const arr = Array.isArray(children) ? children : [children];
     const first = arr[0] as { props?: { className?: string } } | undefined;
     const m = first?.props?.className?.match(/language-([\w+-]+)/);
-    langLabel = m ? m[1]! : '';
-  } catch { langLabel = ''; }
+    langTag = m ? m[1]! : '';
+  } catch { langTag = ''; }
+  const tokens = tokenizeCode(raw, langTag);
   return (
     <div className="code-wrap" dir="ltr">
-      <div className="code-bar">
-        <span className="code-lang mono">{langLabel || 'code'}</span>
+      <div className="code-bar" dir="ltr">
+        <span className="code-lang mono">{langDisplayName(langTag)}</span>
         <div className="code-actions">
           <button
             type="button"
             className={`btn btn-sm code-wrap-toggle ${wrap ? 'active' : ''}`}
             aria-pressed={wrap}
+            aria-label={wrap ? bi(lang, 'Disable line wrap', 'غیرفعال کردن چینش خط') : bi(lang, 'Wrap long lines', 'شکستن خطوط بلند')}
             title={bi(lang, 'Wrap long lines', 'شکستن خطوط بلند')}
             onClick={() => setWrap((v) => !v)}
           >
-            {bi(lang, 'Wrap', 'چینش خط')}
+            <WrapText size={13} />
+            <span>{bi(lang, 'Wrap', 'چینش')}</span>
           </button>
           <CopyButton text={raw} label={t('copyAction')} />
         </div>
       </div>
-      <pre dir="ltr" className={wrap ? 'wrap-code' : undefined}>{children}</pre>
+      <pre dir="ltr" className={wrap ? 'wrap-code' : undefined}>
+        <code className="code-block-code" dir="ltr">
+          {tokens.map((tk, idx) => tk.k === 'plain' ? tk.v : <span key={idx} className={`tok-${tk.k}`}>{tk.v}</span>)}
+        </code>
+      </pre>
     </div>
   );
 }
@@ -182,6 +190,9 @@ export function Markdown({ content }: { content: string }): React.ReactElement {
                 <table>{children}</table>
               </div>
             );
+          },
+          code({ children }) {
+            return <code dir="ltr">{children}</code>;
           },
           p({ children }) {
             return <p dir="auto">{children}</p>;

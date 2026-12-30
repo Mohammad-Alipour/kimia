@@ -60,9 +60,9 @@ Behavior and guarantees:
 
 ## Interface language
 
-- The Kimia interface is **English-only**; there is no Persian interface selector (`settings-nav-language` and `language-select` are intentionally absent). Stored or requested `language: "fa"` values are normalized to `"en"` and native macOS menus always render English.
+- Interface language can be **English** (default) or **Persian** via **Settings → Language** (`settings-nav-language`, `ui-language-select`). Changes apply immediately without restart, persist in app settings across reload, and normalize to English by default on fresh installs. Native macOS application menus remain in English.
 - **Persian content direction is preserved:** message paragraphs, user bubbles, Persian labels and typed composer text use `dir="auto"` / bidirectional isolation so Persian text renders right-aligned RTL (with Vazirmatn fallback glyphs) while English text stays LTR left-aligned. Code blocks, paths and commands always remain LTR left-aligned (`dir="ltr"`), with Copy inside the code header bar.
-- Settings sections appear inside the main left sidebar (General, Appearance, Providers, Agents, Permissions, Memory, Plugins, Updates, About) with a settings search field and **Back to chat** at the top of the page.
+- Settings sections appear inside the main left sidebar (General, Appearance, Language, Providers, Agents, Permissions, Memory, Plugins, Updates, About — 10 sections) with a settings search field and **Back to chat**. In Persian UI the sidebar stays on the left (`dir="ltr"` shell) and Persian labels align right in RTL.
 
 ## About tab (and Settings → About / Updates)
 

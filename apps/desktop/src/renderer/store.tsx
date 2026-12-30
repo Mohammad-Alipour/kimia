@@ -118,6 +118,9 @@ const defaultSettings: AppSettings = {
   defaultModel: null,
   defaultThinking: null,
   sidebarWidth: 272,
+  trayEnabled: true,
+  sendWithCmdEnter: false,
+  renderMarkdownInComposer: true,
   inspectorWidth: 360,
   reducedMotion: false,
   onboardingCompleted: false,
@@ -577,6 +580,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       else if (action === 'nav-browser') navigate('browser');
       else if (action === 'nav-terminal') navigate('terminal');
       else if (action === 'nav-tools') openPlugins('discover');
+      else if (action === 'nav-plugins') openPlugins('discover');
+      else if (action === 'toggle-agent-details') togglePanel('profile');
+      else if (action === 'open-shortcuts') openSettings('about');
+      else if (action.startsWith('open-conv:')) openConversation(action.slice('open-conv:'.length));
       else if (action === 'nav-chat') navigate('chat');
     });
 
@@ -592,7 +599,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       clearInterval(interval);
       if (flushTimer.current) clearTimeout(flushTimer.current);
     };
-  }, [navigate, refreshAppState, refreshApprovals, refreshEngine, refreshTasks, reloadActiveConversation, toggleSidebar, openSettings, openPlugins]);
+  }, [navigate, refreshAppState, refreshApprovals, refreshEngine, refreshTasks, reloadActiveConversation, toggleSidebar, openSettings, openPlugins, togglePanel, openConversation]);
 
   useEffect(() => {
     const handler = (ev: Event) => {
@@ -611,7 +618,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       const theme = settings.theme === 'system' ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : settings.theme;
       root.setAttribute('data-theme', theme);
       root.setAttribute('dir', 'ltr');
-      root.setAttribute('lang', 'en');
+      root.setAttribute('lang', settings.language === 'fa' ? 'fa' : 'en');
     };
     applyTheme();
     root.style.setProperty('--reduced-motion', settings.reducedMotion ? '1' : '0');
@@ -637,7 +644,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, [quickSwitchOpen]);
 
   const project = useMemo(() => projects.find((p) => p.id === projectId) ?? null, [projects, projectId]);
-  const lang: LanguageCode = 'en';
+  const lang: LanguageCode = settings.language === 'fa' ? 'fa' : 'en';
   const t = useMemo(() => makeT(lang), [lang]);
 
   const value: AppContextValue = {

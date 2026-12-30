@@ -3,6 +3,7 @@ import type { Approval } from '../types.js';
 import { api, fmtTime, statusLabel } from '../api.js';
 import { ShieldAlert, ShieldCheck, MessageCircleQuestion, Lock, Check } from 'lucide-react';
 import { useApp } from '../store.js';
+import { RunStatusChip } from './ToolRunCard.js';
 
 export function ApprovalCard({ approval }: { approval: Approval }): React.ReactElement {
   const { showToast, refreshAppState, t, lang } = useApp();
@@ -50,6 +51,7 @@ export function ApprovalCard({ approval }: { approval: Approval }): React.ReactE
           <span className="kb-card-title">{approval.toolTitle}</span>
           <span className="kb-card-sub">{approval.kind === 'permission' ? t('permissionRequestSub') : approval.kind === 'elicitation' ? t('questionFromAgentSub') : t('actionApprovalSub')} · {remainingSec > 60 ? t('expiresInMin', { n: Math.ceil(remainingSec / 60) }) : t('expiresInSec', { n: remainingSec })}</span>
         </span>
+        <RunStatusChip kind="approval" />
       </div>
       <p className="kb-card-text" dir="auto">{approval.description}</p>
       {approval.command && (

@@ -1,14 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Plus, ArrowUp, Square, Paperclip, AtSign, Monitor, MoreHorizontal, ChevronRight, ChevronDown,
-  ListChecks, Wrench, FolderPlus, ShieldAlert, Pin, Pencil, Users, GitBranch, Download, Archive, Trash2, PanelRightClose, PanelLeft, Copy, Mic,
+  Plus, ArrowUp, Square, Paperclip, AtSign, Monitor, MoreHorizontal, ChevronRight,
+  ListChecks, FolderPlus, ShieldAlert, Pin, Pencil, Users, GitBranch, Download, Archive, Trash2, PanelRightClose, PanelLeft, Copy, Mic, ArrowDown, FileText,
 } from 'lucide-react';
-import type { Activity, Agent, Artifact, Message, SessionConfigOption, VoiceSnapshot } from '@kimi-bot/protocol';
+import type { Activity, Agent, Artifact, Message, SessionConfigOption, VoiceSnapshot, SkillInfo } from '@kimi-bot/protocol';
 import { api, fmtTime } from '../api.js';
 import { Markdown, Modal, StatusBadge, ConfirmModal } from './common.js';
 import { ApprovalCard } from './ApprovalCard.js';
+import { RunErrorBanner } from './RunErrorBanner.js';
+import { FileCard } from './FileCard.js';
+import { FilePreviewView } from './FilePreviewView.js';
+import { ToolRunCard, RunStatusChip } from './ToolRunCard.js';
+import { isStructuredContent } from '../code-highlight.js';
+import { bi } from '../i18n.js';
+import { presentRunError } from '../run-error-presentation.js';
 import { BotAvatar } from './BotAvatar.js';
-import { userBubbleColorsForAgent } from '../avatar.js';
 import { GitWorktreePanel } from './Inspector.js';
 import { useApp } from '../store.js';
 import type { TranslateFn } from '../i18n.js';
@@ -21,7 +27,7 @@ type BaseItem =
 export function ChatView(): React.ReactElement {
   const {
     project, projectId, agents, conversations, activeConversationId, messages, activities, pendingApprovals,
-    engineStatus, activeJobs, sessionConfigRevision, setAgentModal, setLoginModalOpen, openConversation,
+    engineStatus, settings, activeJobs, sessionConfigRevision, setAgentModal, setLoginModalOpen, openConversation,
     openDirectWithAgent, refreshProjects, refreshProjectData, refreshEngine, selectProject, showToast,
     panel, togglePanel, setPanel, setProfileTab, navigate, setSelectedTaskId, refreshAppState, securityState, artifacts, refreshArtifacts, t, lang, sidebarCollapsed, toggleSidebar,
   } = useApp();
@@ -35,12 +41,6 @@ export function ChatView(): React.ReactElement {
   }, [conversation, agents, isGroup]);
 
   const titleText = isGroup ? conversation?.title ?? t('groupFallbackTitle') : primaryBot?.name ?? conversation?.title ?? t('chatFallbackTitle');
-  const chatBubbleVars = useMemo(() => {
-    if (isGroup) return undefined;
-    const c = userBubbleColorsForAgent(primaryBot);
-    if (!c) return undefined;
-    return { '--bubble-user': c.bg, '--bubble-user-fg': c.fg } as React.CSSProperties;
-  }, [isGroup, primaryBot?.id, primaryBot?.avatarSeed, primaryBot?.role]);
 
   const [text, setText] = useState(() => loadDraft(activeConversationId));
   const [attachments, setAttachments] = useState<Artifact[]>([]);
@@ -58,7 +58,13 @@ export function ChatView(): React.ReactElement {
   const [gitOpen, setGitOpen] = useState(false);
   const [deleteConvOpen, setDeleteConvOpen] = useState(false);
   const [archiveConfirm, setArchiveConfirm] = useState(false);
-  const [previewArtifact, setPreviewArtifact] = useState<{ name: string; content?: string; dataUrl?: string; sizeBytes?: number; type: string } | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [contextFile, setContextFile] = useState<{ id: string; name: string } | null>(null);
+  const [composerErr, setComposerErr] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState<'raw' | 'preview'>('raw');
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionSkills, setMentionSkills] = useState<SkillInfo[]>([]);
+  const [mentionPlugins, setMentionPlugins] = useState<Array<{ id: string; displayName: string; enabled: boolean }>>([]);
   const [stickToBottom, setStickToBottom] = useState(true);
 
   const composingRef = useRef(false);
@@ -144,6 +150,9 @@ export function ChatView(): React.ReactElement {
     setPlusMenuOpen(false);
     setMoreMenuOpen(false);
     setStickToBottom(true);
+    setContextFile(null);
+    setComposerErr(null);
+    setPreviewMode('raw');
     requestAnimationFrame(() => {
       const el = scrollRef.current;
       if (!el) return;
@@ -157,11 +166,17 @@ export function ChatView(): React.ReactElement {
   }, [text, activeConversationId]);
 
   useEffect(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.style.height = 'auto';
-    ta.style.height = `${Math.min(132, Math.max(28, ta.scrollHeight))}px`;
-  }, [text]);
+    let raf = 0;
+    raf = requestAnimationFrame(() => {
+      const ta = textareaRef.current;
+      if (!ta) return;
+      ta.style.height = 'auto';
+      const h = Math.min(132, Math.max(28, ta.scrollHeight));
+      ta.style.height = `${h}px`;
+      ta.style.overflowY = ta.scrollHeight > 132 ? 'auto' : 'hidden';
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [text, attachments.length, contextFile, previewMode]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -170,9 +185,28 @@ export function ChatView(): React.ReactElement {
   }, [messages, activities, convApprovals.length, stickToBottom, isBusy]);
 
   useEffect(() => {
-    if (!projectId) return;
+    if (!projectId) { setMentionSkills([]); return; }
     void refreshArtifacts();
+    void api('skillsList', { projectId }).then((list: SkillInfo[]) => setMentionSkills(Array.isArray(list) ? list.filter((sk) => sk.reviewState !== 'staged') : [])).catch(() => setMentionSkills([]));
   }, [projectId, refreshArtifacts]);
+
+  useEffect(() => {
+    void api('pluginsInstalled', {}).then((list: Array<{ id: string; displayName: string; enabled: boolean }>) => setMentionPlugins(Array.isArray(list) ? list : [])).catch(() => setMentionPlugins([]));
+  }, []);
+
+  useEffect(() => { setMentionIndex(0); }, [mentionFilter]);
+
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPlusMenuOpen(false);
+        setModelMenuOpen(false);
+        setMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, []);
 
   const orderSeq = (key: string): number => {
     const m = orderMapRef.current;
@@ -210,14 +244,17 @@ export function ChatView(): React.ReactElement {
       void api('voiceCancel').catch(() => undefined);
     }
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0) || !activeConversationId || !project) return;
+    if ((!trimmed && attachments.length === 0 && !contextFile) || !activeConversationId || !project) return;
     const clientRequestId = `req-${crypto.randomUUID()}`;
     const sentText = text;
-    const attIds = attachments.map((a) => a.id);
+    const attIds = Array.from(new Set([...attachments.map((a) => a.id), ...(contextFile ? [contextFile.id] : [])]));
     const prevText = text;
     const prevAtt = attachments;
     setText('');
     setAttachments([]);
+    setContextFile(null);
+    setPreviewMode('raw');
+    setComposerErr(null);
     saveDraft(activeConversationId, '');
     setMentionFilter(null);
     setPlusMenuOpen(false);
@@ -235,9 +272,11 @@ export function ChatView(): React.ReactElement {
     } catch (err) {
       setText(prevText);
       setAttachments(prevAtt);
-      showToast(`Send failed: ${(err as Error).message}`);
+      const msg = (err as Error).message || 'Send failed';
+      setComposerErr(msg.replace(/sessionId[:=]\s*\S+/gi, '').replace(/fake-sess-[a-z0-9-]+/gi, '').slice(0, 300));
+      showToast(msg.replace(/sessionId[:=]\s*\S+/gi, '[session]').slice(0, 160));
     }
-  }, [activeConversationId, attachments, project, selectedMentions, sendAsTask, showToast, text]);
+  }, [activeConversationId, attachments, contextFile, project, selectedMentions, sendAsTask, showToast, text]);
 
   const startVoice = async (mode: 'dictate' | 'voice') => {
     if (voiceActive) {
@@ -258,11 +297,53 @@ export function ChatView(): React.ReactElement {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (mentionFilter !== null && e.key === 'Escape') { setMentionFilter(null); return; }
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Escape' && mentionFilter !== null) { e.preventDefault(); setMentionFilter(null); return; }
+    if (mentionFilter !== null && mentionItems.length > 0) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); setMentionIndex((i) => (i + 1) % mentionItems.length); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); setMentionIndex((i) => (i - 1 + mentionItems.length) % mentionItems.length); return; }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); chooseMentionItem(mentionItems[Math.min(mentionIndex, mentionItems.length - 1)]!); return; }
+    }
+    if (e.key === 'Enter') {
       if (composingRef.current || e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229) return;
+      const cmd = e.metaKey || e.ctrlKey;
+      const shouldSend = settings.sendWithCmdEnter ? cmd : (!e.shiftKey || cmd);
+      if (shouldSend) { e.preventDefault(); void send(); }
+    }
+  };
+
+  const importClipboardFiles = async (files: FileList | File[]) => {
+    if (!projectId) return;
+    const arr = Array.from(files).slice(0, 10);
+    if (!arr.length) return;
+    const paths: string[] = [];
+    const blobs: File[] = [];
+    for (const f of arr) {
+      const p = window.kimiBot.getPathForFile(f);
+      if (p) paths.push(p);
+      else blobs.push(f);
+    }
+    try {
+      const added: Artifact[] = [];
+      if (paths.length) added.push(...(await api('attachmentsImportPaths', { projectId, conversationId: activeConversationId, paths })));
+      for (const b of blobs) {
+        const buf = new Uint8Array(await b.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+        const ext = (b.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        const name = b.name && b.name.includes('.') ? b.name : `clipboard-${Date.now()}.${ext}`;
+        const one = await api('attachmentsImportData', { projectId, conversationId: activeConversationId, name, dataBase64: btoa(bin) });
+        added.push(one);
+      }
+      if (added.length) { setAttachments((prev) => [...prev, ...added]); void refreshArtifacts(); }
+    } catch (err) {
+      showToast(t('attachFailedToast', { msg: (err as Error).message }));
+    }
+  };
+
+  const onPasteComposer = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (e.clipboardData.files && e.clipboardData.files.length > 0) {
       e.preventDefault();
-      void send();
+      void importClipboardFiles(e.clipboardData.files);
     }
   };
 
@@ -274,18 +355,50 @@ export function ChatView(): React.ReactElement {
     else setMentionFilter(null);
   };
 
-  const insertMention = (a: Agent) => {
+  const mentionItems = useMemo(() => {
+    if (mentionFilter === null || !conversation) return [] as Array<{ key: string; kind: 'agent' | 'plugin' | 'skill'; label: string; value: string; statusText?: string; kindLabel: string; agent?: Agent }>;
+    const q = mentionFilter.trim().toLowerCase();
+    const out: Array<{ key: string; kind: 'agent' | 'plugin' | 'skill'; label: string; value: string; statusText?: string; kindLabel: string; agent?: Agent }> = [];
+    for (const a of agents) {
+      if (a.archivedAt) continue;
+      if (isGroup && !conversation.agentIds.includes(a.id)) continue;
+      if (q && !a.name.toLowerCase().includes(q)) continue;
+      out.push({ key: `a:${a.id}`, kind: 'agent', label: a.name, value: `@${a.name.replace(/\s+/g, '')}`, kindLabel: bi(lang, 'Bot', 'ایجنت'), agent: a });
+    }
+    for (const plg of mentionPlugins) {
+      if (q && !plg.displayName.toLowerCase().includes(q)) continue;
+      out.push({ key: `p:${plg.id}`, kind: 'plugin', label: plg.displayName, value: plg.displayName, statusText: plg.enabled ? t('pluginStatusEnabled') : t('pluginStatusDisabled'), kindLabel: bi(lang, 'Plugin', 'پلاگین') });
+    }
+    for (const sk of mentionSkills) {
+      if (q && !sk.name.toLowerCase().includes(q)) continue;
+      const enabled = Array.isArray(sk.enabledScopes) && sk.enabledScopes.length > 0;
+      out.push({ key: `s:${sk.id}`, kind: 'skill', label: sk.name, value: sk.name, statusText: enabled ? t('pluginStatusEnabled') : t('pluginStatusDisabled'), kindLabel: bi(lang, 'Skill', 'مهارت') });
+    }
+    return out.slice(0, 10);
+  }, [mentionFilter, conversation, agents, mentionPlugins, mentionSkills, isGroup, t, lang]);
+
+  const insertTextToken = (token: string) => {
     const el = textareaRef.current;
     const pos = el?.selectionStart ?? text.length;
     const before = text.slice(0, pos);
     const replaced = before.match(/@([\p{L}\p{N}_-]*)$/u)
-      ? before.replace(/@([\p{L}\p{N}_-]*)$/u, `@${a.name.replace(/\s+/g, '')} `)
-      : `${before}@${a.name.replace(/\s+/g, '')} `;
+      ? before.replace(/@([\p{L}\p{N}_-]*)$/u, token)
+      : `${before}${token}`;
     setText(replaced + text.slice(pos));
-    if (!selectedMentions.includes(a.id)) setSelectedMentions((prev) => [...prev, a.id]);
     setMentionFilter(null);
     setPlusMenuOpen(false);
     setTimeout(() => el?.focus(), 10);
+  };
+
+  const insertMention = (a: Agent) => {
+    insertTextToken(`@${a.name.replace(/\s+/g, '')} `);
+    if (!selectedMentions.includes(a.id)) setSelectedMentions((prev) => [...prev, a.id]);
+    setPlusMenuOpen(false);
+  };
+
+  const chooseMentionItem = (it: { kind: 'agent' | 'plugin' | 'skill'; value: string; agent?: Agent }) => {
+    if (it.kind === 'agent' && it.agent) insertMention(it.agent);
+    else insertTextToken(it.value + ' ');
   };
 
   const pickAttachments = async () => {
@@ -312,12 +425,6 @@ export function ChatView(): React.ReactElement {
       showToast(t('dropAttachFailedToast', { msg: (err as Error).message }));
     }
   };
-
-  const mentionCandidates = mentionFilter !== null && conversation
-    ? (isGroup ? agents.filter((a) => conversation.agentIds.includes(a.id)) : agents.filter((a) => !a.archivedAt)).filter(
-        (a) => !mentionFilter || a.name.toLowerCase().replace(/\s+/g, '').includes(mentionFilter) || a.name.toLowerCase().includes(mentionFilter),
-      )
-    : [];
 
   const headerRight = conversation && (
     <div className="kb-head-right">
@@ -357,8 +464,66 @@ export function ChatView(): React.ReactElement {
     </div>
   );
 
+  const isComposerExpanded: boolean = text.includes('\n') || text.length > 90 || attachments.length > 0 || contextFile != null;
+  const hasContentToSend: boolean = Boolean(text.trim() || attachments.length > 0 || contextFile);
+
+  const plusControl = (
+    <div style={{ position: 'relative', flexShrink: 0 }}>
+      <button type="button" className="kb-plus-circle" onClick={() => setPlusMenuOpen((v) => !v)} aria-label={t('attachFileItem')} data-testid="composer-plus-btn">
+        <Plus size={17} />
+      </button>
+      {plusMenuOpen && (
+        <>
+          <div className="kb-pop-backdrop" onClick={() => setPlusMenuOpen(false)} />
+          <div className="kb-plus-menu" role="menu" data-testid="composer-plus-menu">
+            <button role="menuitem" onClick={() => void pickAttachments()} data-testid="attach-btn"><Paperclip size={15} /> {t('attachFileItem')}</button>
+            <div className="kb-menu-sub-label"><AtSign size={13} /> {t('mentionBotLabel')}</div>
+            <div className="kb-mention-grid">
+              {(isGroup ? agents.filter((a) => conversation && conversation.agentIds.includes(a.id)) : agents.filter((a) => !a.archivedAt)).slice(0, 8).map((a) => (
+                <button key={a.id} role="menuitem" onClick={() => insertMention(a)}>{a.name}</button>
+              ))}
+            </div>
+            <div className="kb-menu-sep" />
+            <label className="kb-menu-toggle">
+              <input type="checkbox" checked={sendAsTask} onChange={(e) => setSendAsTask(e.target.checked)} />
+              <span className="fill">{t('sendAsTrackedTask')}</span>
+            </label>
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  const rightControls = voiceActive ? (
+    <button type="button" className="kb-voice-recording-btn" onClick={() => void api('voiceStop').catch((err) => showToast((err as Error).message))} aria-label={t('voiceStoppingLabel')} title={t('voiceStoppingLabel')} disabled={voiceSnap.phase === 'stopping'} data-testid="composer-voice-stop-circle">
+      <Square size={10} fill="currentColor" />
+    </button>
+  ) : isBusy && hasContentToSend ? (
+    <>
+      <button type="button" className="kb-composer-icon-btn kb-busy-stop-btn" onClick={() => conversation && void api('conversationCancel', { conversationId: conversation.id, agentId: isGroup ? undefined : primaryBot?.id })} aria-label={t('stopTurnAria')} title={t('stopTurnAria')} data-testid="stop-turn-btn">
+        <Square size={11} fill="currentColor" />
+      </button>
+      <button type="button" className="kb-send" disabled={!engineReady} onClick={() => void send()} aria-label={t('sendMessageAria')} data-testid="send-btn"><ArrowUp size={16} /></button>
+    </>
+  ) : isBusy ? (
+    <button type="button" className="kb-send stop" onClick={() => conversation && void api('conversationCancel', { conversationId: conversation.id, agentId: isGroup ? undefined : primaryBot?.id })} aria-label={t('stopAgentAria')} title={t('stopAgentTitle')} data-testid="stop-turn-btn"><Square size={11} fill="currentColor" /></button>
+  ) : hasContentToSend ? (
+    <button type="button" className="kb-send" disabled={!engineReady} onClick={() => void send()} aria-label={t('sendMessageAria')} data-testid="send-btn"><ArrowUp size={16} /></button>
+  ) : (
+    <div className="kb-composer-right-idle">
+      <button type="button" className="kb-composer-icon-btn" onClick={() => void startVoice('dictate')} aria-label={t('voiceInputAction')} title={t('voiceInputAction')} data-testid="composer-mic-btn">
+        <Mic size={15} />
+      </button>
+      <button type="button" className="kb-voice-btn" onClick={() => void startVoice('voice')} aria-label={t('voiceModeAction')} title={t('voiceModeAction')} data-testid="composer-voice-mode-btn">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+          <path d="M4 10v4M8 6.5v11M12 3v18M16 7v10M20 10v4" />
+        </svg>
+      </button>
+    </div>
+  );
+
   return (
-    <div className="kb-chat-column" data-testid="chat-view" style={chatBubbleVars}>
+    <div className="kb-chat-column" data-testid="chat-view">
       <header className="kb-chat-head">
         <button className={`kb-icon-btn kb-side-toggle-in-head ${sidebarCollapsed ? 'active' : ''}`} onClick={toggleSidebar} aria-label={sidebarCollapsed ? t('sidebarCollapsedLabel') : t('sidebarExpandedLabel')} aria-expanded={!sidebarCollapsed} title={`${t('toggleSidebarAction')} (⌘B)`} data-testid="sidebar-toggle-btn">
           <PanelLeft size={17} />
@@ -417,7 +582,7 @@ export function ChatView(): React.ReactElement {
               <span className="fill small">{t('cliNotFoundBanner')}</span>
               <button className="btn btn-sm btn-primary" onClick={() => void api('engineSelectBinary')}>{t('locateCliBtn')}</button>
               <button className="btn btn-sm" onClick={() => void api('engineOpenInstallGuide')}>{t('installGuideBtn')}</button>
-              <button className="btn btn-sm" onClick={() => void api('engineProbe', { force: true }).then(() => refreshEngine())}>Retry</button>
+              <button className="btn btn-sm" onClick={() => void api('engineProbe', { force: true }).then(() => refreshEngine())}>{t('retryAction')}</button>
             </>
           )}
         </div>
@@ -446,6 +611,7 @@ export function ChatView(): React.ReactElement {
         </div>
       ) : (
         <>
+          <div className="kb-chat-scroll-wrap">
           <div
             className="kb-chat-area"
             ref={scrollRef}
@@ -465,9 +631,7 @@ export function ChatView(): React.ReactElement {
                 </div>
               )}
               {timeline.map((item) => {
-                if (item.type === 'msg') return <MessageBubble key={`m-${item.m.id}`} m={item.m} isGroup={Boolean(isGroup)} agents={agents} artifacts={artifacts} onOpenArtifact={async (id) => {
-                  try { setPreviewArtifact(await api('artifactPreview', { artifactId: id })); } catch (e) { showToast((e as Error).message); }
-                }} onOpenTask={(taskId) => { setSelectedTaskId(taskId); navigate('tasks'); }} />;
+                if (item.type === 'msg') return <MessageBubble key={`m-${item.m.id}`} m={item.m} isGroup={Boolean(isGroup)} agents={agents} artifacts={artifacts} onOpenArtifact={(id) => setPreviewId(id)} onOpenTask={(taskId) => { setSelectedTaskId(taskId); navigate('tasks'); }} />;
                 if (item.type === 'act') return <ActivityInline key={`a-${item.a.id}`} a={item.a} />;
                 return <HandoffLine key={`h-${item.items[0].id}`} items={item.items} agents={agents} />;
               })}
@@ -485,40 +649,75 @@ export function ChatView(): React.ReactElement {
               )}
             </div>
           </div>
+          {!stickToBottom && (
+            <button type="button" className="kb-scroll-bottom-btn" onClick={() => { const el = scrollRef.current; if (el) { el.scrollTop = el.scrollHeight; setStickToBottom(true); } }} aria-label={t('scrollToBottomLabel')} title={t('scrollToBottomLabel')} data-testid="scroll-to-bottom-btn">
+              <ArrowDown size={16} />
+            </button>
+          )}
+          </div>
 
+          {contextFile && (
+            <div className="kb-compose-wrap" style={{ paddingBottom: 0 }}>
+              <div className="kb-compose-inner">
+                <div className="kb-composer-context-bar" data-testid="composer-context-file-bar">
+                  <FileText size={13} /> <span className="ellipsis" dir="ltr">{contextFile.name}</span>
+                  <span className="fill" />
+                  <button type="button" className="kb-chip-x" onClick={() => setContextFile(null)} aria-label={t('closeAction')} data-testid="remove-context-file-btn">×</button>
+                </div>
+              </div>
+            </div>
+          )}
+          {previewMode === 'preview' ? (
+            <footer className="kb-compose-wrap" onDragOver={(e) => e.preventDefault()} onDrop={(e) => void onDrop(e)}>
+              <div className="kb-compose-inner">
+                <div className="kb-composer expanded-mode multiline" data-testid="composer-preview-mode">
+                  <div className="kb-composer-top-row">
+                    <div className="md composer-preview-box">{text.trim() ? <Markdown content={text} /> : <span className="muted">{t('composerPreviewLabel')}</span>}</div>
+                  </div>
+                  <div className="kb-composer-bottom-row">
+                    {plusControl}
+                    <span className="fill" />
+                    {settings.renderMarkdownInComposer && (
+                      <button type="button" className="kb-md-toggle-pill active" onClick={() => setPreviewMode('raw')} data-testid="composer-md-toggle">{t('composerRawLabel')}</button>
+                    )}
+                    {rightControls}
+                  </div>
+                </div>
+              </div>
+            </footer>
+          ) : (
           <footer className="kb-compose-wrap" onDragOver={(e) => e.preventDefault()} onDrop={(e) => void onDrop(e)}>
             <div className="kb-compose-inner">
-              {mentionCandidates.length > 0 && (
-                <div className="mention-pop" role="listbox" aria-label={t('mentionTeammateAria')}>
-                  {mentionCandidates.slice(0, 6).map((a) => (
-                    <button key={a.id} type="button" className="nav-item" onMouseDown={(e) => { e.preventDefault(); insertMention(a); }}>
-                      <BotAvatar agent={a} size={22} showPresence={false} /> <span>{a.name}</span> <span className="small muted">{a.role}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              {attachments.length > 0 && (
-                <div className="kb-attachment-list" data-testid="attachment-list">
-                  {attachments.map((a) => (
-                    <span key={a.id} className="kb-attachment-chip">
-                      <Paperclip size={12} /> <span className="ellipsis">{a.name}</span>
-                      <button className="kb-chip-x" onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))} aria-label={t('removeAttachmentAria', { name: a.name })}><Square size={8} /></button>
-                    </span>
-                  ))}
+              {mentionFilter !== null && mentionItems.length > 0 && (
+                <div className="kb-mention-menu" role="listbox" aria-label={t('mentionTeammateAria')} data-testid="mention-menu">
+                  {mentionItems.map((it, idx) => {
+                    const prevKind = idx > 0 ? mentionItems[idx - 1]!.kind : null;
+                    return (
+                      <React.Fragment key={it.key}>
+                        {prevKind !== it.kind && <div className="kb-mention-group">{it.kind === 'agent' ? t('mentionAgentGroup') : it.kind === 'plugin' ? t('mentionPluginGroup') : t('mentionSkillsGroup')}</div>}
+                        <button type="button" role="option" aria-selected={idx === mentionIndex} className={`kb-mention-item ${idx === mentionIndex ? 'active' : ''}`} onMouseDown={(e) => { e.preventDefault(); chooseMentionItem(it); }} onMouseEnter={() => setMentionIndex(idx)} data-testid="mention-item">
+                          {it.agent ? <BotAvatar agent={it.agent} size={20} showPresence={false} /> : <FileText size={15} className="dim" />}
+                          <span className="ellipsis" dir="auto">{it.label}</span>
+                          {it.statusText && <span className="m-status">{it.statusText}</span>}
+                          <span className="m-kind">{it.kindLabel}</span>
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
                 </div>
               )}
               {voiceSnap.phase !== 'idle' && (
                 <div className={`kb-voice-bar ${voiceSnap.phase === 'error' ? 'error' : ''}`} role="status" data-testid="voice-live-bar">
                   <span className={`kb-voice-dot ${voiceSnap.phase === 'listening' ? 'live' : ''}`} />
                   <span className="kb-voice-status-label">
-                    {voiceSnap.phase === 'starting' ? t('voiceStartingLabel') : voiceSnap.phase === 'stopping' ? t('voiceStoppingLabel') : voiceSnap.phase === 'error' ? t('voiceStartingLabel') : t('voiceListeningLabel')}
+                    {voiceSnap.phase === 'starting' ? t('voiceStartingLabel') : voiceSnap.phase === 'stopping' ? t('voiceStoppingLabel') : t('voiceListeningLabel')}
                   </span>
                   <span className="kb-voice-meter" aria-hidden="true">
                     {Array.from({ length: 10 }).map((_, idx) => <i key={idx} className={voiceSnap.level * 10 > idx ? 'on' : ''} />)}
                   </span>
-                  <span className="kb-voice-preview ellipsis" dir="auto">{voiceSnap.sessionText || (voiceSnap.phase === 'error' ? (voiceSnap.error || '') : t('voiceEmptyHint'))}</span>
+                  <span className="kb-voice-preview ellipsis" dir="auto">{voiceSnap.sessionText || t('voiceEmptyHint')}</span>
                   {voiceSnap.phase === 'error' ? (
-                    <button type="button" className="kb-voice-bar-btn" onClick={() => setVoiceSnap((prev) => ({ ...prev, phase: 'idle', error: null }))} data-testid="voice-dismiss-error-btn">{t('voiceDoneBtn')}</button>
+                    <button type="button" className="kb-voice-bar-btn" onClick={() => setVoiceSnap((prev) => ({ ...prev, phase: 'idle', error: null }))}>{t('voiceDoneBtn')}</button>
                   ) : (
                     <>
                       <button type="button" className="kb-voice-bar-btn" onClick={() => void api('voiceCancel').catch(() => undefined)} data-testid="voice-cancel-btn">{t('voiceCancelBtn')}</button>
@@ -527,74 +726,72 @@ export function ChatView(): React.ReactElement {
                   )}
                 </div>
               )}
-              <div className={`kb-composer ${(text.includes('\n') || text.length > 58) ? 'multiline' : ''}`}>
-                <div style={{ position: 'relative', flexShrink: 0 }}>
-                  <button className="kb-plus-circle" onClick={() => setPlusMenuOpen((v) => !v)} aria-label={t('attachFileItem')} data-testid="composer-plus-btn">
-                    <Plus size={17} />
-                  </button>
-                  {plusMenuOpen && (
-                    <>
-                      <div className="kb-pop-backdrop" onClick={() => setPlusMenuOpen(false)} />
-                      <div className="kb-plus-menu" role="menu" data-testid="composer-plus-menu">
-                        <button role="menuitem" onClick={() => void pickAttachments()} data-testid="attach-btn"><Paperclip size={15} /> {t('attachFileItem')}</button>
-                        <div className="kb-menu-sub-label"><AtSign size={13} /> {t('mentionBotLabel')}</div>
-                        <div className="kb-mention-grid">
-                          {(isGroup ? agents.filter((a) => conversation.agentIds.includes(a.id)) : agents.filter((a) => !a.archivedAt)).slice(0, 8).map((a) => (
-                            <button key={a.id} role="menuitem" onClick={() => insertMention(a)}>{a.name}</button>
+              {composerErr && (
+                <div className="kb-composer-context-bar kb-composer-error" role="alert" data-testid="composer-error">
+                  <span className="fill" dir="auto">{composerErr.replace(/sessionId[:=]\s*\S+/gi, '').slice(0, 240)}</span>
+                  <button type="button" className="kb-md-toggle-pill" onClick={() => void send()}>{t('runErrRetry')}</button>
+                  <button type="button" className="kb-chip-x" onClick={() => setComposerErr(null)} aria-label={t('closeAction')}>×</button>
+                </div>
+              )}
+              <div className={`kb-composer ${isComposerExpanded ? 'expanded-mode multiline' : ''}`}>
+                {isComposerExpanded ? (
+                  <>
+                    <div className="kb-composer-top-row">
+                      {attachments.length > 0 && (
+                        <div className="kb-composer-attachments-row" data-testid="attachment-list">
+                          {attachments.map((a) => (
+                            <FileCard key={a.id} name={a.name} sizeBytes={a.sizeBytes} contentType={a.contentType} onRemove={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))} removeLabel={t('removeAttachmentAria', { name: a.name })} />
                           ))}
                         </div>
-                        <div className="kb-menu-sep" />
-                        <label className="kb-menu-toggle">
-                          <input type="checkbox" checked={sendAsTask} onChange={(e) => setSendAsTask(e.target.checked)} />
-                          <span className="fill">{t('sendAsTrackedTask')}</span>
-                        </label>
-                      </div>
-                    </>
-                  )}
-                </div>
-                <textarea
-                  ref={textareaRef}
-                  value={text}
-                  onChange={(e) => onTextChange(e.target.value, e.target.selectionStart)}
-                  onKeyDown={handleKeyDown}
-                  onCompositionStart={() => { composingRef.current = true; }}
-                  onCompositionEnd={() => { composingRef.current = false; }}
-                  placeholder={t('messagePlaceholder', { name: titleText })}
-                  aria-label={t('writeMessageAria')}
-                  rows={1}
-                  dir="auto"
-                  data-testid="composer-input"
-                />
-                {voiceActive ? (
-                  <button className="kb-voice-recording-btn" onClick={() => void api('voiceStop').catch((err) => showToast((err as Error).message))} aria-label={t('voiceStoppingLabel')} title={t('voiceStoppingLabel')} disabled={voiceSnap.phase === 'stopping'} data-testid="composer-voice-stop-circle">
-                    <Square size={10} fill="currentColor" />
-                  </button>
-                ) : isBusy && (text.trim() || attachments.length > 0) ? (
-                  <>
-                    <button className="kb-composer-icon-btn kb-busy-stop-btn" onClick={() => void api('conversationCancel', { conversationId: conversation.id, agentId: isGroup ? undefined : primaryBot?.id })} aria-label={t('stopTurnAria')} title={t('stopTurnAria')} data-testid="stop-turn-btn">
-                      <Square size={11} fill="currentColor" />
-                    </button>
-                    <button className="kb-send" disabled={!engineReady} onClick={() => void send()} aria-label={t('sendMessageAria')} data-testid="send-btn"><ArrowUp size={16} /></button>
+                      )}
+                      <textarea
+                        ref={textareaRef}
+                        value={text}
+                        onChange={(e) => onTextChange(e.target.value, e.target.selectionStart)}
+                        onKeyDown={handleKeyDown}
+                        onPaste={onPasteComposer}
+                        onCompositionStart={() => { composingRef.current = true; }}
+                        onCompositionEnd={() => { composingRef.current = false; }}
+                        placeholder={contextFile ? t('messageAboutFile', { name: contextFile.name }) : attachments.length > 0 ? t('composerAddMessageOrSend') : t('messagePlaceholder', { name: titleText })}
+                        aria-label={t('writeMessageAria')}
+                        rows={2}
+                        dir="auto"
+                        data-testid="composer-input"
+                      />
+                    </div>
+                    <div className="kb-composer-bottom-row">
+                      {plusControl}
+                      <span className="fill" />
+                      {settings.renderMarkdownInComposer && text.trim().length > 0 && (
+                        <button type="button" className="kb-md-toggle-pill" onClick={() => setPreviewMode('preview')} title={t('composerPreviewLabel')} data-testid="composer-md-toggle">M↓</button>
+                      )}
+                      {rightControls}
+                    </div>
                   </>
-                ) : isBusy ? (
-                  <button className="kb-send stop" onClick={() => void api('conversationCancel', { conversationId: conversation.id, agentId: isGroup ? undefined : primaryBot?.id })} aria-label={t('stopAgentAria')} title={t('stopAgentTitle')} data-testid="stop-turn-btn"><Square size={11} fill="currentColor" /></button>
-                ) : (text.trim() || attachments.length > 0) ? (
-                  <button className="kb-send" disabled={!engineReady} onClick={() => void send()} aria-label="Send message" data-testid="send-btn"><ArrowUp size={16} /></button>
                 ) : (
-                  <div className="kb-composer-right-idle">
-                    <button className="kb-composer-icon-btn" onClick={() => void startVoice('dictate')} aria-label={t('voiceInputAction')} title={t('voiceInputAction')} data-testid="composer-mic-btn">
-                      <Mic size={15} />
-                    </button>
-                    <button className="kb-voice-btn" onClick={() => void startVoice('voice')} aria-label={t('voiceModeAction')} title={t('voiceModeAction')} data-testid="composer-voice-mode-btn">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-                        <path d="M4 10v4M8 6.5v11M12 3v18M16 7v10M20 10v4" />
-                      </svg>
-                    </button>
-                  </div>
+                  <>
+                    {plusControl}
+                    <textarea
+                      ref={textareaRef}
+                      value={text}
+                      onChange={(e) => onTextChange(e.target.value, e.target.selectionStart)}
+                      onKeyDown={handleKeyDown}
+                      onPaste={onPasteComposer}
+                      onCompositionStart={() => { composingRef.current = true; }}
+                      onCompositionEnd={() => { composingRef.current = false; }}
+                      placeholder={contextFile ? t('messageAboutFile', { name: contextFile.name }) : t('messagePlaceholder', { name: titleText })}
+                      aria-label={t('writeMessageAria')}
+                      rows={1}
+                      dir="auto"
+                      data-testid="composer-input"
+                    />
+                    {rightControls}
+                  </>
                 )}
               </div>
             </div>
           </footer>
+          )}
         </>
       )}
 
@@ -640,10 +837,21 @@ export function ChatView(): React.ReactElement {
           }}
         />
       )}
-      {previewArtifact && (
-        <Modal title={previewArtifact.name} onClose={() => setPreviewArtifact(null)} wide>
-          {previewArtifact.type === 'image' && previewArtifact.dataUrl ? <img src={previewArtifact.dataUrl} alt={previewArtifact.name} style={{ maxWidth: '100%', borderRadius: 10 }} /> : <pre className="pre-box" style={{ maxHeight: 460 }} dir="auto">{previewArtifact.content ?? t('binaryOrLargeFileLabel')}</pre>}
-        </Modal>
+      {previewId && (
+        <div className="kb-file-preview-overlay">
+        <FilePreviewView
+          artifactId={previewId}
+          knownArtifact={artifacts.find((a) => a.id === previewId) ?? null}
+          onClose={() => setPreviewId(null)}
+          onReplyInMainChat={(id, name) => { setContextFile({ id, name }); setPreviewId(null); setTimeout(() => textareaRef.current?.focus(), 50); }}
+          onAskInChat={async (artifactId, _name, text) => {
+            if (!activeConversationId) return;
+            await api('conversationSend', { conversationId: activeConversationId, text, mentions: [], clientRequestId: `req-${crypto.randomUUID()}`, attachmentIds: [artifactId], asTask: false });
+            setPreviewId(null);
+            setStickToBottom(true);
+          }}
+        />
+        </div>
       )}
     </div>
   );
@@ -711,11 +919,17 @@ function ModelSelect({ cfgId, label, snapshot, engineModels, engineThinking, con
 
 function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTask }: {
   m: Message; isGroup: boolean; agents: Agent[]; artifacts: Artifact[];
-  onOpenArtifact: (id: string) => Promise<void>;
+  onOpenArtifact: (id: string) => void | Promise<void>;
   onOpenTask: (taskId: string) => void;
 }): React.ReactElement {
   const { t, showToast } = useApp();
   if (m.kind === 'notice') {
+    const runErr = presentRunError(m.content, m.metadata);
+    if (runErr) return <RunErrorBanner err={runErr} conversationId={m.conversationId} />;
+    if (m.metadata?.type === 'session_recovery') {
+      const txt = m.metadata.mode === 'new' ? t('sessionRecoveryNewNotice') : m.metadata.mode === 'resume' ? t('sessionRecoveryResumeNotice') : t('sessionRecoveryNoIdNotice');
+      return <div className="kb-notice-line" data-testid="message-notice" dir="auto">{txt}</div>;
+    }
     return <div className="kb-notice-line" data-testid="message-notice" dir="auto">{m.content}</div>;
   }
   if (m.kind === 'task_receipt') {
@@ -753,7 +967,7 @@ function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTa
             <div className="kb-msg-atts">
               {attIds.map((id) => {
                 const art = artifacts.find((a) => a.id === id);
-                return <button key={id} className="kb-file-pill" onClick={() => void onOpenArtifact(id)}><Paperclip size={12} /> {art?.name ?? 'Attachment'}</button>;
+                return <FileCard key={id} name={art?.name ?? 'File'} sizeBytes={art?.sizeBytes} contentType={art?.contentType} onOpen={() => onOpenArtifact(id)} testId={`sent-file-card-${id}`} />;
               })}
             </div>
           )}
@@ -768,10 +982,11 @@ function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTa
       {isGroup && <BotAvatar agent={senderAgent} seed={senderAgent?.avatarSeed ?? m.senderId ?? senderName} size={23} showPresence={false} />}
       <div className="kb-message-body">
         {isGroup && <div className="kb-sender"><strong>{senderName}</strong><time className="mono" dir="ltr">{fmtTime(m.createdAt)}</time></div>}
-        <div className="kb-bubble">
+        <div className={`kb-bubble ${isStructuredContent(String(m.content)) ? 'structured' : ''}`}>
           <Markdown content={String(m.content)} />
         </div>
         <div className="kb-msg-actions">
+          <time className="kb-msg-time" dateTime={m.createdAt}>{fmtTime(m.createdAt)}</time>
           <button type="button" className="kb-msg-copy-btn" aria-label={t('copyAction')} title={t('copyAction')} data-testid="copy-message-btn" onClick={() => { void navigator.clipboard.writeText(String(m.content)).then(() => showToast(t('copiedAction'))).catch(() => undefined); }}>
             <Copy size={12} /> <span>{t('copyAction')}</span>
           </button>
@@ -793,7 +1008,8 @@ function ActivityInline({ a }: { a: Activity }): React.ReactElement {
         <div className="kb-card-head" onClick={() => setOpen((v) => !v)} style={{ cursor: 'pointer' }}>
           <span className="kb-card-icon"><ListChecks size={15} /></span>
           <span className="fill"><span className="kb-card-title">{t('planTitle')}</span><span className="kb-card-sub">{t('stepsCompleteSub', { done, total: entries.length })}</span></span>
-          <span className={`kb-state-pill ${allDone ? 'ok' : ''}`}>{allDone && <span className="kb-dot live" />}{allDone ? t('doneLabel') : <span dir="ltr" className="mono">{done}/{entries.length}</span>}</span>
+          <span className="small dim mono" dir="ltr">{done}/{entries.length}</span>
+          <RunStatusChip kind={allDone ? 'completed' : 'running'} />
         </div>
         <div className="kb-report-list">
           {(open ? entries : entries.slice(0, 5)).map((e, i) => (
@@ -815,25 +1031,7 @@ function ActivityInline({ a }: { a: Activity }): React.ReactElement {
     );
   }
   if (a.kind !== 'tool') return <></>;
-  const outText = String(a.payload.outputText ?? '');
-  const rawInput = a.payload.rawInput;
-  const command = rawInput && typeof rawInput === 'object' && typeof (rawInput as Record<string, unknown>).command === 'string' ? String((rawInput as Record<string, unknown>).command) : null;
-  return (
-    <div className="kb-tool-line" data-testid="tool-activity">
-      <button className="kb-tool-head" onClick={() => setOpen((v) => !v)}>
-        <Wrench size={13} />
-        <span className="fill ellipsis" dir={command ? 'ltr' : 'auto'}>{command ? `$ ${command}` : a.title}</span>
-        <StatusBadge status={a.status} />
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-      </button>
-      {open && (
-        <div className="kb-tool-body">
-          {!command && rawInput != null && <pre className="pre-box" dir="ltr">{typeof rawInput === 'string' ? rawInput : JSON.stringify(rawInput, null, 2)}</pre>}
-          {outText && <pre className="pre-box" dir="ltr">{outText}</pre>}
-        </div>
-      )}
-    </div>
-  );
+  return <ToolRunCard a={a} />;
 }
 
 function HandoffLine({ items, agents }: { items: Message[]; agents: Agent[] }): React.ReactElement {

@@ -32,7 +32,7 @@ const OVERLAY_KEYS: Record<Exclude<ViewKey, 'chat'>, StringKey> = {
 };
 
 function Shell(): React.ReactElement {
-  const { booted, activeView, agentModal, loginModalOpen, toast, panel, navigate, securityState, t, sidebarCollapsed } = useApp();
+  const { booted, activeView, agentModal, loginModalOpen, toast, panel, navigate, securityState, t, sidebarCollapsed, settings } = useApp();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -57,7 +57,7 @@ function Shell(): React.ReactElement {
   }
 
   return (
-    <div className={`kb-app ${panel && activeView === 'chat' ? 'with-panel' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`} data-testid="app-shell">
+    <div className={`kb-app ${panel && activeView === 'chat' ? 'with-panel' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`} data-testid="app-shell" style={{ '--sidebar-w': `${settings.sidebarWidth || 272}px` } as React.CSSProperties}>
       <MessengerSidebar />
       <main className="kb-main">
         <ChatView />

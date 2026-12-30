@@ -110,6 +110,7 @@ function buildAppMenu(): void {
         { label: L.newBot, accelerator: 'CmdOrCtrl+N', click: sendMenu('new-bot') },
         { label: L.newGroup, accelerator: 'CmdOrCtrl+Shift+N', click: sendMenu('new-group') },
         { label: L.quickSwitch, accelerator: 'CmdOrCtrl+K', click: sendMenu('quick-switch') },
+        { label: 'Open Plugins…', click: sendMenu('nav-plugins') },
         { type: 'separator' },
         {
           label: L.closeWindow,
@@ -143,6 +144,7 @@ function buildAppMenu(): void {
       label: L.viewMenu,
       submenu: [
         { label: L.toggleSidebar, accelerator: 'CmdOrCtrl+B', click: sendMenu('toggle-sidebar') },
+        { label: 'Show Agent Details', click: sendMenu('toggle-agent-details') },
         { type: 'separator' },
         { label: L.chatWorkspace, click: sendMenu('nav-chat') },
         { label: L.tasks, accelerator: 'CmdOrCtrl+2', click: sendMenu('nav-tasks') },
@@ -171,6 +173,7 @@ function buildAppMenu(): void {
       role: 'help',
       label: L.helpMenu,
       submenu: [
+        { label: 'Keyboard Shortcuts', click: sendMenu('open-shortcuts') },
         { label: L.officialDocs, click: () => void shell.openExternal('https://moonshotai.github.io/kimi-code/en/') },
         { label: L.emergencyStop, click: () => void orch?.securityEmergencyStop({ reason: 'Native menu Emergency Stop' }) },
       ],
@@ -179,34 +182,75 @@ function buildAppMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+let trayRefreshTimer: NodeJS.Timeout | null = null;
+let trayMenuLabels: string[] = [];
+
+function scheduleTrayUpdate(): void {
+  if (trayRefreshTimer) return;
+  trayRefreshTimer = setTimeout(() => {
+    trayRefreshTimer = null;
+    try { updateTray(); } catch { /* best-effort tray refresh */ }
+  }, 600);
+}
+
 function updateTray(): void {
   if (!orch) return;
   const settings = orch.settingsGet();
-  if (settings.backgroundModeEnabled && !tray) {
+  const shouldShow = Boolean(settings.trayEnabled || settings.backgroundModeEnabled);
+  if (shouldShow && !tray) {
     const p = iconPath('trayTemplate.png');
     const img = p ? nativeImage.createFromPath(p) : nativeImage.createEmpty();
     if (!img.isEmpty()) img.setTemplateImage(true);
     tray = new Tray(img);
     tray.setToolTip('Kimia');
-    tray.on('click', () => showMainWindow());
-  } else if (!settings.backgroundModeEnabled && tray) {
+  } else if (!shouldShow && tray) {
     tray.destroy();
     tray = null;
   }
   if (tray) {
-    const activeCount = orch.turnEngine.activeJobSummaries().length;
+    const activeJobs = orch.turnEngine.activeJobSummaries();
     const pending = orch.store.listApprovals({ status: 'pending' }).length;
-    tray.setToolTip(`Kimia — ${activeCount} active run(s), ${pending} approval(s)`);
+    tray.setToolTip(`Kimia — ${activeJobs.length} active run(s), ${pending} pending approval(s)`);
+
+    const agentMenuItems: Electron.MenuItemConstructorOptions[] = [];
+    const seenAgents = new Set<string>();
+    for (const j of activeJobs) {
+      if (seenAgents.has(j.agentId)) continue;
+      seenAgents.add(j.agentId);
+      const ag = orch.store.getAgent(j.agentId);
+      agentMenuItems.push({
+        label: `${ag?.name ?? 'Agent'} — running`,
+        click: () => { showMainWindow(); sendToRenderer('kb:menu', `open-conv:${j.conversationId}`); },
+      });
+    }
+
+    const taskMenuItems: Electron.MenuItemConstructorOptions[] = activeJobs.length
+      ? activeJobs.slice(0, 12).map((j) => {
+          const ag = orch!.store.getAgent(j.agentId);
+          const secs = Math.max(1, Math.round((Date.now() - Date.parse(j.startedAt)) / 1000));
+          return {
+            label: `${ag?.name ?? 'Run'} · ${secs}s`,
+            click: () => { showMainWindow(); sendToRenderer('kb:menu', `open-conv:${j.conversationId}`); },
+          };
+        })
+      : [{ label: 'No running tasks', enabled: false }];
+
     const menu = Menu.buildFromTemplate([
-      { label: activeCount > 0 ? `${activeCount} agent run(s) active` : 'Kimia idle', enabled: false },
-      { type: 'separator' },
       { label: 'Open Kimia', click: () => showMainWindow() },
-      { label: pending > 0 ? `Review ${pending} pending approval(s)` : 'No pending approvals', enabled: pending > 0, click: sendMenuOpenApprovals },
+      { type: 'separator' },
+      { label: `Active agents (${activeJobs.length})`, submenu: agentMenuItems.length ? agentMenuItems : [{ label: 'No active agents', enabled: false }] },
+      { label: `Running tasks (${activeJobs.length})`, submenu: taskMenuItems },
+      { label: pending > 0 ? `Pending approvals (${pending})` : 'Pending approvals', click: sendMenuOpenApprovals },
+      { type: 'separator' },
+      { label: 'New Agent', click: () => { showMainWindow(); sendToRenderer('kb:menu', 'new-bot'); } },
+      { label: 'Settings', click: () => { showMainWindow(); sendToRenderer('kb:menu', 'open-settings'); } },
+      { label: 'Check for updates', click: () => { void updater?.check(true).catch(() => undefined); } },
       { type: 'separator' },
       { label: 'Emergency Stop All Agent Work', click: () => void orch?.securityEmergencyStop({ reason: 'Tray emergency stop' }) },
-      { label: 'Quit Kimia and stop all runs…', click: () => void handleQuitRequest(true) },
+      { label: 'Quit Kimia', click: () => void handleQuitRequest(true) },
     ]);
     tray.setContextMenu(menu);
+    trayMenuLabels = menu.items.map((it) => it.label).filter((l) => Boolean(l));
   }
 }
 
@@ -263,6 +307,7 @@ async function handleQuitRequest(forceQuit = false): Promise<void> {
 }
 
 async function cleanupAndQuit(): Promise<void> {
+  if (trayRefreshTimer) { clearTimeout(trayRefreshTimer); trayRefreshTimer = null; }
   updater?.dispose();
   voice?.dispose();
   iconCtl?.stop();
@@ -283,7 +328,7 @@ async function createWindow(): Promise<BrowserWindow> {
     minWidth: 1024,
     minHeight: 720,
     title: 'Kimia',
-    backgroundColor: '#121212',
+    backgroundColor: '#000000',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 15 },
     show: false,
@@ -381,6 +426,7 @@ if (!gotLock) {
 
     orch.onStream((ev) => {
       sendToRenderer('kb:stream', ev);
+      scheduleTrayUpdate();
     });
 
     await orch.init({ autoProbeEngine: false });
@@ -410,6 +456,11 @@ if (!gotLock) {
       updater,
       plugins: pluginManager,
       refreshMenu: () => buildAppMenu(),
+      getTrayStatus: () => ({ visible: Boolean(tray && !tray.isDestroyed()), itemLabels: trayMenuLabels }),
+      onSettingsApplied: (updated) => {
+        keepAliveInBackground = Boolean(updated.backgroundModeEnabled);
+        updateTray();
+      },
       onRequestQuitMode: (mode) => {
         if (mode === 'background') {
           keepAliveInBackground = true;
