@@ -6,6 +6,7 @@ import {
 import type { Agent, BrowserTabInfo, MemoryEntry, McpServerDef, SkillInfo } from '../types.js';
 import { api, fmtDateTime, statusLabel } from '../api.js';
 import { Modal, StatusBadge } from './common.js';
+import { AgentEngineSelector } from './ProvidersHub.js';
 import { BotAvatar } from './BotAvatar.js';
 import { WorkspaceFilesPanel, GitWorktreePanel } from './Inspector.js';
 import { useApp } from '../store.js';
@@ -212,7 +213,7 @@ function safeHost(u: string): string {
 // ---------------------------------------------------------------- Bot profile panel
 
 export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
-  const { setPanel, setProfileTab, profileTab, setAgentModal, showToast, refreshProjectData, activeConversationId, project, openPlugins, settings } = useApp();
+  const { setPanel, setProfileTab, profileTab, setAgentModal, showToast, refreshProjectData, activeConversationId, project, openPlugins } = useApp();
   const tOn = 'on';
   const tOff = 'off';
   const tabs = ['Overview', 'Knowledge', 'Memory', 'Routines', 'Files'];
@@ -265,7 +266,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
           <>
             <section className="kb-panel-section">
               <h2>{'Model & workspace'}</h2>
-              <div className="small muted" dir="auto"><b>{'Model'}:</b> {bot.modelPref || settings.defaultModel || 'CLI session default'} · Kimi Code</div>
+              <AgentEngineSelector bot={bot} />
               {project?.repos[0] && <div className="small dim mono mt-4" dir="ltr">{project.repos[0].canonicalPath}</div>}
             </section>
             <section className="kb-panel-section">

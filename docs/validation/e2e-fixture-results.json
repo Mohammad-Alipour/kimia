@@ -1,6 +1,6 @@
 {
   "mode": "fixture ACP subprocess (FakeKimiForTests) + real Electron UI + real PTY + real MCP server + real sandboxed browser view",
-  "passed": 46,
+  "passed": 47,
   "failed": 0,
   "results": [
     {
@@ -225,6 +225,11 @@
     },
     {
       "name": "45 macOS Tray real close/activate lifecycle, English-only Tray & updater, and Updater gating with signed feed",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "47 Universal AI Connectivity: catalog without Coming Soon, automatic detection, secure Keychain API connection via Setup UI, per-agent engine assignment and real HTTP SSE chat turn in Electron",
       "state": "PASS",
       "detail": ""
     },

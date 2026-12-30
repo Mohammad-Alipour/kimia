@@ -2143,6 +2143,147 @@ try {
     await closeOverlays();
   });
 
+  await step('47 Universal AI Connectivity: catalog without Coming Soon, automatic detection, secure Keychain API connection via Setup UI, per-agent engine assignment and real HTTP SSE chat turn in Electron', async () => {
+    const secret = 'E2E_UNIVERSAL_SECRET_KEY_778899';
+    const provServer = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += String(c); });
+      req.on('end', () => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        if (u.pathname === '/v1/models') {
+          if (req.headers.authorization !== `Bearer ${secret}`) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end('{"error":{"message":"bad key"}}'); return; }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ data: [{ id: 'universal-model-a' }, { id: 'universal-model-b' }] }));
+          return;
+        }
+        if (u.pathname === '/v1/chat/completions') {
+          if (req.headers.authorization !== `Bearer ${secret}`) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end('{"error":{"message":"bad key"}}'); return; }
+          const model = (JSON.parse(body || '{}').model) || 'unknown';
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: `UniversalProviderOK[${model}]: ` } }] })}\n\n`);
+          res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: 'real SSE streamed reply' } }] })}\n\ndata: [DONE]\n\n`);
+          return;
+        }
+        res.writeHead(404).end();
+      });
+    });
+    await new Promise((r) => provServer.listen(0, '127.0.0.1', r));
+    const port = provServer.address().port;
+    let createdConnId = null;
+    let newAgentId = null;
+    try {
+      await openSettingsNav('providers');
+      await page.waitForSelector('[data-testid="engine-status-card"]');
+      await page.waitForSelector('[data-testid="provider-catalog-grid"]');
+      const provUi = await page.evaluate(() => {
+        const sec = document.querySelector('[data-testid="section-providers"]');
+        const txt = sec?.innerText || '';
+        const ids = Array.from(document.querySelectorAll('[data-testid^="connect-"]')).map((b) => b.getAttribute('data-testid'));
+        return {
+          hasComingSoon: /coming soon/i.test(txt),
+          hasPersianChrome: /[\u0600-\u06FF]/.test(txt),
+          testIds: ids,
+          hasScanBtn: Boolean(document.querySelector('[data-testid="scan-local-ai-btn"]')),
+        };
+      });
+      assert(!provUi.hasComingSoon && !provUi.hasPersianChrome && provUi.hasScanBtn, `Providers UI is English-only with zero Coming Soon placeholders: ${JSON.stringify(provUi)}`);
+      for (const pid of ['openai-codex', 'anthropic-claude', 'kimi-code', 'google-gemini', 'google-antigravity', 'cursor', 'opencode', 'openrouter', 'deepseek', 'moonshot-api', 'groq', 'mistral', 'ollama', 'lm-studio', 'custom-openai']) {
+        assert(await page.locator(`[data-testid="catalog-card-${pid}"]`).count() === 1, `provider catalog card present and real: ${pid}`);
+      }
+
+      // Automatic discovery completed on this Mac without throwing and never returned Antigravity as running executable.
+      await page.waitForFunction(() => !document.querySelector('[data-testid="scan-local-ai-btn"]')?.hasAttribute('disabled'), null, { timeout: 25000 });
+      assert(await page.locator('[data-testid="detected-tools-list"]').isVisible(), 'Detected on this Mac list visible');
+
+      // Connect custom OpenAI-compatible endpoint via real Setup modal UI
+      await page.click('[data-testid="connect-custom-openai"]');
+      await page.waitForSelector('[data-testid="provider-setup-modal"]');
+      await page.fill('[data-testid="setup-base-url"]', `http://127.0.0.1:${port}/v1`);
+      await page.fill('[data-testid="setup-api-key"]', secret);
+      await page.fill('[data-testid="setup-default-model"]', 'universal-model-a');
+      await page.click('[data-testid="submit-provider-setup-btn"]');
+      await page.waitForSelector('[data-testid="provider-setup-modal"]', { state: 'detached', timeout: 25000 });
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('[data-testid="provider-connection-row"] [data-testid^="prov-state-"]')).some((el) => el.textContent === 'Ready to Use'), null, { timeout: 15000 });
+
+      const conns = await invoke('providersListConnections');
+      const mine = conns.find((c) => !c.isBuiltin && c.baseUrl && c.baseUrl.includes(String(port)));
+      assert(mine && mine.status === 'ready' && mine.hasSecret === true, `connection persisted with verified status and Keychain secret flag: ${JSON.stringify({ id: mine?.id, status: mine?.status })}`);
+      createdConnId = mine.id;
+      assert(!JSON.stringify(conns).includes(secret), 'Plaintext API key never crosses IPC to renderer');
+
+      // Edit modal displays masked key placeholder only
+      const rowCount = await page.locator('[data-testid="provider-connection-row"]').count();
+      let editClicked = false;
+      for (let i = 0; i < rowCount; i++) {
+        const row = page.locator('[data-testid="provider-connection-row"]').nth(i);
+        if ((await row.getAttribute('data-connection-id')) === createdConnId) {
+          await row.locator('button:has-text("Edit")').click();
+          editClicked = true;
+          break;
+        }
+      }
+      assert(editClicked, 'Edit button clicked on our connection row');
+      await page.waitForSelector('[data-testid="edit-connection-modal"]');
+      assert((await page.inputValue('[data-testid="edit-api-key"]')) === '__KB_SECRET_SET__', 'Edit modal shows masked secret placeholder, not plaintext key');
+      await page.click('[data-testid="edit-connection-modal"] .modal-header .icon-btn');
+
+      // Close settings and create a dedicated agent, then assign connection from real Agent Profile selector
+      await closeOverlays();
+      await page.evaluate(() => { try { localStorage.setItem('kb.sidebarCollapsed.v1', '0'); localStorage.removeItem('kb.sidebarHidden.v2'); } catch {} });
+      await page.reload();
+      await page.waitForSelector('[data-testid="roster-entry"]');
+      const newAgent = await invoke('agentCreate', { projectId, name: 'Universal Bot E2E', role: 'general', instructions: 'Answer using assigned provider.' });
+      newAgentId = newAgent.id;
+      await page.reload();
+      await page.waitForSelector(`[data-testid="roster-entry"][data-agent-id="${newAgent.id}"]`);
+      await page.locator(`[data-testid="roster-entry"][data-agent-id="${newAgent.id}"]`).first().click();
+      await page.waitForSelector('[data-testid="composer-input"]');
+      if (!(await page.locator('[data-testid="agent-engine-select"]').count())) {
+        await page.locator('[data-testid="bot-title-btn"]').first().click();
+      }
+      await page.waitForSelector('[data-testid="agent-engine-select"]');
+      await page.selectOption('[data-testid="agent-engine-select"]', createdConnId);
+      await page.waitForFunction(([aid, cid]) => window.kimiBot.invoke('agentsGetEngineAssignments', {}).then((list) => list.some((x) => x.agentId === aid && x.connectionId === cid)), [newAgent.id, createdConnId], { timeout: 10000 });
+
+      await page.fill('[data-testid="composer-input"]', 'Run real universal provider turn');
+      await page.locator('[data-testid="composer-input"]').press('Enter');
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('.kb-bubble')).some((b) => (b.textContent || '').includes('UniversalProviderOK[universal-model-a]: real SSE streamed reply')), null, { timeout: 20000 });
+      const persisted = await invoke('messagesGet', { conversationId: (await invoke('conversationsList', { projectId })).find((c) => c.primaryAgentId === newAgent.id || (c.agentIds || []).includes(newAgent.id))?.id || '', limit: 20 }).catch(() => []);
+      void persisted;
+      const engAfter = await invoke('engineGetStatus');
+      assert(engAfter.authState !== 'auth_required', 'External provider turn never flipped built-in Kimi engine auth status');
+
+      // Real PTY OAuth LoginModal flow with a temporary harmless login script (no real external account touched)
+      const loginScriptPath = path.join(os.tmpdir(), `kb-e2e-login-${Date.now()}.sh`);
+      fs.writeFileSync(loginScriptPath, '#!/bin/sh\nif [ "$1" = "login" ] && [ "$2" = "status" ]; then echo "Not logged in"; exit 1; fi\necho "Open https://auth.openai.com/verify?code=FIXTURE123 to authorize"\nIFS= read -r code || true\necho "Verified code received: $code"\nexit 0\n', { mode: 0o755 });
+      fs.chmodSync(loginScriptPath, 0o755);
+      const oauthConn = await invoke('providersCreateConnection', { providerId: 'openai-codex', method: 'oauth-cli', binaryPath: loginScriptPath });
+      try {
+        assert(oauthConn.status === 'auth_required', `OAuth fixture starts auth_required: ${oauthConn.status}`);
+        await openSettingsNav('providers');
+        await page.waitForSelector(`[data-testid="provider-connection-row"][data-connection-id="${oauthConn.id}"]`);
+        await page.locator(`[data-testid="provider-connection-row"][data-connection-id="${oauthConn.id}"] button:has-text("Sign in")`).click();
+        await page.waitForSelector('[data-testid="login-modal"]');
+        await page.waitForSelector('[data-testid="login-open-url"]', { timeout: 10000 });
+        const openLabel = await page.locator('[data-testid="login-open-url"]').first().innerText();
+        const authUrlBtnCount = await page.locator('[data-testid="login-open-url"]:has-text("auth.openai.com")').count();
+        assert(authUrlBtnCount >= 1, `verification URL button for auth.openai.com rendered from real PTY output (saw: ${openLabel})`);
+        await page.fill('[data-testid="login-terminal-input"]', 'CODE_FROM_USER_42');
+        await page.click('[data-testid="login-terminal-send"]');
+        await page.waitForFunction(() => document.querySelector('[data-testid="login-output"]')?.textContent?.includes('Verified code received: CODE_FROM_USER_42'), null, { timeout: 10000 });
+        await closeOverlays();
+      } finally {
+        await invoke('providersDeleteConnection', { connectionId: oauthConn.id, confirmed: true }).catch(() => undefined);
+        try { fs.rmSync(loginScriptPath, { force: true }); } catch {}
+      }
+    } finally {
+      if (newAgentId) await invoke('agentsSetEngineAssignment', { agentId: newAgentId, connectionId: 'default-kimi' }).catch(() => undefined);
+      if (createdConnId) await invoke('providersDeleteConnection', { connectionId: createdConnId, confirmed: true }).catch(() => undefined);
+      await new Promise((r) => provServer.close(() => r()));
+      await closeOverlays();
+    }
+  });
+
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));
   record('Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
 } catch (err) {

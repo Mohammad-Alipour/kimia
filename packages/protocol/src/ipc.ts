@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PluginIdSchema } from './plugins.js';
+import { ProviderMethodSchema } from './providers.js';
 import { AppIconModeSchema, partialPatchSchema } from './schemas.js';
 import {
   AgentRoleSchema,
@@ -211,6 +212,51 @@ export const IPC_CONTRACT = {
   attachmentsImportPaths: { req: z.object({ projectId: id, conversationId: optId, paths: z.array(z.string().min(1)).min(1).max(20) }) },
   attachmentsImportData: { req: z.object({ projectId: id, conversationId: optId, name: z.string().min(1).max(120), dataBase64: z.string().min(1).max(20_000_000) }) },
   openExternalUrl: { req: z.object({ url: z.string().url().max(2048) }) },
+
+  // Universal AI Providers & Multi-Engine Connectivity
+  providersCatalog: { req: z.object({}).optional() },
+  providersScanLocal: { req: z.object({ force: z.boolean().default(true) }).optional() },
+  providersListConnections: { req: z.object({}).optional() },
+  providersCreateConnection: {
+    req: z.object({
+      providerId: id,
+      method: ProviderMethodSchema,
+      label: z.string().min(1).max(120).optional(),
+      baseUrl: z.string().max(500).optional(),
+      binaryPath: z.string().max(500).optional(),
+      apiKey: z.string().max(1000).optional(),
+      defaultModel: z.string().max(200).optional(),
+      customModelsText: z.string().max(2000).optional(),
+    }),
+  },
+  providersUpdateConnection: {
+    req: z.object({
+      connectionId: id,
+      patch: z.object({
+        label: z.string().min(1).max(120).optional(),
+        baseUrl: z.string().max(500).optional(),
+        binaryPath: z.string().max(500).optional(),
+        apiKey: z.string().max(1000).optional(),
+        defaultModel: z.string().max(200).nullable().optional(),
+        customModelsText: z.string().max(2000).optional(),
+      }),
+    }),
+  },
+  providersDeleteConnection: { req: z.object({ connectionId: id, confirmed: z.literal(true) }) },
+  providersTestConnection: { req: z.object({ connectionId: id }) },
+  providersFetchModels: { req: z.object({ connectionId: id }) },
+  providersOpenRouterFreeModels: { req: z.object({}).optional() },
+  providersStartLogin: { req: z.object({ connectionId: id }) },
+  providersCancelLogin: { req: z.object({ connectionId: id }) },
+  providersAcpAuthenticate: { req: z.object({ connectionId: id, methodId: z.string().max(120).optional() }) },
+  agentsGetEngineAssignments: { req: z.object({ projectId: optId }).optional() },
+  agentsSetEngineAssignment: {
+    req: z.object({
+      agentId: id,
+      connectionId: z.string().min(1).max(200),
+      model: z.string().max(200).nullable().optional(),
+    }),
+  },
 } as const satisfies Record<string, MethodSpec>;
 
 export type IpcChannelName = keyof typeof IPC_CONTRACT;

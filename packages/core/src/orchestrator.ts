@@ -39,6 +39,8 @@ import {
   testMcpConnection,
 } from '@kimi-bot/tools';
 import { TurnEngine } from './turn-engine.js';
+import { UniversalProviderManager } from './providers/manager.js';
+import { UniversalTurnRunner } from './providers/executors.js';
 import { assertTaskTransition, parseMentions, wouldCreateDependencyCycle } from './policy.js';
 import { GatewayBridgeServer, type GatewayIdentity } from './gateway.js';
 import { RoutineScheduler, nextCronAfter, previewCronRuns, validateCronAndTimezone } from './routines.js';
@@ -77,6 +79,7 @@ export class Orchestrator {
   readonly db: AppDatabase;
   readonly store: RepositoryStore;
   readonly turnEngine: TurnEngine;
+  readonly providers: UniversalProviderManager;
   readonly gateway: GatewayBridgeServer;
   readonly skills: SkillsManager;
   readonly routines: RoutineScheduler;
@@ -187,6 +190,15 @@ export class Orchestrator {
       },
     });
 
+    this.providers = new UniversalProviderManager(this.store, this.appDataDir, this.secretCipher, this.turnEngine.terminals, {
+      getBuiltinKimiStatus: () => this.turnEngine.engineStatus,
+      getPtyHelperPath: () => opts.ptyHelperPath,
+      emitStream: (ev) => this.turnEngine.emitStream(ev as Omit<Parameters<TurnEngine['emitStream']>[0], 'seq' | 'createdAt'>),
+      onExternalSessionsCloseForConnection: (id) => { void this.turnEngine.closeExternalSessionsForConnection(id); },
+    });
+    const universalTurnRunner = new UniversalTurnRunner(this.providers, (info) => this.turnEngine.requestExternalPermission(info));
+    this.turnEngine.setExternalTurnExecutor(universalTurnRunner);
+
     this.routines = new RoutineScheduler(
       this.store,
       async (routine, scheduledAt) => this.runRoutineTask(routine, false, scheduledAt),
@@ -274,6 +286,12 @@ export class Orchestrator {
 
   engineStartLogin() {
     return this.turnEngine.engineStartLogin();
+  }
+
+  async setAgentEngineAssignment(agentId: string, connectionId: string, model?: string | null) {
+    // Close previous engine sessions first so switching provider never reuses an incompatible process session.
+    await this.turnEngine.closeSessionsForAgent(agentId);
+    return this.providers.setAgentAssignment(agentId, connectionId, model);
   }
 
   engineCancelLogin() {

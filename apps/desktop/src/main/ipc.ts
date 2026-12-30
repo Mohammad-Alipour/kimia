@@ -101,6 +101,34 @@ async function dispatch(
       return orch.engineStartLogin();
     case 'engineCancelLogin':
       return orch.engineCancelLogin();
+    case 'providersCatalog':
+      return orch.providers.catalog();
+    case 'providersScanLocal':
+      return orch.providers.runDiscovery();
+    case 'providersListConnections':
+      return orch.providers.listConnections();
+    case 'providersCreateConnection':
+      return orch.providers.createConnection(p as unknown as Parameters<Orchestrator['providers']['createConnection']>[0]);
+    case 'providersUpdateConnection':
+      return orch.providers.updateConnection(String(p.connectionId), (p.patch ?? {}) as Parameters<Orchestrator['providers']['updateConnection']>[1]);
+    case 'providersDeleteConnection':
+      return orch.providers.deleteConnection(String(p.connectionId), p.confirmed === true);
+    case 'providersTestConnection':
+      return orch.providers.testConnection(String(p.connectionId));
+    case 'providersFetchModels':
+      return orch.providers.fetchModels(String(p.connectionId));
+    case 'providersOpenRouterFreeModels':
+      return orch.providers.openRouterFreeModels();
+    case 'providersStartLogin':
+      return orch.providers.startLogin(String(p.connectionId));
+    case 'providersCancelLogin':
+      return orch.providers.cancelLogin(String(p.connectionId));
+    case 'providersAcpAuthenticate':
+      return orch.providers.authenticateAcp(String(p.connectionId), p.methodId ? String(p.methodId) : undefined);
+    case 'agentsGetEngineAssignments':
+      return orch.providers.listAgentAssignments(p.projectId ? String(p.projectId) : undefined);
+    case 'agentsSetEngineAssignment':
+      return orch.setAgentEngineAssignment(String(p.agentId), String(p.connectionId), p.model === undefined ? undefined : (p.model as string | null));
     case 'engineOpenInstallGuide':
       await shell.openExternal('https://moonshotai.github.io/kimi-code/en/guides/getting-started');
       return { ok: true };

@@ -17,6 +17,10 @@
 
 > **Independent and unofficial:** Kimia is an independent open-source-style local project that runs on top of the separately installed official [Kimi Code CLI](https://moonshotai.github.io/kimi-code/en/) through the official Agent Client Protocol (ACP). Kimia is **not** an official product of, sponsored by, or endorsed by Moonshot AI (Kimi), xAI (Grok Bot), Cursor, or OpenBot. Your execution and model quota come from your own local Kimi Code subscription.
 
+## Universal AI Connectivity (v0.5.0 — in development on PR, not released yet)
+
+The `v0.5.0` branch adds multi-provider AI connectivity alongside built-in Kimi Code (ACP): direct official APIs (OpenAI, Anthropic, Gemini, OpenRouter with live `$0` model catalog, DeepSeek, Moonshot, Groq, Mistral), local servers (Ollama and LM Studio without an account), custom OpenAI-compatible endpoints, and official agent engines via OAuth/CLI/ACP (Codex, Claude Code, Gemini CLI, Antigravity CLI ACP, Cursor Agent and OpenCode ACP). Different agents can use different providers simultaneously, with API keys encrypted in macOS Keychain and automatic read-only detection of installed tools in **Settings → Providers → Detected on this Mac**. Nothing is merged, tagged or released until owner approval. Full details, official limitations and verification results: [Universal AI Connectivity guide](docs/guides/universal-ai-connectivity.md).
+
 ## What is Kimia?
 
 Kimia is a local-first macOS desktop workspace for persistent AI teammates and agent teams. Instead of starting from a blank terminal every time, you organize bots with persistent roles and instructions, group chats, delegable tasks with git worktrees, reviewed memory, scheduled routines, a sandboxed browser workspace, skills and custom MCP servers — all running through your own authenticated `kimi acp` subprocesses.

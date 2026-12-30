@@ -12,3 +12,8 @@ export * from './browser-policy.js';
 export * from './download-artifacts.js';
 export * from './release-crypto.js';
 export * from './run-errors.js';
+export * from './providers/catalog.js';
+export * from './providers/api-clients.js';
+export * from './providers/discovery.js';
+export * from './providers/manager.js';
+export * from './providers/executors.js';

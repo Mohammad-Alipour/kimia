@@ -9,6 +9,7 @@ import { t} from '../i18n.js';
 import { te } from '../locales-extra.js';
 import { settingsSectionLabel, settingsSectionSubtitle } from '../settings-sections.js';
 import { MemoryView } from './MemoryView.js';
+import { UniversalProvidersPanel } from '../components/ProvidersHub.js';
 import type { Agent, AppIconMode } from '../types.js';
 
 type PatchFn = (patch: Record<string, unknown>) => Promise<void>;
@@ -294,6 +295,8 @@ function ProvidersSection(): React.ReactElement {
           </div>
         </div>
       </Group>
+
+      <UniversalProvidersPanel />
 
       <Group title={te('officialInstallOnlyTitle')}>
         <div className="kb-set-row-block">
