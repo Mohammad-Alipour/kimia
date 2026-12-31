@@ -329,6 +329,126 @@ function buildTrayDashboardSnapshot() {
   };
 }
 
+function buildNativeTrayMenu(): Electron.Menu {
+  const state = computeTrayState();
+  const activeJobs = orch ? orch.turnEngine.activeJobSummaries() : [];
+  const allTasks = orch ? orch.store.listTasks({}) : [];
+  const runningTasksCount = allTasks.filter((t) => ['RUNNING', 'QUEUED', 'OPENING'].includes(String(t.status))).length;
+  const pendingApprovals = orch ? orch.store.listApprovals({ status: 'pending' }) : [];
+  const emergencyStopped = orch ? orch.securityGetState().emergencyStopped : false;
+  const stateLabel = emergencyStopped
+    ? 'Stopped'
+    : state === 'pending'
+      ? 'Needs Approval'
+      : state === 'running'
+        ? 'Running'
+        : state === 'error'
+          ? 'Attention'
+          : 'Idle';
+
+  const agentSubmenu: Electron.MenuItemConstructorOptions[] = activeJobs.length
+    ? activeJobs.slice(0, 12).map((j) => {
+        const ag = orch!.store.getAgent(j.agentId);
+        const secs = Math.max(1, Math.round((Date.now() - Date.parse(j.startedAt)) / 1000));
+        return {
+          label: `${ag?.name ?? 'Agent'} · ${secs}s`,
+          submenu: [
+            { label: 'Open Chat', click: () => dispatchMenuAction(`open-conv:${j.conversationId}`) },
+            {
+              label: 'Stop Agent',
+              click: () => {
+                void orch?.turnEngine.conversationCancel({ conversationId: j.conversationId, agentId: j.agentId });
+                scheduleTrayUpdate();
+              },
+            },
+          ],
+        };
+      })
+    : [];
+
+  const taskSubmenu: Electron.MenuItemConstructorOptions[] = allTasks.length
+    ? allTasks.slice(0, 12).map((t) => {
+        const ag = orch!.store.getAgent(t.agentId);
+        return {
+          label: `${t.brief.slice(0, 42)}${t.brief.length > 42 ? '…' : ''} · ${ag?.name ?? 'Agent'} (${String(t.status).replace('_', ' ')})`,
+          click: () => {
+            if (t.conversationId) dispatchMenuAction(`open-conv:${t.conversationId}`);
+            else dispatchMenuAction('nav-tasks');
+          },
+        };
+      })
+    : [];
+
+  const approvalSubmenu: Electron.MenuItemConstructorOptions[] = pendingApprovals.length
+    ? [
+        ...pendingApprovals.slice(0, 10).map((a) => ({
+          label: `${a.toolTitle} — ${a.description.slice(0, 38)}`,
+          click: () => dispatchMenuAction('nav-approvals'),
+        })),
+        { type: 'separator' as const },
+        { label: 'Review All Approvals…', click: () => dispatchMenuAction('nav-approvals') },
+      ]
+    : [];
+
+  const upd = updater?.getState();
+  const updLabel = upd?.status === 'available' && upd.latestVersion
+    ? `Check for Updates… (${upd.latestVersion} available)`
+    : 'Check for Updates…';
+
+  const template: Electron.MenuItemConstructorOptions[] = [
+    { label: `Kimia — ${stateLabel}`, enabled: false },
+    { label: 'Open Kimia', click: () => showMainWindow() },
+    { label: 'New Agent', click: () => dispatchMenuAction('new-bot') },
+    { label: 'New Chat', click: () => dispatchMenuAction('new-chat') },
+    { type: 'separator' },
+    activeJobs.length
+      ? { label: `Active Agents (${activeJobs.length})`, submenu: agentSubmenu }
+      : { label: 'Active Agents (0)', enabled: false },
+    allTasks.length
+      ? { label: `Running Tasks (${runningTasksCount})`, submenu: taskSubmenu }
+      : { label: 'Running Tasks (0)', enabled: false },
+    pendingApprovals.length
+      ? { label: `Pending Approvals (${pendingApprovals.length})`, submenu: approvalSubmenu }
+      : { label: 'Pending Approvals (0)', enabled: false },
+    { type: 'separator' },
+    { label: 'Settings…', click: () => dispatchMenuAction('open-settings') },
+    { label: updLabel, click: () => { dispatchMenuAction('open-updates'); void updater?.check(true).catch(() => undefined); } },
+    { type: 'separator' },
+    emergencyStopped
+      ? {
+          label: 'Resume Agents',
+          click: () => {
+            orch?.securityResumeAfterStop();
+            scheduleTrayUpdate();
+          },
+        }
+      : {
+          label: 'Stop All Agents…',
+          click: async () => {
+            const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null;
+            const opts: Electron.MessageBoxOptions = {
+              type: 'warning',
+              title: 'Stop All Agents',
+              message: 'Stop all active agent work?',
+              detail: 'This cancels all running turns and pauses scheduled execution until you resume.',
+              buttons: ['Cancel', 'Stop All Agents'],
+              defaultId: 0,
+              cancelId: 0,
+            };
+            const res = parent ? await dialog.showMessageBox(parent, opts) : await dialog.showMessageBox(opts);
+            if (res.response === 1) {
+              await orch?.securityEmergencyStop({ reason: 'Menu bar Stop All Agents' });
+              scheduleTrayUpdate();
+            }
+          },
+        },
+    { label: 'Quit Kimia', click: () => void handleQuitRequest(true) },
+  ];
+
+  trayTopLabels = template.map((it) => it.label || '').filter(Boolean);
+  return Menu.buildFromTemplate(template);
+}
+
 function updateTray(): void {
   if (!orch) return;
   const settings = orch.settingsGet();
@@ -338,24 +458,6 @@ function updateTray(): void {
     tray = new Tray(buildTrayImage(nextState));
     lastTrayState = nextState;
     tray.setToolTip('Kimia');
-    tray.on('click', () => {
-      if (!trayPopover) {
-        trayPopover = new TrayPopoverController(
-          path.join(__dirname, '../preload/index.cjs'),
-          path.join(__dirname, '../renderer/index.html'),
-        );
-      }
-      trayPopover.toggle(tray);
-    });
-    tray.on('right-click', () => {
-      const quickMenu = Menu.buildFromTemplate([
-        { label: 'Open Kimia', click: () => { trayPopover?.hide(); showMainWindow(); } },
-        { label: 'Settings…', click: () => { trayPopover?.hide(); dispatchMenuAction('open-settings'); } },
-        { type: 'separator' },
-        { label: 'Quit Kimia', click: () => { trayPopover?.hide(); void handleQuitRequest(true); } },
-      ]);
-      tray?.popUpContextMenu(quickMenu);
-    });
   } else if (!shouldShow && tray) {
     trayPopover?.dispose();
     trayPopover = null;
@@ -372,7 +474,8 @@ function updateTray(): void {
     const L = trayMenuLabels({ active: activeJobs.length, running: activeJobs.length, pending });
     trayToolTipValue = L.tooltip;
     tray.setToolTip(L.tooltip);
-    trayTopLabels = ['Open Kimia', 'Active Agents', 'Running Tasks', 'Pending Approvals', 'New Agent', 'Settings', 'Check for Updates', 'Emergency Stop', 'Quit Kimia'];
+    // Native macOS NSMenu provides authentic Liquid Glass / frosted vibrancy, submenus, and zero extra renderer overhead.
+    tray.setContextMenu(buildNativeTrayMenu());
   }
 }
 
