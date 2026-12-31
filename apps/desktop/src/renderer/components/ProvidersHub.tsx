@@ -337,12 +337,12 @@ export function UniversalProvidersPanel(): React.ReactElement {
           <h3>Custom provider</h3>
         </div>
         <div className="prov-panel prov-custom-body">
-          <div className="row" style={{ gap: 12 }}>
-            <label className="prov-field grow">
+          <div className="prov-custom-grid-main">
+            <label className="prov-field">
               <span className="prov-label">Display Name</span>
               <input className="input" value={cName} onChange={(e) => setCName(e.target.value)} placeholder="Self-hosted server" data-testid="custom-display-name" />
             </label>
-            <label className="prov-field grow" style={{ flex: 1.4 }}>
+            <label className="prov-field">
               <span className="prov-label">Base URL</span>
               <input className="input mono" dir="ltr" value={cBaseUrl} onChange={(e) => setCBaseUrl(e.target.value)} placeholder="http://127.0.0.1:8000/v1" data-testid="custom-base-url" />
             </label>
@@ -357,7 +357,7 @@ export function UniversalProvidersPanel(): React.ReactElement {
                 testId="custom-auth-seg"
               />
             </div>
-            <label className="prov-field grow">
+            <label className="prov-field">
               <span className="prov-label">Model</span>
               <input className="input mono" dir="ltr" value={cModel} onChange={(e) => setCModel(e.target.value)} placeholder="Model ID on this server" data-testid="custom-model" />
             </label>

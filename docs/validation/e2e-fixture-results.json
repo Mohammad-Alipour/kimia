@@ -1,6 +1,6 @@
 {
   "mode": "fixture ACP subprocess (FakeKimiForTests) + real Electron UI + real PTY + real MCP server + real sandboxed browser view",
-  "passed": 49,
+  "passed": 50,
   "failed": 0,
   "results": [
     {
@@ -240,6 +240,11 @@
     },
     {
       "name": "49 Settings pages vertical scrolling: all 9 settings sections scroll via real mouse wheel on full-width scroll host (scrollbar flush at right edge)",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "50 App-wide inputs & custom AppSelect: zero native <select>, Custom provider fields non-overlapping and all accept sequential real typing, AppSelect works by click and keyboard",
       "state": "PASS",
       "detail": ""
     },

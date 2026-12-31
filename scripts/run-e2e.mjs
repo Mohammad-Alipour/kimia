@@ -347,7 +347,9 @@ try {
     await page.waitForSelector('[data-testid="agent-modal"]');
     await page.click('button.tab-btn:has-text("Manual profile")');
     await page.fill('[data-testid="agent-name-input"]', 'Kimi Lead');
-    await page.locator('.modal-panel select.select').nth(0).selectOption('tech-lead');
+    await page.click('[data-testid="agent-role-select"]');
+    await page.waitForSelector('[data-testid="agent-role-select-popover"]');
+    await page.click('[data-testid="agent-role-select-option-tech-lead"]');
     await page.click('[data-testid="avatar-shape-lead"]');
     await page.click('[data-testid="agent-save-btn"]');
     await page.waitForSelector('[data-testid="composer-input"]', { timeout: 10000 });
@@ -663,7 +665,9 @@ try {
     await page.fill('.git-worktree-panel input[placeholder^="branch name"]', 'kb/e2e-wt');
     await page.locator('.git-worktree-panel button:has-text("Create")').click();
     await page.waitForTimeout(800);
-    await page.locator('.git-worktree-panel select').nth(1).selectOption({ label: 'kb/e2e-wt' });
+    await page.click('[data-testid="git-worktree-select"]');
+    await page.waitForSelector('[data-testid="git-worktree-select-popover"]');
+    await page.locator('[data-testid="git-worktree-select-popover"] .app-select-item', { hasText: 'kb/e2e-wt' }).first().click();
     await page.waitForTimeout(500);
     const wt = (await invoke('worktreeList', { projectId })).find((w) => w.branch === 'kb/e2e-wt');
     assert(wt, 'worktree created');
@@ -913,7 +917,7 @@ try {
     await closeOverlays();
     await openSettingsNav('appearance');
     await page.waitForSelector('[data-testid="app-icon-picker"]');
-    assert((await page.locator('[data-testid="theme-select"]').inputValue()) === 'dark', 'UI theme starts dark');
+    assert(/^dark$/i.test((await page.locator('[data-testid="theme-select"] .app-select-label').innerText()).trim()), 'UI theme starts dark');
 
     await page.click('[data-testid="app-icon-light"]');
     let iconState = await invoke('appIconGetState');
@@ -1273,10 +1277,12 @@ try {
     await openSettingsNav('appearance');
     const rmSelect = page.locator('[data-testid="reduced-motion-select"]');
     if (await rmSelect.count()) {
-      await rmSelect.selectOption('yes');
+      await rmSelect.click();
+      await page.click('[data-testid="reduced-motion-select-option-yes"]');
       await page.waitForTimeout(200);
       assert(await page.evaluate(() => document.documentElement.classList.contains('reduced-motion')), 'reduced-motion class applied on root');
-      await rmSelect.selectOption('no');
+      await rmSelect.click();
+      await page.click('[data-testid="reduced-motion-select-option-no"]');
       await page.waitForTimeout(150);
     }
     await closeOverlays();
@@ -2411,6 +2417,65 @@ try {
     await closeOverlays();
     await app.evaluate(({ BrowserWindow }, prev) => BrowserWindow.getAllWindows()[0].setSize(prev[0], prev[1]), sz);
     console.log('  settings scroll trace:', results.join(' | '));
+  });
+
+  await step('50 App-wide inputs & custom AppSelect: zero native <select>, Custom provider fields non-overlapping and all accept sequential real typing, AppSelect works by click and keyboard', async () => {
+    await closeOverlays();
+    assert((await page.locator('select').count()) === 0, 'Zero native browser <select> elements remain anywhere in the app');
+    await openSettingsNav('providers');
+    await page.waitForSelector('[data-testid="custom-display-name"]');
+
+    // Layout non-overlap geometry checks
+    const boxes = await page.evaluate(() => {
+      const r = (id) => document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect();
+      const d = r('custom-display-name'), b = r('custom-base-url'), m = r('custom-model'), k = r('custom-api-key');
+      return {
+        dRight: d.right, bLeft: b.left, bRight: b.right, mLeft: m.left, dBottom: d.bottom, mTop: m.top,
+        mRight: m.right, kLeft: k.left, mBottom: m.bottom, kTop: k.top,
+        dParentRight: document.querySelector('[data-testid="custom-display-name"]').closest('label').getBoundingClientRect().right,
+      };
+    });
+    assert(boxes.dRight <= boxes.bLeft + 0.5, `Display Name input does not overlap Base URL (${boxes.dRight} <= ${boxes.bLeft})`);
+    assert(boxes.dRight <= boxes.dParentRight + 0.5, `Display Name input stays inside its label width (${boxes.dRight} <= ${boxes.dParentRight})`);
+    assert(boxes.dBottom <= boxes.mTop, `Row 1 inputs do not overlap Row 2 Model input`);
+    assert(boxes.mLeft >= boxes.kLeft - 0.5 || boxes.mBottom <= boxes.kTop, `Model input does not overlap API key input`);
+
+    // Sequential real keyboard typing into each input (verifies focus & typing work, no cross-input leakage)
+    await page.locator('[data-testid="custom-display-name"]').click();
+    await page.locator('[data-testid="custom-display-name"]').pressSequentially('My Test Server');
+    await page.locator('[data-testid="custom-base-url"]').click();
+    await page.locator('[data-testid="custom-base-url"]').pressSequentially('http://127.0.0.1:18123/v1');
+    await page.locator('[data-testid="custom-model"]').click();
+    await page.locator('[data-testid="custom-model"]').pressSequentially('demo-model-x');
+    await page.locator('[data-testid="custom-api-key"]').click();
+    await page.locator('[data-testid="custom-api-key"]').pressSequentially('typed-key-123');
+    assert(await page.inputValue('[data-testid="custom-display-name"]') === 'My Test Server', 'Display Name typed exactly');
+    assert(await page.inputValue('[data-testid="custom-base-url"]') === 'http://127.0.0.1:18123/v1', 'Base URL typed exactly');
+    assert(await page.inputValue('[data-testid="custom-model"]') === 'demo-model-x', 'Model typed exactly');
+    assert(await page.inputValue('[data-testid="custom-api-key"]') === 'typed-key-123', 'API key typed exactly');
+    // Clear form cleanly so later state unaffected
+    for (const id of ['custom-display-name', 'custom-base-url', 'custom-model', 'custom-api-key']) await page.fill(`[data-testid="${id}"]`, '');
+
+    // AppSelect interaction via real click on Appearance theme selector and keyboard Escape
+    await openSettingsNav('appearance');
+    await page.click('[data-testid="theme-select"]');
+    await page.waitForSelector('[data-testid="theme-select-popover"]');
+    await page.click('[data-testid="theme-select-option-light"]');
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'light', null, { timeout: 8000 });
+    await page.click('[data-testid="theme-select"]');
+    await page.waitForSelector('[data-testid="theme-select-popover"]');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-testid="theme-select-popover"]', { state: 'detached' });
+    assert((await page.locator('[data-testid="theme-select"]').getAttribute('aria-expanded')) === 'false', 'Escape closes AppSelect popover');
+    // Keyboard ArrowDown + Enter changes value without mouse
+    await page.locator('[data-testid="theme-select"]').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid="theme-select-popover"]');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid="theme-select-popover"]', { state: 'detached' });
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await closeOverlays();
   });
 
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));

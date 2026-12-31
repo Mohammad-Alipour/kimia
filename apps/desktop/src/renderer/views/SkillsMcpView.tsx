@@ -4,6 +4,7 @@ import { MCP_SECRET_MASK, type McpServerDef, type McpTransport, type SkillInfo }
 import { api } from '../api.js';
 import { Badge, ConfirmModal, EmptyState, Modal, StatusBadge } from '../components/common.js';
 import { useApp } from '../store.js';
+import { AppSelect } from '../components/app-select.js';
 
 export function SkillsMcpView(): React.ReactElement {
   const { t: tr } = useApp();
@@ -239,14 +240,7 @@ export function SkillsPane(): React.ReactElement {
           ) : (
             <div className="form-grid-1">
               <div className="small muted">{tr('replayStepsNote')}</div>
-              <select className="select" value={replayTabId} onChange={(e) => setReplayTabId(e.target.value)}>
-                <option value="">{tr('selectTargetTabPh')}</option>
-                {browserTabs.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.title} ({t.url})
-                  </option>
-                ))}
-              </select>
+              <AppSelect value={replayTabId} onChange={setReplayTabId} placeholder={tr('selectTargetTabPh')} options={[{ value: '', label: tr('selectTargetTabPh') }, ...browserTabs.map((t) => ({ value: t.id, label: `${t.title} (${t.url})` }))]} />
             </div>
           )}
         </Modal>
@@ -501,10 +495,7 @@ function McpEditModal({ projectId, existing, onClose, onSaved }: { projectId: st
       <div className="form-grid-1">
         <div className="row-wrap">
           <input dir="auto" className="input grow" style={{ minWidth: 220 }} value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('mcpNamePh')} data-testid="mcp-name-input" />
-          <select className="select" style={{ width: 'auto' }} value={scope} onChange={(e) => setScope(e.target.value as 'project' | 'global')}>
-            <option value="project">{tr('projectScopeOpt')}</option>
-            <option value="global">{tr('globalScopeOpt')}</option>
-          </select>
+          <AppSelect style={{ width: 'auto', minWidth: 150 }} value={scope} onChange={(v) => setScope(v as 'project' | 'global')} options={[{ value: 'project', label: tr('projectScopeOpt') }, { value: 'global', label: tr('globalScopeOpt') }]} />
           <button type="button" className={`btn btn-sm ${kind === 'stdio' ? 'btn-primary' : ''}`} onClick={() => setKind('stdio')}>
             stdio
           </button>

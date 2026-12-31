@@ -4,6 +4,7 @@ import { api, fmtTime, statusLabel } from '../api.js';
 import { ShieldAlert, ShieldCheck, MessageCircleQuestion, Lock, Check } from 'lucide-react';
 import { useApp } from '../store.js';
 import { RunStatusChip } from './ToolRunCard.js';
+import { AppSelect } from './app-select.js';
 
 export function ApprovalCard({ approval }: { approval: Approval }): React.ReactElement {
   const { showToast, refreshAppState, t} = useApp();
@@ -77,14 +78,7 @@ export function ApprovalCard({ approval }: { approval: Approval }): React.ReactE
               <div key={key}>
                 <label className="field-label">{String(q.label ?? key)}</label>
                 {enumVals ? (
-                  <select className="select" value={String(answers[key] ?? '')} onChange={(e) => setField(key, e.target.value)}>
-                    <option value="">{t('selectOptionPlaceholder')}</option>
-                    {enumVals.map((v) => (
-                      <option key={v} value={v}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
+                  <AppSelect value={String(answers[key] ?? '')} placeholder={t('selectOptionPlaceholder')} onChange={(v) => setField(key, v)} options={[{ value: '', label: t('selectOptionPlaceholder') }, ...enumVals.map((v) => ({ value: v, label: v }))]} />
                 ) : type === 'boolean' ? (
                   <input type="checkbox" checked={Boolean(answers[key])} onChange={(e) => setField(key, e.target.checked)} />
                 ) : (

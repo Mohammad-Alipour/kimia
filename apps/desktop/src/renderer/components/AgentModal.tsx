@@ -8,6 +8,7 @@ import { AVATAR_COLORS, AVATAR_SHAPES, ROLE_DEFAULT_SHAPE, encodeAvatarSeed, dec
 import { useApp } from '../store.js';
 import { ModelMenu, ProviderIcon } from './provider-ui.js';
 import { te } from '../locales-extra.js';
+import { AppSelect } from './app-select.js';
 
 const ROLES: AgentRole[] = ['tech-lead', 'backend', 'frontend', 'qa', 'devops', 'general'];
 
@@ -295,23 +296,18 @@ export function AgentModal(): React.ReactElement {
             </div>
             <div>
               <label className="field-label">{te('roleFieldLabel')}</label>
-              <select
-                className="select"
+              <AppSelect
+                testId="agent-role-select"
                 value={role}
-                onChange={(e) => {
+                options={ROLES.map((r) => ({ value: r, label: AGENT_ROLE_TEMPLATES[r].name }))}
+                onChange={(v) => {
                   const prevRole = role;
-                  const r = e.target.value as AgentRole;
+                  const r = v as AgentRole;
                   setRole(r);
                   if (!name || Object.values(AGENT_ROLE_TEMPLATES).some((t) => t.name === name)) setName(AGENT_ROLE_TEMPLATES[r].name);
                   if (instructions === AGENT_ROLE_TEMPLATES[prevRole].instructions || !instructions.trim()) setInstructions(AGENT_ROLE_TEMPLATES[r].instructions);
                 }}
-              >
-                {ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {AGENT_ROLE_TEMPLATES[r].name}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
           </div>
 
@@ -382,26 +378,28 @@ export function AgentModal(): React.ReactElement {
           <div className="form-grid">
             <div>
               <label className="field-label">{te('modelNegotiatedLabel')}</label>
-              <select className="select" value={modelPref} onChange={(e) => setModelPref(e.target.value)}>
-                <option value="">{te('projectDefaultOptLabel')}</option>
-                {(engineStatus?.availableModels ?? []).map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.name} ({m.value.split('/').pop()})
-                  </option>
-                ))}
-                {modelPref && !(engineStatus?.availableModels ?? []).some((m) => m.value === modelPref) && <option value={modelPref}>{modelPref} {te('savedPrefSuffix')}</option>}
-              </select>
+              <AppSelect
+                  value={modelPref}
+                  placeholder={te('projectDefaultOptLabel')}
+                  options={[
+                    { value: '', label: te('projectDefaultOptLabel') },
+                    ...(engineStatus?.availableModels ?? []).map((m) => ({ value: m.value, label: `${m.name} (${m.value.split('/').pop()})` })),
+                    ...(modelPref && !(engineStatus?.availableModels ?? []).some((m) => m.value === modelPref) ? [{ value: modelPref, label: `${modelPref} ${te('savedPrefSuffix')}` }] : []),
+                  ]}
+                  onChange={(v) => setModelPref(v)}
+                />
             </div>
             <div>
               <label className="field-label">{te('thinkingLevelLabel')}</label>
-              <select className="select" value={thinkingPref} onChange={(e) => setThinkingPref(e.target.value)}>
-                <option value="">{tr('defaultOptionLabel')}</option>
-                {(engineStatus?.availableThinking ?? []).map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
+              <AppSelect
+                  value={thinkingPref}
+                  placeholder={tr('defaultOptionLabel')}
+                  options={[
+                    { value: '', label: tr('defaultOptionLabel') },
+                    ...(engineStatus?.availableThinking ?? []).map((m) => ({ value: m.value, label: m.name })),
+                  ]}
+                  onChange={(v) => setThinkingPref(v)}
+                />
             </div>
           </div>
 

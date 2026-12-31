@@ -5,6 +5,7 @@ import { api, fmtDateTime } from '../api.js';
 import { Badge, EmptyState, Modal } from '../components/common.js';
 import { useApp } from '../store.js';
 import { localizeStatus } from '../i18n.js';
+import { AppSelect } from '../components/app-select.js';
 
 export function MemoryView({ embedded = false }: { embedded?: boolean } = {}): React.ReactElement {
   const { projectId, project, agents, showToast } = useApp();
@@ -64,18 +65,8 @@ export function MemoryView({ embedded = false }: { embedded?: boolean } = {}): R
           <Search size={14} className="muted" />
           <input dir="auto" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={'Search memories (FTS)…'} style={{ border: 'none', background: 'transparent', outline: 'none', padding: '6px 4px', width: '100%' }} />
         </div>
-        <select className="select" style={{ width: 'auto' }} value={stateFilter} onChange={(e) => setStateFilter(e.target.value)} aria-label={'State filter'}>
-          <option value="">{'All states'}</option>
-          <option value="confirmed">{'Confirmed'}</option>
-          <option value="candidate">{'Candidates'}</option>
-          <option value="rejected">{'Rejected'}</option>
-        </select>
-        <select className="select" style={{ width: 'auto' }} value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)} aria-label={'Scope filter'}>
-          <option value="">{'All scopes'}</option>
-          <option value="agent">{'Agent private'}</option>
-          <option value="project">{'Project shared'}</option>
-          <option value="user">{'User global'}</option>
-        </select>
+        <AppSelect style={{ width: 'auto', minWidth: 135 }} value={stateFilter} onChange={setStateFilter} ariaLabel="State filter" options={[{ value: '', label: 'All states' }, { value: 'confirmed', label: 'Confirmed' }, { value: 'candidate', label: 'Candidates' }, { value: 'rejected', label: 'Rejected' }]} />
+        <AppSelect style={{ width: 'auto', minWidth: 135 }} value={ownerFilter} onChange={setOwnerFilter} ariaLabel="Scope filter" options={[{ value: '', label: 'All scopes' }, { value: 'agent', label: 'Agent private' }, { value: 'project', label: 'Project shared' }, { value: 'user', label: 'User global' }]} />
       </div>
 
       <div className="view-body">
@@ -205,19 +196,9 @@ function AddMemoryModal({ projectId, agents, onClose, onSaved }: { projectId: st
         <input dir="auto" className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={'Short title (e.g. Test command convention)'} />
         <textarea dir="auto" className="textarea" rows={5} value={body} onChange={(e) => setBody(e.target.value)} placeholder={'Fact, decision or preference to remember…'} />
         <div className="form-grid">
-          <select className="select" value={ownerType} onChange={(e) => setOwnerType(e.target.value as 'project' | 'agent' | 'user')}>
-            <option value="project">{'Project shared (all teammates in project)'}</option>
-            <option value="agent">{'Private to one agent'}</option>
-            <option value="user">{'User preference (this project)'}</option>
-          </select>
+          <AppSelect value={ownerType} onChange={(v) => setOwnerType(v as 'project' | 'agent' | 'user')} options={[{ value: 'project', label: 'Project shared (all teammates in project)' }, { value: 'agent', label: 'Private to one agent' }, { value: 'user', label: 'User preference (this project)' }]} />
           {ownerType === 'agent' && (
-            <select className="select" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
+            <AppSelect value={agentId} onChange={setAgentId} options={agents.map((a) => ({ value: a.id, label: a.name }))} />
           )}
         </div>
         <label className="check-row">

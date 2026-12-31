@@ -68,7 +68,9 @@ try {
   await page.click('[data-testid="create-bot-menu-btn"]');
   await page.click('button.tab-btn:has-text("Manual profile")');
   await page.fill('[data-testid="agent-name-input"]', 'Kimi Lead');
-  await page.locator('.modal-panel select.select').nth(0).selectOption('tech-lead');
+  await page.click('[data-testid="agent-role-select"]');
+  await page.waitForSelector('[data-testid="agent-role-select-popover"]');
+  await page.click('[data-testid="agent-role-select-option-tech-lead"]');
   await page.click('[data-testid="avatar-shape-lead"]');
   await page.click('[aria-label="Color #9572e8"]');
   await page.click('[data-testid="agent-save-btn"]');

@@ -10,6 +10,7 @@ import { AgentEngineSelector } from './ProvidersHub.js';
 import { BotAvatar } from './BotAvatar.js';
 import { WorkspaceFilesPanel, GitWorktreePanel } from './Inspector.js';
 import { useApp } from '../store.js';
+import { AppSelect } from './app-select.js';
 
 export function BotDetailPanel(): React.ReactElement | null {
   const { panel, project, agents, conversations, activeConversationId } = useApp();
@@ -573,7 +574,7 @@ function RoutineFormModal({ agentId, onClose }: { agentId: string; onClose: () =
           <label className="field-label">{'Timezone'}<input className="input" value={tz} onChange={(e) => setTz(e.target.value)} /></label>
         </div>
         <div className="form-grid">
-          <label className="field-label">{'Missed run policy'}<select className="select" value={missedPolicy} onChange={(e) => setMissedPolicy(e.target.value as 'skip' | 'catch_up_once')}><option value="skip">{'Skip missed'}</option><option value="catch_up_once">{'Catch up once'}</option></select></label>
+          <label className="field-label">{'Missed run policy'}<AppSelect value={missedPolicy} onChange={(v) => setMissedPolicy(v as 'skip' | 'catch_up_once')} options={[{ value: 'skip', label: 'Skip missed' }, { value: 'catch_up_once', label: 'Catch up once' }]} /></label>
           <label className="field-label">{'Max run minutes'}<input className="input" type="number" min={1} max={240} value={maxRunMinutes} onChange={(e) => setMaxRunMinutes(Number(e.target.value))} /></label>
         </div>
         {previewErr ? <div className="small red">{previewErr}</div> : <div className="small muted">{'Next runs'}: {preview.map((p) => fmtDateTime(p)).join(' · ') || '…'}</div>}

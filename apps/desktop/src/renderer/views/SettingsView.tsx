@@ -11,6 +11,7 @@ import { settingsSectionLabel, settingsSectionSubtitle } from '../settings-secti
 import { MemoryView } from './MemoryView.js';
 import { UniversalProvidersPanel } from '../components/ProvidersHub.js';
 import type { Agent, AppIconMode } from '../types.js';
+import { AppSelect } from '../components/app-select.js';
 
 type PatchFn = (patch: Record<string, unknown>) => Promise<void>;
 
@@ -200,17 +201,10 @@ function AppearanceSection(): React.ReactElement {
     <div data-testid="section-appearance">
       <Group title={te('grpInterface')}>
         <Row label={t('interfaceTheme')} desc={te('descTheme')}>
-          <select className="select kb-control-select" value={settings.theme} onChange={(e) => void set({ theme: e.target.value })} data-testid="theme-select">
-            <option value="system">{t('themeSystem')}</option>
-            <option value="dark">{t('themeDark')}</option>
-            <option value="light">{t('themeLight')}</option>
-          </select>
+          <AppSelect className="kb-control-select" testId="theme-select" value={settings.theme} onChange={(v) => void set({ theme: v })} options={[{ value: 'system', label: t('themeSystem') }, { value: 'dark', label: t('themeDark') }, { value: 'light', label: t('themeLight') }]} />
         </Row>
         <Row label={t('reducedMotion')} desc={te('descReducedMotion')}>
-          <select className="select kb-control-select" value={settings.reducedMotion ? 'yes' : 'no'} onChange={(e) => void set({ reducedMotion: e.target.value === 'yes' })} data-testid="reduced-motion-select">
-            <option value="no">{t('off')}</option>
-            <option value="yes">{t('on')}</option>
-          </select>
+          <AppSelect className="kb-control-select" testId="reduced-motion-select" value={settings.reducedMotion ? 'yes' : 'no'} onChange={(v) => void set({ reducedMotion: v === 'yes' })} options={[{ value: 'no', label: t('off') }, { value: 'yes', label: t('on') }]} />
         </Row>
       </Group>
 
@@ -245,21 +239,13 @@ function AgentsSection(): React.ReactElement {
     <div data-testid="section-agents">
       <Group title={te('execDefaultsTitle')}>
         <Row label={te('defaultModelLabel')} desc={te('descDefaultModel')}>
-          <select className="select kb-control-select" value={settings.defaultModel ?? ''} onChange={(e) => void set({ defaultModel: e.target.value || null })} data-testid="default-model-select">
-            <option value="">{te('cliSessionDefaultOpt')}</option>
-            {(engineStatus?.availableModels ?? []).map((m) => <option key={m.value} value={m.value}>{m.name} ({m.value})</option>)}
-          </select>
+          <AppSelect className="kb-control-select" testId="default-model-select" value={settings.defaultModel ?? ''} onChange={(v) => void set({ defaultModel: v || null })} options={[{ value: '', label: te('cliSessionDefaultOpt') }, ...(engineStatus?.availableModels ?? []).map((m) => ({ value: m.value, label: `${m.name} (${m.value})` }))]} />
         </Row>
         <Row label={te('defaultThinkingLabel')} desc={te('descDefaultThinking')}>
-          <select className="select kb-control-select" value={settings.defaultThinking ?? ''} onChange={(e) => void set({ defaultThinking: e.target.value || null })} data-testid="default-thinking-select">
-            <option value="">{te('cliSessionDefaultOpt')}</option>
-            {(engineStatus?.availableThinking ?? []).map((th) => <option key={th.value} value={th.value}>{th.name}</option>)}
-          </select>
+          <AppSelect className="kb-control-select" testId="default-thinking-select" value={settings.defaultThinking ?? ''} onChange={(v) => void set({ defaultThinking: v || null })} options={[{ value: '', label: te('cliSessionDefaultOpt') }, ...(engineStatus?.availableThinking ?? []).map((m) => ({ value: m.value, label: m.name }))]} />
         </Row>
         <Row label={te('concurrencyLimitLabel')} desc={te('descConcurrency')}>
-          <select className="select kb-control-select" value={settings.concurrencyLimit} onChange={(e) => void set({ concurrencyLimit: Number(e.target.value) })} data-testid="concurrency-select">
-            {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{te('parallelRunsOpt', { n })}</option>)}
-          </select>
+          <AppSelect className="kb-control-select" testId="concurrency-select" value={settings.concurrencyLimit} onChange={(v) => void set({ concurrencyLimit: Number(v) })} options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: te('parallelRunsOpt', { n }) }))} />
         </Row>
       </Group>
 
@@ -304,10 +290,7 @@ function PermissionsSection(): React.ReactElement {
     <div data-testid="section-permissions">
       <Group title={te('grpPermPolicy')} footer={securityState?.isolationDisclosure}>
         <Row label={te('defaultPermModeLabel')} desc={te('descPermMode')}>
-          <select className="select kb-control-select" value={settings.defaultPermissionMode} onChange={(e) => void set({ defaultPermissionMode: e.target.value })} data-testid="default-permission-select">
-            <option value="default">{te('defaultAlwaysAskOpt')}</option>
-            <option value="plan">{te('planReadOnlyOpt')}</option>
-          </select>
+          <AppSelect className="kb-control-select" testId="default-permission-select" value={settings.defaultPermissionMode} onChange={(v) => void set({ defaultPermissionMode: v })} options={[{ value: 'default', label: te('defaultAlwaysAskOpt') }, { value: 'plan', label: te('planReadOnlyOpt') }]} />
         </Row>
         <div className="kb-set-row-block">
           <div className="row-wrap">
@@ -504,10 +487,7 @@ function UpdatesCard(): React.ReactElement {
       </label>
       <div className="row mt-8 update-channel-row" style={{ gap: 12, alignItems: 'center' }}>
         <label className="field-label" style={{ marginBottom: 0 }}>{t('updatesChannel')}</label>
-        <select className="select" style={{ maxWidth: 200 }} value={settings.betaUpdates ? 'beta' : 'stable'} onChange={(e) => void setPref({ betaUpdates: e.target.value === 'beta' })} data-testid="update-channel-select">
-          <option value="stable">{t('channelStable')}</option>
-          <option value="beta">{t('channelBeta')}</option>
-        </select>
+        <AppSelect testId="update-channel-select" style={{ maxWidth: 200 }} value={settings.betaUpdates ? 'beta' : 'stable'} onChange={(v) => void setPref({ betaUpdates: v === 'beta' })} options={[{ value: 'stable', label: t('channelStable') }, { value: 'beta', label: t('channelBeta') }]} />
       </div>
 
       {update?.postInstallNotice && (
