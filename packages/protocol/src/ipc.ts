@@ -47,6 +47,30 @@ export const IPC_CONTRACT = {
 
   // Native macOS speech-to-text (dictation & voice mode)
   trayStatus: { req: z.object({}).optional() },
+  trayDashboard: { req: z.object({}).optional() },
+  trayAction: {
+    req: z.object({
+      action: z.enum([
+        'open-main',
+        'new-agent',
+        'new-chat',
+        'open-settings',
+        'open-providers',
+        'open-updates',
+        'open-approvals',
+        'open-conv',
+        'open-task',
+        'cancel-turn',
+        'emergency-stop',
+        'resume-after-stop',
+        'quit',
+        'hide-popover',
+      ]),
+      conversationId: z.string().max(120).nullable().optional(),
+      agentId: z.string().max(120).nullable().optional(),
+      taskId: z.string().max(120).nullable().optional(),
+    }),
+  },
   voiceGetStatus: { req: z.object({ locale: z.string().max(32).optional() }).optional() },
   voiceStart: { req: z.object({ mode: z.enum(['dictate', 'voice']), locale: z.string().max(32).optional() }) },
   voiceStop: { req: z.object({}).optional() },

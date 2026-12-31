@@ -590,7 +590,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       if (action === 'toggle-sidebar') toggleSidebar();
       else if (action === 'toggle-rail') setSidebarRailMode(!sidebarCollapsed);
       else if (action === 'open-settings') openSettings();
+      else if (action === 'open-settings:providers') openSettings('providers');
       else if (action === 'new-bot') setAgentModal({ open: true, agent: null });
+      else if (action === 'new-chat') navigate('chat');
       else if (action === 'new-group') window.dispatchEvent(new CustomEvent('kb:internal-menu', { detail: 'new-group' }));
       else if (action === 'open-about') openSettings('about');
       else if (action === 'open-updates') openSettings('updates');
