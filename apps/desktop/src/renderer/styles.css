@@ -2643,3 +2643,21 @@ button.prov-sel-row:hover { background: var(--surface2); }
 
 /* Keep padded provider rows/panels aligned inside containers (global default is content-box). */
 [class*='prov-'] { box-sizing: border-box; }
+
+
+/* Settings vertical scrolling lives on the full-width overlay body so the scrollbar hugs the window's right edge (native macOS placement) with no dead gap. */
+.kb-overlay-body.settings-scroll-body {
+  display: block;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.kb-overlay-body.settings-scroll-body > .settings-pane {
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  overflow: visible;
+}

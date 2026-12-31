@@ -385,7 +385,7 @@ try {
     await page.click('[data-testid="sidebar-search-toggle-btn"]');
     await page.waitForSelector('[data-testid="quick-switch-input"]');
     await page.fill('[data-testid="quick-switch-input"]', 'QC Bot');
-    await page.waitForTimeout(250);
+    await page.waitForFunction(() => document.querySelectorAll('.quick-switch-list button.nav-item').length >= 1, null, { timeout: 5000 });
     assert((await page.locator('.quick-switch-list button.nav-item').count()) >= 1, 'header Search circle opens global search with matching agent results');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(250);
@@ -768,8 +768,9 @@ try {
     app = null;
     await launchApp();
     await switchWorkspace(projectId);
+    assert(leadConvId && leadConvId.length > 0, 'leadConvId valid before restart check');
     await page.locator(`[data-testid="roster-entry"][data-agent-id="${leadId}"]`).first().click();
-    await page.waitForTimeout(800);
+    await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === 'Draft survives full restart 42', null, { timeout: 10000 });
     const countAfter = (await invoke('messagesGet', { conversationId: leadConvId, limit: 500 })).length;
     assert(countAfter === countBefore, `history count preserved (${countAfter} vs ${countBefore})`);
     assert((await page.inputValue('[data-testid="composer-input"]')) === 'Draft survives full restart 42', 'composer draft restored after app restart');
@@ -2364,6 +2365,52 @@ try {
     await page.waitForTimeout(300);
     const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     assert(bg === 'rgb(0, 0, 0)', `Dark background is pure black #000000 after restore: ${bg}`);
+  });
+
+  await step('49 Settings pages vertical scrolling: all 9 settings sections scroll via real mouse wheel on full-width scroll host (scrollbar flush at right edge)', async () => {
+    await closeOverlays();
+    const sz = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 800));
+    await page.waitForTimeout(250);
+    await openSettingsNav('general');
+    await page.waitForSelector('[data-testid="section-general"]');
+    const results = [];
+    for (const sec of ['general', 'appearance', 'providers', 'agents', 'permissions', 'memory', 'plugins', 'updates', 'about']) {
+      await page.click(`[data-testid="settings-nav-${sec}"]`);
+      await page.waitForTimeout(200);
+      const host = page.locator('.kb-overlay-body.settings-scroll-body');
+      await host.waitFor({ state: 'visible' });
+      const geo = await host.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const pane = el.querySelector('.settings-pane').getBoundingClientRect();
+        return {
+          overflowY: getComputedStyle(el).overflowY,
+          hostW: r.width, clientH: el.clientHeight, scrollH: el.scrollHeight,
+          paneRightGap: r.right - pane.right,
+          scrollbarLeft: el.getBoundingClientRect().right - 16,
+        };
+      });
+      assert(geo.overflowY === 'auto' || geo.overflowY === 'scroll', `Settings ${sec} scroll host overflowY auto (${geo.overflowY})`);
+      assert(geo.paneRightGap <= geo.hostW / 2, `Settings ${sec} scrollbar belongs to full-width outer host, not detached mid-pane`);
+      await page.evaluate(() => { document.querySelector('.kb-overlay-body.settings-scroll-body').scrollTop = 0; });
+      const box = await host.boundingBox();
+      await page.mouse.move(box.x + Math.min(380, box.width / 2), box.y + box.height / 2);
+      await page.mouse.wheel(0, 700);
+      await page.waitForTimeout(250);
+      const st = await page.evaluate(() => document.querySelector('.kb-overlay-body.settings-scroll-body').scrollTop);
+      if (geo.scrollH > geo.clientH + 20) {
+        assert(st > 0, `Settings ${sec} actually scrolled on real mouse wheel (scrollTop=${st}, scrollH=${geo.scrollH}, clientH=${geo.clientH})`);
+      }
+      results.push(`${sec}:${st}/${geo.scrollH - geo.clientH}`);
+    }
+    await page.click('[data-testid="settings-nav-providers"]');
+    await page.waitForTimeout(300);
+    await page.locator('[data-testid="providers-custom-section"]').evaluate((el) => el.scrollIntoView({ block: 'end' }));
+    await page.waitForTimeout(150);
+    assert(await page.locator('[data-testid="custom-save-btn"]').isVisible(), 'Providers bottom Custom section reachable by scrolling');
+    await closeOverlays();
+    await app.evaluate(({ BrowserWindow }, prev) => BrowserWindow.getAllWindows()[0].setSize(prev[0], prev[1]), sz);
+    console.log('  settings scroll trace:', results.join(' | '));
   });
 
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));

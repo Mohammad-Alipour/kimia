@@ -298,8 +298,11 @@ try {
   await page.locator('[data-testid="close-workspace-overlay-btn"]').click().catch(() => undefined);
   await page.evaluate(() => localStorage.setItem('kb.sidebarCollapsed.v1', '1'));
   await page.reload();
-  await page.waitForSelector(`[data-testid="roster-entry"]`, { state: 'attached', timeout: 30000 }).catch(() => undefined);
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(2000);
+  if (!(await page.evaluate(() => document.querySelector('.kb-app')?.classList.contains('sidebar-collapsed')))) {
+    await page.locator('[data-testid="sidebar-toggle-btn"]').click();
+    await page.waitForSelector('.kb-app.sidebar-collapsed', { timeout: 10000 });
+  }
   // Open bot chat via direct IPC/opening roster — in compact rail click agent avatar button
   const railAvatar = page.locator('[data-testid="sidebar-rail-avatar"]').first();
   if (await railAvatar.isVisible().catch(() => false)) await railAvatar.click();

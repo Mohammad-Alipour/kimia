@@ -1,6 +1,6 @@
 {
   "mode": "fixture ACP subprocess (FakeKimiForTests) + real Electron UI + real PTY + real MCP server + real sandboxed browser view",
-  "passed": 48,
+  "passed": 49,
   "failed": 0,
   "results": [
     {
@@ -235,6 +235,11 @@
     },
     {
       "name": "48 Appearance and Sidebar Compact Rail: pure black dark background, 88px compact rail without removing sidebar, Light mode and restore",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "49 Settings pages vertical scrolling: all 9 settings sections scroll via real mouse wheel on full-width scroll host (scrollbar flush at right edge)",
       "state": "PASS",
       "detail": ""
     },
