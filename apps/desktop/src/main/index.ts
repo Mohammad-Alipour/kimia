@@ -13,7 +13,6 @@ import { AppUpdateManager } from './updater.js';
 import { KimiPluginManager } from './kimi-plugins.js';
 import { shouldHideWindowOnClose, shouldKeepRunningOnWindowAllClosed } from './lifecycle-policy.js';
 import { quitDialogContent, systemNotificationTitle, trayMenuLabels } from './native-i18n.js';
-import { TrayPopoverController } from './tray-popover.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..', '..');
@@ -43,7 +42,6 @@ if (/^boot-marker-\d+\.json$/.test(updateBootMarkerName)) {
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
-let trayPopover: TrayPopoverController | null = null;
 let trayToolTipValue = 'Kimia';
 let lastTrayState: 'idle' | 'running' | 'pending' | 'error' = 'idle';
 let mainWindowReady = false;
@@ -242,98 +240,12 @@ function buildTrayImage(state: 'idle' | 'running' | 'pending' | 'error'): Electr
   return img;
 }
 
-function buildTrayDashboardSnapshot() {
-  if (!orch) {
-    return {
-      overallState: 'idle' as const,
-      activeAgents: [],
-      tasks: [],
-      runningTasksCount: 0,
-      pendingApprovals: [],
-      engineHealthy: false,
-      engineAuthState: 'unknown',
-      emergencyStopped: false,
-      theme: 'dark' as const,
-      updateAvailableVersion: null,
-    };
-  }
-  const settings = orch.settingsGet();
-  const sec = orch.securityGetState();
-  const overallState = computeTrayState();
-  const activeJobs = orch.turnEngine.activeJobSummaries();
-  const assignments = new Map(orch.providers.listAgentAssignments().map((a) => [a.agentId, a]));
-  const connections = new Map(orch.providers.listConnections().map((c) => [c.id, c]));
-  const projects = new Map(orch.store.listProjects(false).map((pr) => [pr.id, pr]));
-
-  const activeAgents = activeJobs.map((j) => {
-    const ag = orch!.store.getAgent(j.agentId);
-    const assign = assignments.get(j.agentId);
-    const conn = assign ? connections.get(assign.connectionId) : null;
-    const proj = ag ? projects.get(ag.projectId) : null;
-    return {
-      agentId: j.agentId,
-      name: ag?.name ?? 'Agent',
-      avatarSeed: ag?.avatarSeed ?? 'bot',
-      projectName: proj?.name ?? 'Workspace',
-      providerId: conn?.providerId ?? 'moonshot',
-      providerLabel: conn?.label ?? 'Kimi Code',
-      model: assign?.model ?? conn?.defaultModel ?? null,
-      activity: j.taskId ? 'Running task' : 'Responding in chat',
-      elapsedSeconds: Math.max(0, Math.round((Date.now() - Date.parse(j.startedAt)) / 1000)),
-      conversationId: j.conversationId,
-      taskId: j.taskId ?? null,
-    };
-  });
-
-  const allTasks = orch.store.listTasks({});
-  const runningTasksCount = allTasks.filter((t) => ['RUNNING', 'QUEUED', 'OPENING'].includes(String(t.status))).length;
-  const tasks = allTasks.slice(0, 20).map((t) => ({
-    id: t.id,
-    title: t.brief.slice(0, 120),
-    status: String(t.status),
-    agentName: orch!.store.getAgent(t.agentId)?.name ?? 'Agent',
-    conversationId: t.conversationId ?? null,
-    updatedAt: t.updatedAt,
-  }));
-
-  const pendingApprovals = orch.store.listApprovals({ status: 'pending' }).map((a) => {
-    const convAgentId = a.conversationId ? orch!.store.getConversation(a.conversationId)?.agentIds?.[0] : null;
-    const taskAgentId = a.taskId ? orch!.store.getTask(a.taskId)?.agentId : null;
-    const agId = taskAgentId || convAgentId;
-    return {
-      id: a.id,
-      agentName: agId ? (orch!.store.getAgent(agId)?.name ?? 'Agent') : 'System',
-      kind: a.kind,
-      toolTitle: a.toolTitle,
-      description: a.description,
-      command: a.command ?? null,
-      locations: a.locations ?? [],
-      digest: a.digest,
-      expiresAt: a.expiresAt,
-      options: a.options ?? [],
-    };
-  });
-
-  const upd = updater?.getState();
-  return {
-    overallState,
-    activeAgents,
-    tasks,
-    runningTasksCount,
-    pendingApprovals,
-    engineHealthy: orch.turnEngine.engineStatus.healthy,
-    engineAuthState: orch.turnEngine.engineStatus.authState,
-    emergencyStopped: sec.emergencyStopped,
-    theme: settings.theme,
-    updateAvailableVersion: upd?.status === 'available' ? (upd.latestVersion ?? null) : null,
-  };
-}
-
 function buildNativeTrayMenu(): Electron.Menu {
   const state = computeTrayState();
   const activeJobs = orch ? orch.turnEngine.activeJobSummaries() : [];
   const allTasks = orch ? orch.store.listTasks({}) : [];
-  const runningTasksCount = allTasks.filter((t) => ['RUNNING', 'QUEUED', 'OPENING'].includes(String(t.status))).length;
+  const runningTasks = allTasks.filter((t) => String(t.status) === 'RUNNING');
+  const uniqueActiveAgents = new Set(activeJobs.map((j) => j.agentId));
   const pendingApprovals = orch ? orch.store.listApprovals({ status: 'pending' }) : [];
   const emergencyStopped = orch ? orch.securityGetState().emergencyStopped : false;
   const stateLabel = emergencyStopped
@@ -366,8 +278,8 @@ function buildNativeTrayMenu(): Electron.Menu {
       })
     : [];
 
-  const taskSubmenu: Electron.MenuItemConstructorOptions[] = allTasks.length
-    ? allTasks.slice(0, 12).map((t) => {
+  const taskSubmenu: Electron.MenuItemConstructorOptions[] = runningTasks.length
+    ? runningTasks.slice(0, 12).map((t) => {
         const ag = orch!.store.getAgent(t.agentId);
         return {
           label: `${t.brief.slice(0, 42)}${t.brief.length > 42 ? '…' : ''} · ${ag?.name ?? 'Agent'} (${String(t.status).replace('_', ' ')})`,
@@ -401,11 +313,11 @@ function buildNativeTrayMenu(): Electron.Menu {
     { label: 'New Agent', click: () => dispatchMenuAction('new-bot') },
     { label: 'New Chat', click: () => dispatchMenuAction('new-chat') },
     { type: 'separator' },
-    activeJobs.length
-      ? { label: `Active Agents (${activeJobs.length})`, submenu: agentSubmenu }
+    uniqueActiveAgents.size
+      ? { label: `Active Agents (${uniqueActiveAgents.size})`, submenu: agentSubmenu }
       : { label: 'Active Agents (0)', enabled: false },
-    allTasks.length
-      ? { label: `Running Tasks (${runningTasksCount})`, submenu: taskSubmenu }
+    runningTasks.length
+      ? { label: `Running Tasks (${runningTasks.length})`, submenu: taskSubmenu }
       : { label: 'Running Tasks (0)', enabled: false },
     pendingApprovals.length
       ? { label: `Pending Approvals (${pendingApprovals.length})`, submenu: approvalSubmenu }
@@ -459,8 +371,6 @@ function updateTray(): void {
     lastTrayState = nextState;
     tray.setToolTip('Kimia');
   } else if (!shouldShow && tray) {
-    trayPopover?.dispose();
-    trayPopover = null;
     tray.destroy();
     tray = null;
   }
@@ -471,7 +381,9 @@ function updateTray(): void {
     }
     const activeJobs = orch.turnEngine.activeJobSummaries();
     const pending = orch.store.listApprovals({ status: 'pending' }).length;
-    const L = trayMenuLabels({ active: activeJobs.length, running: activeJobs.length, pending });
+    const uniqueAgentsCount = new Set(activeJobs.map((j) => j.agentId)).size;
+    const runningCount = orch.store.listTasks({}).filter((t) => String(t.status) === 'RUNNING').length;
+    const L = trayMenuLabels({ active: uniqueAgentsCount, running: runningCount, pending });
     trayToolTipValue = L.tooltip;
     tray.setToolTip(L.tooltip);
     // Native macOS NSMenu provides authentic Liquid Glass / frosted vibrancy, submenus, and zero extra renderer overhead.
@@ -513,8 +425,6 @@ async function handleQuitRequest(forceQuit = false): Promise<void> {
 
 async function cleanupAndQuit(): Promise<void> {
   if (trayRefreshTimer) { clearTimeout(trayRefreshTimer); trayRefreshTimer = null; }
-  trayPopover?.dispose();
-  trayPopover = null;
   if (tray) {
     try { tray.destroy(); } catch { /* best effort */ }
     tray = null;
@@ -666,10 +576,8 @@ if (!gotLock) {
 
     orch.onStream((ev) => {
       sendToRenderer('kb:stream', ev);
-      trayPopover?.broadcast(ev);
       scheduleTrayUpdate();
     });
-    powerMonitor.on('suspend', () => { trayPopover?.hide(); });
     powerMonitor.on('resume', () => { scheduleTrayUpdate(); });
 
     await orch.init({ autoProbeEngine: false });
@@ -700,43 +608,6 @@ if (!gotLock) {
       plugins: pluginManager,
       refreshMenu: () => buildAppMenu(),
       getTrayStatus: () => ({ visible: Boolean(tray && !tray.isDestroyed()), itemLabels: trayTopLabels, tooltip: trayToolTipValue }),
-      getTrayPopoverWindow: () => trayPopover?.window ?? null,
-      getTrayDashboard: () => buildTrayDashboardSnapshot(),
-      handleTrayAction: async (p) => {
-        switch (p.action) {
-          case 'hide-popover': trayPopover?.hide(); return { ok: true };
-          case 'resize-popover':
-            if (typeof p.height === 'number') trayPopover?.setContentHeight(p.height, tray);
-            return { ok: true };
-          case 'open-main': trayPopover?.hide(); showMainWindow(); return { ok: true };
-          case 'new-agent': trayPopover?.hide(); dispatchMenuAction('new-bot'); return { ok: true };
-          case 'new-chat': trayPopover?.hide(); dispatchMenuAction('new-chat'); return { ok: true };
-          case 'open-settings': trayPopover?.hide(); dispatchMenuAction('open-settings'); return { ok: true };
-          case 'open-providers': trayPopover?.hide(); dispatchMenuAction('open-settings:providers'); return { ok: true };
-          case 'open-updates': trayPopover?.hide(); dispatchMenuAction('open-updates'); void updater?.check(true).catch(() => undefined); return { ok: true };
-          case 'open-approvals': trayPopover?.hide(); dispatchMenuAction('nav-approvals'); return { ok: true };
-          case 'open-conv': trayPopover?.hide(); if (p.conversationId) dispatchMenuAction(`open-conv:${p.conversationId}`); return { ok: true };
-          case 'open-task': trayPopover?.hide(); if (p.conversationId) dispatchMenuAction(`open-conv:${p.conversationId}`); else dispatchMenuAction('nav-tasks'); return { ok: true };
-          case 'cancel-turn':
-            if (p.conversationId) await orch!.turnEngine.conversationCancel({ conversationId: p.conversationId, agentId: p.agentId ?? undefined });
-            scheduleTrayUpdate();
-            return { ok: true };
-          case 'emergency-stop':
-            await orch!.securityEmergencyStop({ reason: 'Menu bar Control Center emergency stop' });
-            scheduleTrayUpdate();
-            return { ok: true };
-          case 'resume-after-stop':
-            orch!.securityResumeAfterStop();
-            scheduleTrayUpdate();
-            return { ok: true };
-          case 'quit':
-            trayPopover?.hide();
-            void handleQuitRequest(true);
-            return { ok: true };
-          default:
-            return { ok: false };
-        }
-      },
       onSettingsApplied: (updated) => {
         keepAliveInBackground = Boolean(updated.backgroundModeEnabled || keepAliveInBackground);
         updateTray();

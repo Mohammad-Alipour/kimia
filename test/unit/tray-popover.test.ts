@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { computeTrayPopoverBounds } from '../../apps/desktop/src/main/tray-popover.js';
+import { GatewayBridgeServer } from '../../packages/core/src/gateway.js';
 
 describe('macOS Menu Bar Tray Template icons', () => {
   const resDir = path.resolve(process.cwd(), 'resources');
@@ -21,11 +22,8 @@ describe('macOS Menu Bar Tray Template icons', () => {
       const full = path.join(resDir, file);
       expect(fs.existsSync(full), `Missing ${file}`).toBe(true);
       const buf = fs.readFileSync(full);
-      // PNG magic bytes
       expect(buf.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
-      // Must be real detailed Kimia helmet silhouette (> 300 bytes, not the old 89-byte solid square)
       expect(buf.byteLength).toBeGreaterThan(300);
-      // Verify exact dimensions (22x22 standard, 44x44 @2x)
       const w = buf.readUInt32BE(16);
       const h = buf.readUInt32BE(20);
       const expectedSize = file.includes('@2x') ? 44 : 22;
@@ -35,39 +33,18 @@ describe('macOS Menu Bar Tray Template icons', () => {
   });
 });
 
-describe('computeTrayPopoverBounds', () => {
-  it('centers beneath the tray icon on a standard display', () => {
-    const r = computeTrayPopoverBounds(
-      { x: 1100, y: 0, width: 28, height: 24 },
-      { x: 0, y: 24, width: 1440, height: 876 },
-      276,
-      320,
-    );
-    expect(r.width).toBe(276);
-    expect(r.height).toBe(320);
-    expect(r.x).toBe(976);
-    expect(r.y).toBe(29);
-  });
-
-  it('clamps to right edge on narrow/edge tray position', () => {
-    const r = computeTrayPopoverBounds(
-      { x: 1410, y: 0, width: 28, height: 24 },
-      { x: 0, y: 24, width: 1440, height: 876 },
-      276,
-      320,
-    );
-    expect(r.x).toBe(1440 - 276 - 8);
-  });
-
-  it('supports negative multi-monitor coordinates and clamps height on short screens', () => {
-    const r = computeTrayPopoverBounds(
-      { x: -300, y: 0, width: 28, height: 24 },
-      { x: -1440, y: 24, width: 1440, height: 260 },
-      276,
-      320,
-    );
-    expect(r.x).toBe(-424);
-    expect(r.height).toBe(244);
-    expect(r.y).toBe(29);
+describe('GatewayBridgeServer macOS Unix socket path limit', () => {
+  it('starts cleanly without EINVAL even when runDir exceeds 100 bytes', async () => {
+    const deep = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-deep-socket-'));
+    const longDir = path.join(deep, 'a'.repeat(35), 'b'.repeat(35), 'c'.repeat(35));
+    const gw = new GatewayBridgeServer(longDir);
+    try {
+      await gw.start();
+      expect(Buffer.byteLength(gw.socketPath, 'utf8')).toBeLessThanOrEqual(100);
+      expect(fs.existsSync(gw.socketPath)).toBe(true);
+    } finally {
+      await gw.close();
+      try { fs.rmSync(deep, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
   });
 });

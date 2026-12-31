@@ -37,7 +37,18 @@ export class GatewayBridgeServer {
   constructor(private runDir: string, socketFileName = `gateway-${process.pid}.sock`) {
     fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
     fs.chmodSync(runDir, 0o700);
-    this.socketPath = path.join(runDir, socketFileName.slice(0, 60));
+    const candidate = path.join(runDir, socketFileName.slice(0, 60));
+    // macOS sockaddr_un.sun_path is strictly limited to 104 bytes (incl. null terminator).
+    // Fall back to a short private /tmp directory when runDir produces a path too long for Unix sockets (EINVAL).
+    if (process.platform === 'darwin' && Buffer.byteLength(candidate, 'utf8') > 100) {
+      const hash = crypto.createHash('sha256').update(candidate).digest('hex').slice(0, 10);
+      const shortDir = path.join('/tmp', `kb-gw-${hash}`);
+      fs.mkdirSync(shortDir, { recursive: true, mode: 0o700 });
+      fs.chmodSync(shortDir, 0o700);
+      this.socketPath = path.join(shortDir, `g-${process.pid}.sock`);
+    } else {
+      this.socketPath = candidate;
+    }
   }
 
   onToolCall(handler: GatewayToolHandler): void {

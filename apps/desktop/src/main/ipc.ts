@@ -22,9 +22,6 @@ export interface MainContext {
   onRequestQuitMode: (mode: 'background' | 'quit_stop' | 'cancel') => void;
   onSettingsApplied?: (s: ReturnType<Orchestrator['settingsGet']>) => void;
   getTrayStatus?: () => { visible: boolean; itemLabels: string[] };
-  getTrayPopoverWindow?: () => BrowserWindow | null;
-  getTrayDashboard?: () => unknown;
-  handleTrayAction?: (payload: { action: string; conversationId?: string | null; agentId?: string | null; taskId?: string | null; height?: number }) => Promise<unknown> | unknown;
   refreshMenu?: (lang: string) => void;
 }
 
@@ -34,12 +31,10 @@ export function registerIpcHandlers(ctx: MainContext): void {
   ipcMain.handle('kb:invoke', async (event, rawChannel: unknown, rawPayload: unknown) => {
     // Sender identity verification: only main window main frame may invoke application IPC.
     try {
-      const trayWin = ctx.getTrayPopoverWindow?.() ?? null;
-      const isMainSender = event.sender.id === win.webContents.id && event.senderFrame === win.webContents.mainFrame;
-      const isTraySender = Boolean(trayWin && !trayWin.isDestroyed() && event.sender.id === trayWin.webContents.id && event.senderFrame === trayWin.webContents.mainFrame);
+      const senderOk = event.sender.id === win.webContents.id && event.senderFrame === win.webContents.mainFrame;
       const url = event.senderFrame?.url ?? '';
       const originOk = url.startsWith('file://') || url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:');
-      if ((!isMainSender && !isTraySender) || !originOk) {
+      if (!senderOk || !originOk) {
         return { ok: false, error: { code: 'FORBIDDEN_IPC_SENDER', message: 'IPC call rejected: unauthorized sender frame' } };
       }
 
@@ -47,9 +42,6 @@ export function registerIpcHandlers(ctx: MainContext): void {
         return { ok: false, error: { code: 'UNKNOWN_CHANNEL', message: `Unknown IPC channel '${String(rawChannel)}'` } };
       }
       const channel = rawChannel as IpcChannelName;
-      if (isTraySender && !['trayDashboard', 'trayAction', 'approvalDecide', 'trayStatus'].includes(channel)) {
-        return { ok: false, error: { code: 'FORBIDDEN_IPC_CHANNEL', message: `Channel '${channel}' is not allowed from the menu bar popover` } };
-      }
       const spec = IPC_CONTRACT[channel];
       const parsed = spec.req.safeParse(rawPayload ?? {});
       if (!parsed.success) {
@@ -84,10 +76,6 @@ async function dispatch(
   switch (channel) {
     case 'trayStatus':
       return ctx.getTrayStatus ? ctx.getTrayStatus() : { visible: false, itemLabels: [] };
-    case 'trayDashboard':
-      return ctx.getTrayDashboard ? ctx.getTrayDashboard() : null;
-    case 'trayAction':
-      return ctx.handleTrayAction ? ctx.handleTrayAction(p as { action: string; conversationId?: string | null; agentId?: string | null; taskId?: string | null; height?: number }) : { ok: false };
     case 'voiceGetStatus':
       return ctx.voice.getStatus(p.locale ? String(p.locale) : undefined);
     case 'voiceStart':
