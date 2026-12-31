@@ -1897,10 +1897,10 @@ try {
     await page.waitForTimeout(500);
     const ts = await invoke('trayStatus');
     assert(ts.visible === true, 'Tray status icon visible in menu bar when enabled');
-    for (const label of ['Open Kimia', 'New Agent', 'Settings', 'Check for updates', 'Quit Kimia']) {
+    for (const label of ['Open Kimia', 'New Agent', 'New Chat', 'Settings…', 'Check for Updates…', 'Stop All Agents…', 'Quit Kimia']) {
       assert(ts.itemLabels.includes(label), `Tray menu contains '${label}': ${JSON.stringify(ts.itemLabels)}`);
     }
-    assert(ts.itemLabels.some((l) => l.startsWith('Active agents')) && ts.itemLabels.some((l) => l.startsWith('Running tasks')) && ts.itemLabels.some((l) => l.startsWith('Pending approvals')), `Tray menu contains agents/tasks/approvals items: ${JSON.stringify(ts.itemLabels)}`);
+    assert(ts.itemLabels.some((l) => l.startsWith('Active Agents (')) && ts.itemLabels.some((l) => l.startsWith('Running Tasks (')) && ts.itemLabels.some((l) => l.startsWith('Pending Approvals (')), `Tray menu contains agents/tasks/approvals items: ${JSON.stringify(ts.itemLabels)}`);
 
     // Toggle off via real Settings → General switch destroys Tray
     await openSettingsNav('general');
