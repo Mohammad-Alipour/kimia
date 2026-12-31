@@ -54,6 +54,7 @@ export interface ExternalTurnResult {
 export interface ExternalTurnExecutor {
   handlesAgent(agentId: string): boolean;
   getConnectionIdForAgent(agentId: string): string | null;
+  getProviderLabelForAgent?(agentId: string): string | null;
   getModelForAgent(agentId: string): string | null;
   getSessionAndContext(conversationId: string, agentId: string, connectionId: string): { includeHistory: boolean; externalSessionId: string | null; contextSinceIso: string | null };
   recordExternalSession(conversationId: string, agentId: string, connectionId: string, sessionId: string | null | undefined): void;
@@ -152,6 +153,13 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
 
   getConnectionIdForAgent(agentId: string): string | null {
     return this.manager.getAgentAssignment(agentId).connectionId;
+  }
+
+  getProviderLabelForAgent(agentId: string): string | null {
+    const connId = this.getConnectionIdForAgent(agentId);
+    if (!connId || connId === DEFAULT_KIMI_CONNECTION_ID) return null;
+    const record = this.manager.getStoredInternal(connId);
+    return record?.label || record?.providerId || null;
   }
 
   getModelForAgent(agentId: string): string | null {
@@ -351,14 +359,20 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
     void history;
     const binary = record.binaryPath!;
     const key = this.manager.getDecryptedKeyForExecution(record.secretRef);
+    const cliKind = record.cliKind || 'codex';
     const extraEnv: Record<string, string> = {};
-    if (key) {
+    let gapExtraEnv: Record<string, string> = {};
+    let gapSecrets: string[] = [];
+    if (cliKind === 'gapcode') {
+      const gp = await this.manager.prepareGapCodeRuntime(record);
+      gapExtraEnv = gp.extraEnv;
+      gapSecrets = gp.secrets;
+    } else if (key) {
       const envKey = record.envKeyName || (record.cliKind === 'cursor' ? 'CURSOR_API_KEY' : record.cliKind === 'claude' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY');
       extraEnv[envKey] = key;
     }
-    const env = minimalChildEnv({ ...extraEnv, PATH: [path.dirname(binary), ...defaultCliSearchDirs()].join(':') });
-    const cliKind = record.cliKind || 'codex';
-    const secrets = key ? [key] : [];
+    const env = minimalChildEnv({ ...extraEnv, ...gapExtraEnv, PATH: [path.dirname(binary), ...defaultCliSearchDirs()].join(':') });
+    const secrets = [...(key && cliKind !== 'gapcode' ? [key] : []), ...gapSecrets];
     const modelSelection = record.capabilities.modelSelection;
 
     let args: string[];
@@ -372,6 +386,18 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
       else args.push('--session-id', randomUUID());
       const preamble = systemPreamble ? `${systemPreamble}\n\n---\n\n` : '';
       stdinText = `${preamble}User message to respond to:\n${input.promptText}`;
+    } else if (cliKind === 'gapcode') {
+      // Verified against real GapCode CLI 0.180.0: -s belongs before resume subcommand or via -c on resume; never pass bypass flags.
+      if (externalSessionId) {
+        args = ['exec', 'resume', externalSessionId, '--json', '--skip-git-repo-check', '-c', 'approval_policy="never"', '-c', 'sandbox_mode="read-only"'];
+        if (model && modelSelection !== 'engine-managed') args.push('-m', model);
+      } else {
+        args = ['exec', '--json', '-s', 'read-only', '-c', 'approval_policy="never"', '-C', input.cwd, '--skip-git-repo-check'];
+        if (model && modelSelection !== 'engine-managed') args.push('-m', model);
+      }
+      args.push('-');
+      const preamble = !externalSessionId && systemPreamble ? `${systemPreamble}\n\n---\n\n` : '';
+      stdinText = `${preamble}${input.promptText}\n`;
     } else if (cliKind === 'codex') {
       // Strict sandbox_mode=read-only and approval_policy=never enforced on EVERY turn, including resume.
       const safetyCfg = ['-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"'];
@@ -461,7 +487,7 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
               input.emitEvent({ type: 'text_delta', text: ev.result, messageId: null, turnId: input.turnId, externalTurnId: capturedSessionId });
             }
           }
-        } else if (cliKind === 'codex') {
+        } else if (cliKind === 'codex' || cliKind === 'gapcode') {
           if (ev.type === 'item.completed') {
             const item = (ev.item && typeof ev.item === 'object' ? ev.item : {}) as Record<string, unknown>;
             if (item.type === 'agent_message' && typeof item.text === 'string' && item.text) {
@@ -471,11 +497,15 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
                 fullAssistant += item.text;
                 input.emitEvent({ type: 'text_delta', text: item.text, messageId: typeof item.id === 'string' ? item.id : null, turnId: input.turnId, externalTurnId: capturedSessionId });
               }
+            } else if (item.type === 'error' && item.severity !== 'warning' && typeof item.message === 'string') {
+              resultError = item.message.slice(0, 500);
             }
           } else if (ev.type === 'turn.failed') {
             const errObj = (ev.error && typeof ev.error === 'object' ? ev.error : {}) as Record<string, unknown>;
-            resultError = String(errObj.message || ev.message || 'Codex turn failed').slice(0, 500);
-          } else if (ev.type === 'error' && typeof ev.message === 'string') {
+            resultError = String(errObj.message || ev.message || 'Agent turn failed').slice(0, 500);
+          } else if (ev.type === 'turn.completed') {
+            resultError = null;
+          } else if (ev.type === 'error' && typeof ev.message === 'string' && !/^reconnecting/i.test(ev.message)) {
             resultError = ev.message.slice(0, 500);
           }
         } else {
@@ -530,7 +560,7 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
         }
         const cleanErr = redactSecretsInText(resultError || (code !== 0 ? `CLI exited with code ${code}: ${stderrTail.trim().split('\n').slice(-3).join(' | ')}` : ''), secrets).slice(0, 600);
         if (code !== 0 || resultError) {
-          const isAuth = /auth|login|sign in|api key|unauthorized|401/i.test(cleanErr);
+          const isAuth = /\b(401|unauthorized|unauthenticated|invalid[_ ]api[_ ]key|incorrect api key|authentication required|not logged in|please (?:log ?in|sign ?in)|login required|auth(?:entication)? failed)\b/i.test(cleanErr);
           finish({ externalSessionId: capturedSessionId, stopReason: 'error', error: { ...(isAuth ? { code: 401 } : {}), dataCode: isAuth ? 'AUTH_REQUIRED' : undefined, message: cleanErr || 'Agent CLI failed' } });
           return;
         }

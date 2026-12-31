@@ -114,11 +114,62 @@ function resolveContainedPath(workspaceRoot: string, appDataDir: string, rawPath
   return full;
 }
 
-function runShellCommand(command: string, cwd: string, timeoutMs: number, signal: AbortSignal): Promise<{ code: number | null; output: string; timedOut: boolean }> {
+function buildSandboxProfile(workspaceRoot: string, appDataDir: string): string {
+  const esc = (p: string) => p.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const expand = (p: string): string[] => {
+    const resolved = path.resolve(p);
+    try {
+      const real = fs.realpathSync(resolved);
+      return real !== resolved ? [resolved, real] : [resolved];
+    } catch {
+      return [resolved];
+    }
+  };
+  const home = process.env.HOME || '';
+  const deniedRaw = [
+    appDataDir,
+    ...(home
+      ? [
+          path.join(home, '.ssh'),
+          path.join(home, '.aws'),
+          path.join(home, '.gnupg'),
+          path.join(home, '.kube'),
+          path.join(home, '.kimi-code'),
+          path.join(home, '.gapcode'),
+          path.join(home, '.claude'),
+          path.join(home, '.codex'),
+          path.join(home, '.cursor'),
+          path.join(home, 'Library', 'Keychains'),
+        ]
+      : []),
+  ];
+  const denySet = new Set<string>();
+  for (const d of deniedRaw) for (const p of expand(d)) denySet.add(p);
+  const denyRules = [...denySet]
+    .map((d) => `(deny file-read* file-write* (subpath "${esc(d)}"))`)
+    .join('\n');
+  const allowRules = expand(workspaceRoot)
+    .map((ws) => `(allow file-read* file-write* (subpath "${esc(ws)}"))`)
+    .join('\n');
+  return [
+    '(version 1)',
+    '(allow default)',
+    denyRules,
+    // Keep workspace explicitly accessible even if located under a user directory.
+    allowRules,
+  ].join('\n');
+}
+
+function runShellCommand(command: string, cwd: string, appDataDir: string, timeoutMs: number, signal: AbortSignal): Promise<{ code: number | null; output: string; timedOut: boolean }> {
   return new Promise((resolve) => {
+    const useSandbox = process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec');
+    const exe = useSandbox ? '/usr/bin/sandbox-exec' : '/bin/zsh';
+    const args = useSandbox
+      ? ['-p', buildSandboxProfile(cwd, appDataDir), '/bin/zsh', '-f', '-c', command]
+      : ['-f', '-c', command];
     let child: ChildProcess;
     try {
-      child = spawn('/bin/zsh', ['-f', '-c', command], {
+      child = spawn(exe, args, {
         cwd,
         env: minimalChildEnv({ PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin' }),
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -131,22 +182,32 @@ function runShellCommand(command: string, cwd: string, timeoutMs: number, signal
     }
     let out = '';
     let timedOut = false;
+    let settled = false;
+    let killGraceTimer: NodeJS.Timeout | null = null;
     const killGroup = (sig: NodeJS.Signals) => {
       try { if (child.pid) process.kill(-child.pid, sig); } catch { try { child.kill(sig); } catch { /* ignore */ } }
     };
-    const onAbort = () => killGroup('SIGTERM');
+    const terminateWithEscalation = () => {
+      killGroup('SIGTERM');
+      if (!killGraceTimer && !settled) {
+        killGraceTimer = setTimeout(() => {
+          if (!settled) killGroup('SIGKILL');
+        }, 1500);
+        killGraceTimer.unref?.();
+      }
+    };
+    const onAbort = () => terminateWithEscalation();
     signal.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(() => { timedOut = true; killGroup('SIGTERM'); }, timeoutMs);
+    const timer = setTimeout(() => { timedOut = true; terminateWithEscalation(); }, timeoutMs);
+    if (signal.aborted) terminateWithEscalation();
     child.stdout?.on('data', (d: Buffer) => { if (out.length < 60000) out += d.toString('utf8'); });
     child.stderr?.on('data', (d: Buffer) => { if (out.length < 60000) out += d.toString('utf8'); });
     child.on('error', (err) => { out += `\nShell error: ${err.message}`; });
     child.on('close', (code) => {
+      settled = true;
       clearTimeout(timer);
+      if (killGraceTimer) clearTimeout(killGraceTimer);
       signal.removeEventListener('abort', onAbort);
-      if (signal.aborted || timedOut) {
-        const killer = setTimeout(() => { try { if (child.exitCode === null && child.pid) process.kill(-child.pid, 'SIGKILL'); } catch { /* already dead */ } }, 50);
-        killer.unref?.();
-      }
       resolve({ code, output: out.slice(0, 12000), timedOut });
     });
   });
@@ -204,7 +265,7 @@ export async function executeWorkspaceTool(
       const command = String(args.command || '').trim();
       if (!command) return { text: 'command is required.', isError: true };
       const timeoutSec = Math.min(120, Math.max(1, Number(args.timeoutSeconds) || 30));
-      const res = await runShellCommand(command, workspaceRoot, timeoutSec * 1000, signal);
+      const res = await runShellCommand(command, workspaceRoot, appDataDir, timeoutSec * 1000, signal);
       if (res.timedOut) return { text: `Command timed out after ${timeoutSec}s and was terminated.`, isError: true };
       return { text: (res.output.trim() || '(no output)') + `\n[exit code: ${res.code ?? 'unknown'}]`, isError: res.code !== 0 };
     }

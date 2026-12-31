@@ -46,19 +46,37 @@ ditto "$MOUNT/Kimia.app" "$DEST_DIR/Kimia.app"
 
 codesign -dv "$DEST_DIR/Kimia.app" 2>&1 | head -6 || true
 echo "Launching isolated DMG copy via LaunchServices 'open' with dedicated data dir (never touches ~/Applications/Kimia.app or real user data)..."
-open -n "$DEST_DIR/Kimia.app" --args --kimia-data-dir="$DATA_DIR"
+open -n "$DEST_DIR/Kimia.app" --args --kimia-data-dir="$DATA_DIR" --use-mock-keychain
 RUNNING=false
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+HEALTH_OK=false
+for _ in $(seq 1 20); do
   if pgrep -f "$DEST_DIR/Kimia.app/Contents/MacOS/Kimia" >/dev/null; then
-    sleep 2
-    if pgrep -f "$DEST_DIR/Kimia.app/Contents/MacOS/Kimia" >/dev/null; then RUNNING=true; break; fi
+    RUNNING=true
+    if ls "$DATA_DIR/updates/launch-health-"*.json >/dev/null 2>&1; then
+      HEALTH_OK=true
+      break
+    fi
   fi
   sleep 1
 done
 if [ "$RUNNING" = "true" ]; then
-  echo "Isolated app is RUNNING from $DEST_DIR after LaunchServices open"
+  echo "Isolated app is RUNNING from $DEST_DIR after LaunchServices open (health marker: $HEALTH_OK)"
+  # Wait briefly for SQLite initialization and verify database integrity if created.
+  DB_FILE="$DATA_DIR/kimi-bot.sqlite"
+  if [ -f "$DB_FILE" ]; then
+    INTEGRITY="$(sqlite3 -readonly "$DB_FILE" 'PRAGMA integrity_check;' 2>&1 || true)"
+    echo "SQLite integrity_check: $INTEGRITY"
+    [ "$INTEGRITY" = "ok" ] || { echo "FAIL: SQLite integrity_check failed: $INTEGRITY"; exit 1; }
+    SCHEMA_VER="$(sqlite3 -readonly "$DB_FILE" 'SELECT COALESCE(MAX(version),0) FROM schema_migrations;' 2>&1 || true)"
+    echo "SQLite schema_migrations max version: $SCHEMA_VER"
+  else
+    echo "NOTE: SQLite DB file not yet present at $DB_FILE (checked after wait)"
+  fi
   pkill -TERM -f "$DEST_DIR/Kimia.app/Contents/MacOS/Kimia" || true
-  sleep 2
+  for _ in 1 2 3 4 5; do
+    if ! pgrep -f "$DEST_DIR/Kimia.app/Contents/MacOS/Kimia" >/dev/null; then break; fi
+    sleep 1
+  done
   pkill -9 -f "$DEST_DIR/Kimia.app/Contents/MacOS/Kimia" || true
   pkill -9 -f "$VERIFY_TMP" || true
   sleep 1

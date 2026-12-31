@@ -39,8 +39,13 @@ if pid == 0 {
   exit(127)
 }
 
-signal(SIGINT, SIG_IGN)
-signal(SIGTERM, SIG_IGN)
+var stopRequested: sig_atomic_t = 0
+let requestStop: @convention(c) (Int32) -> Void = { _ in
+  stopRequested = 1
+}
+signal(SIGINT, requestStop)
+signal(SIGTERM, requestStop)
+signal(SIGHUP, requestStop)
 signal(SIGPIPE, SIG_IGN)
 
 DispatchQueue.global(qos: .utility).async {
@@ -67,7 +72,11 @@ DispatchQueue.global(qos: .userInteractive).async {
   var inbuf = [UInt8](repeating: 0, count: 8192)
   while running {
     let n = inbuf.withUnsafeMutableBytes { raw in Darwin.read(STDIN_FILENO, raw.baseAddress, raw.count) }
-    if n <= 0 { break }
+    if n <= 0 {
+      // Parent closed stdin or exited; never leave kb-pty + shell orphaned under PID 1.
+      stopRequested = 1
+      break
+    }
     inbuf.withUnsafeBytes { raw in
       var offset = 0
       let total = n
@@ -83,9 +92,21 @@ DispatchQueue.global(qos: .userInteractive).async {
 var childExited = false
 var childStatus: Int32 = 0
 var lastDrainAfterExit = Date.distantPast
+var termSentAt: Date? = nil
+var killSent = false
 let stdoutFd = STDOUT_FILENO
 
 while true {
+  if stopRequested != 0 && !childExited {
+    if termSentAt == nil {
+      termSentAt = Date()
+      _ = Darwin.kill(pid, SIGHUP)
+      _ = Darwin.kill(pid, SIGTERM)
+    } else if !killSent && Date().timeIntervalSince(termSentAt!) > 0.8 {
+      killSent = true
+      _ = Darwin.kill(pid, SIGKILL)
+    }
+  }
   if !childExited {
     var st: Int32 = 0
     let r = waitpid(pid, &st, WNOHANG)
@@ -94,7 +115,7 @@ while true {
       childStatus = st
       lastDrainAfterExit = Date()
     }
-  } else if Date().timeIntervalSince(lastDrainAfterExit) > 0.4 {
+  } else if Date().timeIntervalSince(lastDrainAfterExit) > 0.4 || stopRequested != 0 {
     break
   }
 

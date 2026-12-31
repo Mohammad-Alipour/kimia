@@ -28,6 +28,26 @@ export function parseCliAuthStatus(kind: CliKind, exitCode: number | null, stdou
     return { status: 'unavailable', authenticated: false, detail: `Codex login status failed (exit ${exitCode}).` };
   }
 
+  if (kind === 'gapcode') {
+    // GapCode `login status` may print a partially masked key (e.g. "API key configured - sk-xxx***yyy").
+    // Never place raw stdout (or any key fragment) in detail; emit fixed, secret-free status strings only.
+    if (/not logged in/i.test(combined)) {
+      return { status: 'auth_required', authenticated: false, detail: 'GapCode reports not signed in (official gapcode login status).' };
+    }
+    if (exitCode === null) {
+      return { status: 'unavailable', authenticated: false, detail: 'GapCode login status timed out.' };
+    }
+    if (exitCode === 0 && /(api key configured|logged in|authenticated|gapgpt)/i.test(combined)) {
+      const viaSubscription = /logged in via|subscription/i.test(combined);
+      return {
+        status: 'connected',
+        authenticated: true,
+        detail: viaSubscription ? 'Signed in with GapGPT account (official GapCode login status)' : 'GapCode API key configured (official login status; verified on connection test)',
+      };
+    }
+    return { status: 'not_connected', authenticated: false, detail: `GapCode login status did not confirm sign-in (exit ${exitCode}).` };
+  }
+
   if (kind === 'claude') {
     try {
       const parsed = JSON.parse(out) as { loggedIn?: unknown; authMethod?: unknown };

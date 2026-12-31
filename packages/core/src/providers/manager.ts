@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import {
   AppError,
   MCP_SECRET_MASK,
@@ -234,6 +234,7 @@ function execFileQuiet(file: string, args: string[], timeoutMs: number, env: Nod
 
 export class UniversalProviderManager {
   private loginTerminals = new Map<string, string>();
+  private gapKeyAppliedRef = new Map<string, string>();
 
   constructor(
     private store: RepositoryStore,
@@ -634,6 +635,13 @@ export class UniversalProviderManager {
     }
     if (changed) this.writeAssignmentsMap(map);
     this.clearAllExternalSessionsForConnection(connectionId);
+    if (current.providerId === 'gapcode') {
+      this.gapKeyAppliedRef.delete(connectionId);
+      try {
+        const dir = this.gapCodeHomeDir(connectionId);
+        if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+      } catch { /* best effort cleanup */ }
+    }
     this.hooks.onExternalSessionsCloseForConnection?.(connectionId);
     this.notifyChanged();
     return { ok: true };
@@ -729,7 +737,17 @@ export class UniversalProviderManager {
         if (!binary || !fs.existsSync(binary)) return applyResult('unavailable', 'CLI binary not found at configured path.', 'configured');
         const cliKind = record.cliKind || 'codex';
         const extraEnv: Record<string, string> = {};
-        if (key) extraEnv[record.envKeyName || (cliKind === 'cursor' ? 'CURSOR_API_KEY' : 'ANTHROPIC_API_KEY')] = key;
+        if (cliKind === 'gapcode') {
+          if (record.secretRef) {
+            const gp = await this.prepareGapCodeRuntime(record);
+            Object.assign(extraEnv, gp.extraEnv);
+          } else if (record.methodOptionId !== 'gapcode-session') {
+            extraEnv.GAPCODE_HOME = this.ensureGapCodeHome(record.id);
+            if (record.baseUrl) extraEnv.GAPGPT_API_BASE_URL = record.baseUrl;
+          }
+        } else if (key) {
+          extraEnv[record.envKeyName || (cliKind === 'cursor' ? 'CURSOR_API_KEY' : 'ANTHROPIC_API_KEY')] = key;
+        }
         const dirs = defaultCliSearchDirs();
         const env = minimalChildEnv({ ...extraEnv, PATH: [...new Set([path.dirname(binary), ...dirs])].join(':') });
 
@@ -909,6 +927,82 @@ export class UniversalProviderManager {
 
   // ---------------------------------------------------------------- Login, Reconnect & session expiry
 
+  // ---------------------------------------------------------------- GapCode isolated runtime homes & API-key bootstrap
+
+  private gapCodeHomeDir(connectionId: string): string {
+    const rootDir = path.resolve(this.appDataDir, 'gapcode-homes');
+    const target = path.resolve(rootDir, String(connectionId));
+    if (!target.startsWith(rootDir + path.sep)) throw new AppError('INVALID_CONNECTION', 'Invalid GapCode connection id');
+    return target;
+  }
+
+  private ensureGapCodeHome(connectionId: string): string {
+    const dir = this.gapCodeHomeDir(connectionId);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try { fs.chmodSync(dir, 0o700); } catch { /* best effort */ }
+    return dir;
+  }
+
+  private runWithStdin(file: string, args: string[], stdinText: string, timeoutMs: number, env: NodeJS.ProcessEnv): Promise<{ code: number | null; stdout: string; stderr: string }> {
+    return new Promise((resolve) => {
+      let proc;
+      try {
+        proc = spawn(file, args, { cwd: path.dirname(file), env, stdio: ['pipe', 'pipe', 'pipe'], shell: false, detached: true });
+      } catch (e) {
+        resolve({ code: 1, stdout: '', stderr: (e as Error).message });
+        return;
+      }
+      let out = '';
+      let errOut = '';
+      let done = false;
+      const finish = (code: number | null) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve({ code, stdout: out.slice(0, 4096), stderr: errOut.slice(0, 4096) });
+      };
+      const timer = setTimeout(() => {
+        try { if (proc.pid) process.kill(-proc.pid, 'SIGKILL'); } catch { try { proc.kill('SIGKILL'); } catch { /* ignore */ } }
+        finish(null);
+      }, timeoutMs);
+      proc.stdout?.on('data', (d: Buffer) => { if (out.length < 8192) out += d.toString('utf8'); });
+      proc.stderr?.on('data', (d: Buffer) => { if (errOut.length < 8192) errOut += d.toString('utf8'); });
+      proc.on('error', () => finish(1));
+      proc.on('close', (code) => finish(code));
+      proc.stdin?.on('error', () => undefined);
+      proc.stdin?.end(stdinText);
+    });
+  }
+
+  /**
+   * Prepares official GapCode execution environment without ever touching or mutating the user's ~/.gapcode.
+   * - gapcode-session: uses the user's existing default home read-only (no GAPCODE_HOME override).
+   * - Other methods: uses an isolated Kimia-owned GAPCODE_HOME per connection; API keys are written by the
+   *   official `gapcode login --with-api-key` command (key via stdin only, never argv or logs).
+   */
+  async prepareGapCodeRuntime(record: StoredProviderConnection): Promise<{ extraEnv: Record<string, string>; secrets: string[] }> {
+    if (record.adapterKey === 'gapcode-session') {
+      return { extraEnv: {}, secrets: [] };
+    }
+    const home = this.ensureGapCodeHome(record.id);
+    const extraEnv: Record<string, string> = { GAPCODE_HOME: home };
+    if (record.baseUrl) extraEnv.GAPGPT_API_BASE_URL = record.baseUrl;
+    const secrets: string[] = [];
+    const key = record.secretRef ? this.decryptKey(record.secretRef) : null;
+    if (key) {
+      secrets.push(key);
+      const appliedRef = this.gapKeyAppliedRef.get(record.id);
+      if (appliedRef !== record.secretRef || !fs.existsSync(path.join(home, 'auth.json'))) {
+        const res = await this.runWithStdin(record.binaryPath!, ['login', '--with-api-key'], key + '\n', 20_000, minimalChildEnv(extraEnv));
+        if (res.code !== 0) {
+          throw new AppError('AUTH_REQUIRED', 'GapCode CLI rejected this API key via official login --with-api-key.');
+        }
+        this.gapKeyAppliedRef.set(record.id, record.secretRef!);
+      }
+    }
+    return { extraEnv, secrets };
+  }
+
   async startLogin(connectionId: string): Promise<{ terminalId: string; flow: { connectionId: string; label: string; instructions: string } }> {
     const record = this.getStored(connectionId);
     if (!record) throw new AppError('NOT_FOUND', 'Provider connection not found');
@@ -932,6 +1026,14 @@ export class UniversalProviderManager {
     const ptyPath = this.hooks.getPtyHelperPath ? this.hooks.getPtyHelperPath() : null;
     const usePty = Boolean(ptyPath && fs.existsSync(ptyPath));
 
+    let launchExe = binary;
+    let launchArgs = [...loginArgs];
+    if (record.cliKind === 'gapcode' && record.methodOptionId !== 'gapcode-session') {
+      const isolatedHome = this.ensureGapCodeHome(connectionId);
+      launchExe = '/usr/bin/env';
+      launchArgs = [`GAPCODE_HOME=${isolatedHome}`, binary, ...loginArgs];
+    }
+
     let termId: string;
     if (usePty) {
       const term = this.terminals.create({
@@ -943,15 +1045,15 @@ export class UniversalProviderManager {
         title: `${entry?.name || record.label} official sign-in`,
       });
       termId = term.id;
-      const cmdLine = `${[binary, ...loginArgs].map(shellQuote).join(' ')}; exit\n`;
+      const cmdLine = `${[launchExe, ...launchArgs].map(shellQuote).join(' ')}; exit\n`;
       setTimeout(() => { try { this.terminals.write(termId, cmdLine); } catch { /* ignore */ } }, 300);
     } else {
       const term = this.terminals.create({
         kind: 'login',
         cwd: loginCwd,
         allowedRoots: [this.appDataDir],
-        command: binary,
-        args: loginArgs,
+        command: launchExe,
+        args: launchArgs,
         timeoutMs: 10 * 60_000,
         title: `${entry?.name || record.label} official sign-in`,
       });
@@ -1123,7 +1225,8 @@ export class UniversalProviderManager {
       contextApprovedForConnectionId: changingConnection ? connectionId : (prev.contextApprovedForConnectionId || connectionId),
       contextSinceIso: changingConnection ? nowIso() : (prev.contextSinceIso ?? null),
     };
-    if (connectionId === DEFAULT_KIMI_CONNECTION_ID && !cleanModel && next.contextMode === 'fresh') delete map[agentId];
+    // Always preserve contextSinceIso when switching back to built-in Kimi so the context-transfer boundary is never lost.
+    if (connectionId === DEFAULT_KIMI_CONNECTION_ID && !cleanModel && next.contextMode === 'fresh' && !next.contextSinceIso) delete map[agentId];
     else map[agentId] = next;
     this.writeAssignmentsMap(map);
 

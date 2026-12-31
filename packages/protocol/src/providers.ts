@@ -21,7 +21,7 @@ export type ProviderMethod = z.infer<typeof ProviderMethodSchema>;
 export const ApiStyleSchema = z.enum(['openai', 'anthropic', 'gemini', 'ollama']);
 export type ApiStyle = z.infer<typeof ApiStyleSchema>;
 
-export const CliKindSchema = z.enum(['codex', 'claude', 'cursor']);
+export const CliKindSchema = z.enum(['codex', 'claude', 'cursor', 'gapcode']);
 export type CliKind = z.infer<typeof CliKindSchema>;
 
 export const ProviderConnectionStateSchema = z.enum([

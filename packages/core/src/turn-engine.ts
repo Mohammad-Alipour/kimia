@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { RequestError, type ContentBlock, type McpServer } from '@agentclientprotocol/sdk';
 import {
   AppError,
+  DEFAULT_KIMI_CONNECTION_ID,
   type Agent,
   type AppSettings,
   type Approval,
@@ -769,13 +770,22 @@ export class TurnEngine {
       const thinkingPref = agent.thinkingPref ?? project.policy.defaultThinking ?? settings.defaultThinking;
       const modeId = SAFE_MODES.has(agent.modePref ?? '') ? agent.modePref! : project.policy.permissionMode === 'plan' ? 'plan' : 'default';
 
+      const builtinCtxPolicy = this.externalTurnExecutor?.getSessionAndContext(conversation.id, agent.id, DEFAULT_KIMI_CONNECTION_ID) ?? null;
+      const isFreshAfterSwitch = Boolean(builtinCtxPolicy && !builtinCtxPolicy.includeHistory && builtinCtxPolicy.contextSinceIso);
+      const storedEngineSess = this.store.getEngineSession(conversation.id, agent.id);
+      const storedUpdatedAt = storedEngineSess?.updated_at ? String(storedEngineSess.updated_at) : null;
+      const canResumeStoredSession = Boolean(
+        storedEngineSess?.external_session_id &&
+        (!isFreshAfterSwitch || (storedUpdatedAt && storedUpdatedAt >= builtinCtxPolicy!.contextSinceIso!)),
+      );
+
       try {
         info = await this.runtime.openSession({
           sessionKey,
           binaryPath,
           cwd,
           additionalDirectories: [attachmentRoot],
-          externalSessionId: (this.store.getEngineSession(conversation.id, agent.id)?.external_session_id as string | null) ?? null,
+          externalSessionId: canResumeStoredSession ? (storedEngineSess!.external_session_id as string) : null,
           loadWithReplay: false,
           mcpServers,
           gatewayMcp: gatewayCfg.spec,
@@ -849,7 +859,9 @@ export class TurnEngine {
       if (freshTask) {
         this.transitionTask(freshTask, 'RUNNING');
       }
-      const memories = this.store.retrieveContextMemories(project.id, agent.id, job.text, 6000);
+      const ctxPolicyAfterOpen = this.externalTurnExecutor?.getSessionAndContext(conversation.id, agent.id, DEFAULT_KIMI_CONNECTION_ID) ?? null;
+      const suppressPreSwitchContext = Boolean(ctxPolicyAfterOpen && !ctxPolicyAfterOpen.includeHistory && ctxPolicyAfterOpen.contextSinceIso);
+      const memories = suppressPreSwitchContext ? [] : this.store.retrieveContextMemories(project.id, agent.id, job.text, 6000);
       const participants = conversation.agentIds.map((id) => this.store.getAgent(id)).filter((a): a is Agent => Boolean(a));
       const preambleBase = buildAgentContextPreamble({
         project,
@@ -867,8 +879,13 @@ export class TurnEngine {
 
       let promptText = job.text;
       if (job.groupMode || conversation.kind === 'group') {
-        const history = this.store.listMessages(conversation.id, { limit: 30 });
-        promptText = `${formatGroupTranscript(history, agent.name)}New message for you to respond to now (from User or task coordinator):\n${job.text}`;
+        const rawGroupHistory = this.store.listMessages(conversation.id, { limit: 30 });
+        const history = suppressPreSwitchContext
+          ? rawGroupHistory.filter((m) => m.createdAt >= ctxPolicyAfterOpen!.contextSinceIso!)
+          : rawGroupHistory;
+        if (history.length > 0) {
+          promptText = `${formatGroupTranscript(history, agent.name)}New message for you to respond to now (from User or task coordinator):\n${job.text}`;
+        }
       }
 
       this.store.setEngineSessionState(sessionKey, 'running');
@@ -920,7 +937,10 @@ export class TurnEngine {
       });
     }
     // Surface failure inside conversation stream as a truthful, recoverable notice without raw session identifiers.
-    const failureNotice = buildRunErrorNotice(message, code ?? 'START_FAILED', 'start');
+    const providerLabel = this.externalTurnExecutor?.handlesAgent(job.agentId)
+      ? (this.externalTurnExecutor.getProviderLabelForAgent?.(job.agentId) || 'The selected provider')
+      : null;
+    const failureNotice = buildRunErrorNotice(message, code ?? 'START_FAILED', 'start', providerLabel);
     this.addNoticeMessage(job.conversationId, failureNotice.content, failureNotice.metadata);
     this.emitActiveJobs();
     this.pumpQueue();
@@ -1667,7 +1687,11 @@ export class TurnEngine {
     }
 
     if (event.error && conversationId && event.stopReason !== 'cancelled') {
-      const turnNotice = buildRunErrorNotice(event.error.message, event.error.code != null ? String(event.error.code) : null, 'turn');
+      const providerLabel = this.externalTurnExecutor?.handlesAgent(active.agentId)
+        ? (this.externalTurnExecutor.getProviderLabelForAgent?.(active.agentId) || 'The selected provider')
+        : null;
+      const errCode = event.error.dataCode ?? (event.error.code != null ? String(event.error.code) : null);
+      const turnNotice = buildRunErrorNotice(event.error.message, errCode, 'turn', providerLabel);
       this.addNoticeMessage(conversationId, turnNotice.content, turnNotice.metadata);
     }
 

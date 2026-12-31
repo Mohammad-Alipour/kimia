@@ -147,6 +147,11 @@ export function UniversalProvidersPanel(): React.ReactElement {
       setManageId(readyConn.id);
       return;
     }
+    const builtinConn = pid === 'moonshot' ? connections.find((c) => c.isBuiltin) : undefined;
+    if (builtinConn) {
+      setManageId(builtinConn.id);
+      return;
+    }
     const preferredOptId = g.tools.flatMap((t) => t.suggestedOptionIds || [])[0];
     const localTool = g.tools.find((t) => t.kind === 'local-server');
     const cliTool = g.tools.find((t) => t.kind === 'cli');
@@ -266,7 +271,8 @@ export function UniversalProvidersPanel(): React.ReactElement {
             const brandKey = entry?.brandKey || g.providerId;
             const title = entry?.name || g.providerId;
             const connected = connections.some((c) => c.providerId === g.providerId && ['ready', 'connected'].includes(c.status));
-            const authReq = g.tools.some((t) => t.status === 'auth_required');
+            const builtinForGroup = g.providerId === 'moonshot' ? connections.find((c) => c.isBuiltin) : undefined;
+            const authReq = g.tools.some((t) => t.status === 'auth_required') || (builtinForGroup ? !['ready', 'connected'].includes(builtinForGroup.status) : false);
             const btnLabel = connected ? 'Manage' : authReq ? 'Configure' : 'Connect';
             return (
               <div key={g.providerId} className="prov-list-row" data-testid={`detected-group-${g.providerId}`}>

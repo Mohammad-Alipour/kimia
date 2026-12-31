@@ -19,6 +19,7 @@ export interface DiscoveryScanOptions {
 }
 
 const BUNDLE_TO_DESKTOP_INFO: Record<string, { providerId: string; shortLabel: string }> = {
+  'app.gapgpt.gapwork': { providerId: 'gapcode', shortLabel: 'GapCode app' },
   'com.openai.chat': { providerId: 'openai', shortLabel: 'ChatGPT' },
   'com.openai.codex': { providerId: 'openai', shortLabel: 'ChatGPT' },
   'com.anthropic.claudefordesktop': { providerId: 'anthropic', shortLabel: 'Claude' },
@@ -34,6 +35,7 @@ const BUNDLE_TO_DESKTOP_INFO: Record<string, { providerId: string; shortLabel: s
 };
 
 const KNOWN_DESKTOP_NAME_TO_PROVIDER: Record<string, { providerId: string; shortLabel: string }> = {
+  'GapGPT': { providerId: 'gapcode', shortLabel: 'GapCode app' },
   'ChatGPT': { providerId: 'openai', shortLabel: 'ChatGPT' },
   'Codex': { providerId: 'openai', shortLabel: 'Codex' },
   'Claude': { providerId: 'anthropic', shortLabel: 'Claude' },
@@ -48,6 +50,7 @@ const KNOWN_DESKTOP_NAME_TO_PROVIDER: Record<string, { providerId: string; short
 };
 
 const CLI_TO_PROVIDER: Record<string, { providerId: string; label: string; shortLabel: string; skipVersionExec?: boolean }> = {
+  gapcode: { providerId: 'gapcode', label: 'GapCode CLI', shortLabel: 'GapCode CLI' },
   codex: { providerId: 'openai', label: 'Codex CLI', shortLabel: 'Codex' },
   claude: { providerId: 'anthropic', label: 'Claude Code CLI', shortLabel: 'Claude Code' },
   kimi: { providerId: 'moonshot', label: 'Kimi Code CLI', shortLabel: 'Kimi Code' },
@@ -66,6 +69,7 @@ export function defaultCliSearchDirs(env: NodeJS.ProcessEnv = process.env): stri
   const extras = [
     `${home}/.local/bin`,
     `${home}/.kimi-code/bin`,
+    `${home}/.gapcode/bin`,
     '/opt/homebrew/bin',
     '/usr/local/bin',
     `${home}/.bun/bin`,
@@ -171,6 +175,7 @@ function suggestedOptionIdsForDetected(providerId: string, kind: DetectedTool['k
     case 'moonshot': return ['moonshot-kimi-builtin', 'moonshot-api-key'];
     case 'google': return ['google-gemini-api-key', 'google-gemini-cli-acp'];
     case 'cursor': return kind === 'cli' ? ['cursor-session', 'cursor-oauth', 'cursor-api-key'] : ['cursor-oauth', 'cursor-api-key'];
+    case 'gapcode': return kind === 'cli' ? ['gapcode-session', 'gapcode-oauth', 'gapcode-api-key'] : ['gapcode-oauth', 'gapcode-api-key'];
     case 'opencode': return ['opencode-acp'];
     case 'ollama': return ['ollama-detected'];
     case 'lm-studio': return ['lm-studio-detected'];
@@ -270,6 +275,10 @@ export async function scanLocalAiTools(opts: DiscoveryScanOptions = {}): Promise
             const r = await execWithCode(found, ['status', '--format', 'json'], 8000, envPath);
             const p = parseCliAuthStatus('cursor', r.code, r.stdout, r.stderr);
             status = p.status; detail = p.detail;
+          } else if (cliName === 'gapcode') {
+            const r = await execWithCode(found, ['login', 'status'], 8000, envPath);
+            const p = parseCliAuthStatus('gapcode', r.code, r.stdout, r.stderr);
+            status = p.status; detail = p.detail;
           } else if (version) {
             status = 'installed';
             detail = `${meta.shortLabel} installed (version detected; sign-in not verified).`;
@@ -319,6 +328,47 @@ export async function scanLocalAiTools(opts: DiscoveryScanOptions = {}): Promise
         detail: 'Official OpenCode CLI available inside OpenCode.app.',
         suggestedMethods: ['acp'],
         suggestedOptionIds: ['opencode-acp'],
+        linkedConnectionId: null,
+      });
+      break;
+    }
+  }
+
+  // Bundled GapCode CLI inside GapGPT.app (Contents/MacOS/gapcode) when standalone CLI is absent.
+  if (!skipCliNames.has('gapcode') && !results.some((r) => r.kind === 'cli' && r.providerId === 'gapcode')) {
+    const appDirsToCheck = [...new Set([
+      ...(desktopAppsByProvider.get('gapcode') || []),
+      '/Applications/GapGPT.app',
+      path.join(os.homedir(), 'Applications', 'GapGPT.app'),
+    ])];
+    for (const gapAppDir of appDirsToCheck) {
+      const bundled = path.join(gapAppDir, 'Contents', 'MacOS', 'gapcode');
+      if (!fs.existsSync(bundled)) continue;
+      try { fs.accessSync(bundled, fs.constants.X_OK); } catch { continue; }
+      const vr = await execWithCode(bundled, ['--version'], 8000, envPath);
+      const ver = cleanVersionLine(`${vr.stdout}\n${vr.stderr}`);
+      let bStatus: ProviderConnectionState = ver ? 'installed' : 'detected';
+      let bDetail = 'GapCode CLI bundled inside GapGPT.app.';
+      if (checkAuth) {
+        const r = await execWithCode(bundled, ['login', 'status'], 8000, envPath);
+        const p = parseCliAuthStatus('gapcode', r.code, r.stdout, r.stderr);
+        bStatus = p.status; bDetail = p.detail;
+      }
+      push({
+        id: `cli:gapcode:${bundled}`,
+        providerId: 'gapcode',
+        kind: 'cli',
+        name: 'GapCode CLI',
+        shortLabel: 'GapCode CLI',
+        installed: true,
+        path: bundled,
+        bundleId: null,
+        version: ver,
+        running: false,
+        status: bStatus,
+        detail: bDetail,
+        suggestedMethods: providerIdToMethods('gapcode'),
+        suggestedOptionIds: suggestedOptionIdsForDetected('gapcode', 'cli'),
         linkedConnectionId: null,
       });
       break;
@@ -387,6 +437,7 @@ function providerIdToMethods(providerId: string): DetectedTool['suggestedMethods
     case 'moonshot': return ['builtin-kimi', 'api-key'];
     case 'google': return ['api-key', 'acp'];
     case 'cursor': return ['oauth-cli', 'api-key', 'cli-session'];
+    case 'gapcode': return ['oauth-cli', 'api-key', 'cli-session'];
     case 'opencode': return ['acp'];
     case 'ollama':
     case 'lm-studio': return ['local-endpoint'];

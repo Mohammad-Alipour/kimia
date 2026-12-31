@@ -12,7 +12,7 @@ export function isStaleSessionError(message: string): boolean {
   return STALE_SESSION_RE.test(message);
 }
 
-export function classifyRunError(message: string, code?: string | null): RunErrorClassification {
+export function classifyRunError(message: string, code?: string | null, providerLabel?: string | null): RunErrorClassification {
   if (isStaleSessionError(message)) {
     return {
       category: 'session_stale',
@@ -20,10 +20,15 @@ export function classifyRunError(message: string, code?: string | null): RunErro
       canRecoverSession: true,
     };
   }
-  if (code === 'AUTH_REQUIRED' || /not logged in|unauthorized|authentication required/i.test(message)) {
+  const clean = String(message || 'The run could not start.').replace(/\s*sessionId[:=]\s*\S+/gi, '').replace(/fake-sess-[a-z0-9-]+/gi, '').slice(0, 280);
+  if (code === 'AUTH_REQUIRED' || /\b(not logged in|unauthorized|unauthenticated|authentication required|invalid[_ ]api[_ ]key|incorrect api key)\b/i.test(message)) {
+    const label = providerLabel && providerLabel.trim() ? providerLabel.trim() : 'The Kimi engine';
+    const isKimi = label === 'The Kimi engine' || /^kimi(\s+code)?$/i.test(label);
     return {
       category: 'auth',
-      friendlySummary: 'The Kimi engine requires sign-in before a new run can start.',
+      friendlySummary: isKimi
+        ? 'The Kimi engine requires sign-in before a new run can start.'
+        : `${label} requires sign-in or a valid API key before a new run can start.`,
       canRecoverSession: false,
     };
   }
@@ -34,7 +39,6 @@ export function classifyRunError(message: string, code?: string | null): RunErro
       canRecoverSession: false,
     };
   }
-  const clean = String(message || 'The run could not start.').replace(/\s*sessionId[:=]\s*\S+/gi, '').replace(/fake-sess-[a-z0-9-]+/gi, '').slice(0, 280);
   return {
     category: 'generic',
     friendlySummary: clean,
@@ -42,8 +46,8 @@ export function classifyRunError(message: string, code?: string | null): RunErro
   };
 }
 
-export function buildRunErrorNotice(message: string, code?: string | null, prefix = 'run'): { content: string; metadata: Record<string, unknown> } {
-  const c = classifyRunError(message, code);
+export function buildRunErrorNotice(message: string, code?: string | null, prefix = 'run', providerLabel?: string | null): { content: string; metadata: Record<string, unknown> } {
+  const c = classifyRunError(message, code, providerLabel);
   return {
     content: c.friendlySummary,
     metadata: {
@@ -51,6 +55,7 @@ export function buildRunErrorNotice(message: string, code?: string | null, prefi
       stage: prefix,
       category: c.category,
       errorCode: code ?? null,
+      providerLabel: providerLabel ?? null,
       rawMessage: String(message).slice(0, 2000),
       canRecoverSession: c.canRecoverSession,
     },
