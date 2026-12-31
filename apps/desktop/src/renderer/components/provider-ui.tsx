@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { providerConnectionStateLabel, type ProviderConnectionState } from '@kimi-bot/protocol';
 import { PROVIDER_BRAND_ICONS } from './provider-brand-icons.js';
@@ -106,26 +107,56 @@ export function ModelMenu({
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
+  const [pos, setPos] = useState<{ left: number; top: number; width: number; maxHeight: number }>({ left: 0, top: 0, width: 260, maxHeight: 260 });
   const wrapRef = useRef<HTMLDivElement>(null);
+  const trigRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  const updatePos = useCallback(() => {
+    const t = trigRef.current;
+    if (!t) return;
+    const r = t.getBoundingClientRect();
+    if (r.width === 0) { setOpen(false); return; }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = Math.min(Math.max(r.width, 220), Math.min(290, vw - 16));
+    const estH = Math.min(300, Math.max(56, items.length * 36 + (allowEmpty ? 36 : 0) + (items.length > 8 ? 42 : 0) + 12));
+    const spaceBelow = vh - r.bottom - 12;
+    const spaceAbove = r.top - 12;
+    const openUp = spaceBelow < Math.min(estH, 240) && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(80, Math.min(300, openUp ? spaceAbove : spaceBelow));
+    const top = openUp ? Math.max(8, r.top - 5 - Math.min(estH, maxHeight)) : r.bottom + 5;
+    const left = Math.max(8, Math.min(r.right - width, vw - width - 8));
+    setPos({ left, top, width, maxHeight });
+  }, [items.length, allowEmpty]);
 
   useEffect(() => {
     if (!open) return;
+    updatePos();
+    const onReposition = () => { requestAnimationFrame(updatePos); };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         setOpen(false);
+        trigRef.current?.focus();
       }
     };
     const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node | null;
+      if (target && (wrapRef.current?.contains(target) || popRef.current?.contains(target))) return;
+      setOpen(false);
     };
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('mousedown', onDown);
+    window.addEventListener('resize', onReposition);
+    window.addEventListener('scroll', onReposition, true);
     return () => {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('resize', onReposition);
+      window.removeEventListener('scroll', onReposition, true);
     };
-  }, [open]);
+  }, [open, updatePos]);
 
   const filtered = q.trim()
     ? items.filter((i) => `${i.label} ${i.value}`.toLowerCase().includes(q.trim().toLowerCase()))
@@ -135,6 +166,7 @@ export function ModelMenu({
   return (
     <div className="prov-menu-wrap" ref={wrapRef}>
       <button
+        ref={trigRef}
         type="button"
         className="prov-menu-trigger"
         aria-haspopup="listbox"
@@ -145,15 +177,22 @@ export function ModelMenu({
         <span className="fill ellipsis">{buttonContent ?? current?.label ?? placeholder}</span>
         <ChevronDown size={14} className="prov-chevron" />
       </button>
-      {open && (
-        <div className="prov-menu-pop" role="listbox" aria-label={placeholder} data-testid={testId ? `${testId}-menu` : undefined}>
+      {open && createPortal(
+        <div
+          ref={popRef}
+          className="prov-menu-pop"
+          role="listbox"
+          aria-label={placeholder}
+          data-testid={testId ? `${testId}-menu` : undefined}
+          style={{ position: 'fixed', left: pos.left, top: pos.top, right: 'auto', width: pos.width, maxHeight: pos.maxHeight, zIndex: 420 }}
+        >
           {items.length > 8 && (
             <div className="prov-menu-search">
               <Search size={13} />
               <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={searchPlaceholder} />
             </div>
           )}
-          <div className="prov-menu-list">
+          <div className="prov-menu-list" style={{ maxHeight: Math.max(44, pos.maxHeight - (items.length > 8 ? 42 : 8)) }}>
             {allowEmpty && (
               <button type="button" role="option" aria-selected={value === ''} className="prov-menu-item" onClick={() => { onSelect(''); setOpen(false); }}>
                 <span className="fill">{placeholder}</span>
@@ -179,7 +218,8 @@ export function ModelMenu({
             ))}
             {filtered.length === 0 && <div className="prov-menu-empty">No matching models.</div>}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

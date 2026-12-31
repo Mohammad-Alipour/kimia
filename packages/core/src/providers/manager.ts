@@ -233,6 +233,31 @@ function execFileQuiet(file: string, args: string[], timeoutMs: number, env: Nod
   });
 }
 
+function readGapCodeModelsCache(homeDir: string): ProviderModelInfo[] {
+  const file = path.join(homeDir, 'models_cache.json');
+  if (!fs.existsSync(file)) return [];
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { models?: unknown };
+    const list = Array.isArray(raw?.models) ? raw.models : Array.isArray(raw) ? raw : [];
+    const seen = new Set<string>();
+    const out: ProviderModelInfo[] = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const m = item as Record<string, unknown>;
+      if (m.visibility === 'hide') continue;
+      const id = typeof m.slug === 'string' ? m.slug.trim() : typeof m.id === 'string' ? m.id.trim() : '';
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const label = typeof m.display_name === 'string' && m.display_name.trim() ? m.display_name.trim() : id;
+      const contextWindow = typeof m.context_window === 'number' && Number.isFinite(m.context_window) && m.context_window > 0 ? m.context_window : undefined;
+      out.push({ id, label, ...(contextWindow ? { contextWindow } : {}) });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export class UniversalProviderManager {
   private loginTerminals = new Map<string, string>();
   private gapKeyAppliedRef = new Map<string, string>();
@@ -775,6 +800,19 @@ export class UniversalProviderManager {
           }
           if (cliKind === 'cursor') {
             return this.verifyCursorListModels(record, binary, key, env, applyResult);
+          }
+          if (cliKind === 'gapcode') {
+            const ownHome = extraEnv.GAPCODE_HOME || path.join(os.homedir(), '.gapcode');
+            let models = readGapCodeModelsCache(ownHome);
+            let sourceNote = '';
+            if (models.length === 0 && ownHome !== path.join(os.homedir(), '.gapcode')) {
+              models = readGapCodeModelsCache(path.join(os.homedir(), '.gapcode'));
+              if (models.length > 0) sourceNote = ' (from local GapCode model cache)';
+            }
+            const detail = models.length > 0
+              ? `${parsed.detail} · ${models.length} models loaded${sourceNote}.`
+              : `${parsed.detail} · No local model cache yet; you can enter a custom model ID.`;
+            return applyResult('connected', detail, 'authenticated', models.length > 0 ? models : undefined, 'freeform');
           }
           return applyResult('connected', parsed.detail, 'authenticated');
         }
