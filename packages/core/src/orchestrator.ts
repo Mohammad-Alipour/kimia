@@ -1183,7 +1183,7 @@ ${input.description}`;
       pendingApprovals: this.store.listApprovals({ status: 'pending' }).length,
       permissionModel: 'always-ask-default-plan-only',
       isolationLabel: 'trusted-local',
-      isolationDisclosure: 'Kimi built-in tools run on this Mac under your OS user after permission prompts. Git worktrees isolate git edits only, not OS filesystem access. Modes auto/yolo are blocked by policy.',
+      isolationDisclosure: 'Kimi built-in tools run on this Mac under your OS user after permission prompts. API/local run_command uses a best-effort macOS sandbox-exec deny-list (blocks Kimia app data and common credential folders, NOT a full VM/container sandbox — network access and other readable paths remain accessible) and fails closed if sandbox-exec is unavailable. Git worktrees isolate git edits only. Modes auto/yolo are blocked by policy.',
     };
   }
 

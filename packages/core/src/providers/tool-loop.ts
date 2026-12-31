@@ -160,10 +160,47 @@ function buildSandboxProfile(workspaceRoot: string, appDataDir: string): string 
   ].join('\n');
 }
 
-function runShellCommand(command: string, cwd: string, appDataDir: string, timeoutMs: number, signal: AbortSignal): Promise<{ code: number | null; output: string; timedOut: boolean }> {
+export interface RunCommandSandboxPolicy {
+  mode: 'seatbelt-deny-list' | 'unavailable';
+  label: string;
+  detail: string;
+}
+
+export function describeRunCommandSandboxPolicy(sandboxExecPath = '/usr/bin/sandbox-exec'): RunCommandSandboxPolicy {
+  if (process.platform === 'darwin' && fs.existsSync(sandboxExecPath)) {
+    return {
+      mode: 'seatbelt-deny-list',
+      label: 'macOS sandbox-exec deny-list (best-effort)',
+      detail: 'API/local run_command uses a macOS Seatbelt deny-list blocking Kimia app data and common credential folders (~/.ssh, ~/.aws, ~/.gnupg, ~/.kube, ~/.kimi-code, ~/.gapcode, ~/.claude, ~/.codex, ~/.cursor, ~/Library/Keychains). It is NOT a full VM/container sandbox: network access and other readable paths remain accessible.',
+    };
+  }
+  return {
+    mode: 'unavailable',
+    label: 'Sandbox unavailable (fail-closed)',
+    detail: 'macOS sandbox-exec is unavailable on this host. Kimia refuses to run unsandboxed API/local run_command calls without explicit consent.',
+  };
+}
+
+function runShellCommand(
+  command: string,
+  cwd: string,
+  appDataDir: string,
+  timeoutMs: number,
+  signal: AbortSignal,
+  opts?: { sandboxExecPath?: string; allowUnsandboxed?: boolean },
+): Promise<{ code: number | null; output: string; timedOut: boolean }> {
   return new Promise((resolve) => {
-    const useSandbox = process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec');
-    const exe = useSandbox ? '/usr/bin/sandbox-exec' : '/bin/zsh';
+    const sbPath = opts?.sandboxExecPath ?? '/usr/bin/sandbox-exec';
+    const useSandbox = process.platform === 'darwin' && fs.existsSync(sbPath);
+    if (!useSandbox && !opts?.allowUnsandboxed) {
+      resolve({
+        code: -1,
+        output: 'Refused to run command: macOS sandbox-exec is unavailable on this host, so Kimia will not run unsandboxed shell commands without explicit consent.',
+        timedOut: false,
+      });
+      return;
+    }
+    const exe = useSandbox ? sbPath : '/bin/zsh';
     const args = useSandbox
       ? ['-p', buildSandboxProfile(cwd, appDataDir), '/bin/zsh', '-f', '-c', command]
       : ['-f', '-c', command];
@@ -219,6 +256,7 @@ export async function executeWorkspaceTool(
   workspaceRoot: string,
   appDataDir: string,
   signal: AbortSignal,
+  opts?: { sandboxExecPath?: string; allowUnsandboxed?: boolean },
 ): Promise<{ text: string; isError: boolean }> {
   try {
     if (name === 'list_directory') {
@@ -265,7 +303,7 @@ export async function executeWorkspaceTool(
       const command = String(args.command || '').trim();
       if (!command) return { text: 'command is required.', isError: true };
       const timeoutSec = Math.min(120, Math.max(1, Number(args.timeoutSeconds) || 30));
-      const res = await runShellCommand(command, workspaceRoot, appDataDir, timeoutSec * 1000, signal);
+      const res = await runShellCommand(command, workspaceRoot, appDataDir, timeoutSec * 1000, signal, opts);
       if (res.timedOut) return { text: `Command timed out after ${timeoutSec}s and was terminated.`, isError: true };
       return { text: (res.output.trim() || '(no output)') + `\n[exit code: ${res.code ?? 'unknown'}]`, isError: res.code !== 0 };
     }

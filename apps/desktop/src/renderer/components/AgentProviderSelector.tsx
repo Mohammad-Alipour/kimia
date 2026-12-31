@@ -111,7 +111,7 @@ export function AgentEngineSelector({ bot }: { bot: Agent }): React.ReactElement
     setConnections(conns);
     setCatalog(cat);
     const found = list.find((x) => x.agentId === bot.id);
-    setAssignment(found || { agentId: bot.id, connectionId: DEFAULT_KIMI_CONNECTION_ID, model: null, contextMode: 'fresh', contextApprovedForConnectionId: DEFAULT_KIMI_CONNECTION_ID, contextSinceIso: null });
+    setAssignment(found || { agentId: bot.id, connectionId: DEFAULT_KIMI_CONNECTION_ID, model: null, contextMode: 'fresh', contextApprovedForConnectionId: DEFAULT_KIMI_CONNECTION_ID, contextSinceIso: null, contextGeneration: 0 });
   }, [bot.id, bot.projectId]);
 
   useEffect(() => {

@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { classifyRunError, buildRunErrorNotice } from '../../packages/core/src/run-errors.js';
 import { parseCliAuthStatus } from '../../packages/core/src/providers/auth-status.js';
-import { executeWorkspaceTool } from '../../packages/core/src/providers/tool-loop.js';
+import { describeRunCommandSandboxPolicy, executeWorkspaceTool } from '../../packages/core/src/providers/tool-loop.js';
 import { DEFAULT_KIMI_CONNECTION_ID } from '../../packages/protocol/src/providers.js';
 import { AppDatabase, RepositoryStore } from '../../packages/storage/src/index.js';
 import { CONNECTIONS_KV_KEY, UniversalProviderManager } from '../../packages/core/src/providers/manager.js';
@@ -114,6 +114,32 @@ describe('run_command isolation and SIGTERM->SIGKILL cancellation', () => {
     expect(elapsed).toBeLessThan(6000);
     expect(res.isError).toBe(true);
   }, 10_000);
+
+  it('fails closed when sandbox-exec is unavailable and truthfully reports deny-list policy', async () => {
+    const ws = makeTmp('kb-ws-nosb-');
+    const appData = makeTmp('kb-appdata-nosb-');
+    const ac = new AbortController();
+    const res = await executeWorkspaceTool(
+      'run_command',
+      { command: 'echo should-not-run' },
+      ws,
+      appData,
+      ac.signal,
+      { sandboxExecPath: '/nonexistent/sandbox-exec' },
+    );
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain('sandbox-exec is unavailable');
+    expect(res.text).not.toContain('should-not-run');
+
+    const unavailablePolicy = describeRunCommandSandboxPolicy('/nonexistent/sandbox-exec');
+    expect(unavailablePolicy.mode).toBe('unavailable');
+
+    if (process.platform === 'darwin') {
+      const livePolicy = describeRunCommandSandboxPolicy();
+      expect(livePolicy.mode).toBe('seatbelt-deny-list');
+      expect(livePolicy.detail).toContain('NOT a full VM/container sandbox');
+    }
+  });
 });
 
 describe('Built-in Kimi context-transfer boundary', () => {
@@ -209,14 +235,37 @@ describe('Built-in Kimi context-transfer boundary', () => {
     }]);
 
     mgr.setAgentAssignment(agent.id, 'conn-ext-1', 'gpt-4o', { contextConfirmed: true, contextMode: 'fresh' });
+    // Simulate a pre-switch built-in Kimi session whose updated_at gets bumped repeatedly by state updates.
+    mgr.recordBuiltinSessionGeneration(conv.id, agent.id, 'old-kimi-sess-1', 0);
     const switchedBack = mgr.setAgentAssignment(agent.id, DEFAULT_KIMI_CONNECTION_ID, null, { contextConfirmed: true, contextMode: 'fresh' });
     expect(switchedBack.connectionId).toBe(DEFAULT_KIMI_CONNECTION_ID);
     expect(switchedBack.contextMode).toBe('fresh');
     expect(switchedBack.contextSinceIso).toBeTruthy();
+    expect(switchedBack.contextGeneration).toBe(2);
 
+    // Switching cleared the old built-in session generation record, even if SQLite updated_at is newer.
+    expect(mgr.getBuiltinSessionGeneration(conv.id, agent.id)).toBeNull();
     const policy = mgr.getContextPolicyForAgent(conv.id, agent.id, DEFAULT_KIMI_CONNECTION_ID);
     expect(policy.includeHistory).toBe(false);
     expect(policy.contextSinceIso).toBe(switchedBack.contextSinceIso);
+    expect(policy.contextGeneration).toBe(2);
+
+    // A stale generation stamp (e.g. gen 1) must NOT match current generation (2).
+    mgr.recordBuiltinSessionGeneration(conv.id, agent.id, 'old-kimi-sess-1', 1);
+    const staleMeta = mgr.getBuiltinSessionGeneration(conv.id, agent.id);
+    expect(staleMeta?.generation).not.toBe(policy.contextGeneration);
+
+    // Recording a fresh session under generation 2 allows resume on subsequent turns.
+    mgr.recordBuiltinSessionGeneration(conv.id, agent.id, 'new-kimi-sess-2', policy.contextGeneration);
+    const freshMeta = mgr.getBuiltinSessionGeneration(conv.id, agent.id);
+    expect(freshMeta?.generation).toBe(2);
+    expect(freshMeta?.externalSessionId).toBe('new-kimi-sess-2');
+    expect(freshMeta?.connectionId).toBe(DEFAULT_KIMI_CONNECTION_ID);
+
+    // Switching away again invalidates generation 2 (and does not reuse on failed/cancelled pre-open).
+    const switchedAgain = mgr.setAgentAssignment(agent.id, 'conn-ext-1', 'gpt-4o', { contextConfirmed: true, contextMode: 'fresh' });
+    expect(switchedAgain.contextGeneration).toBe(3);
+    expect(mgr.getBuiltinSessionGeneration(conv.id, agent.id)).toBeNull();
     db.close();
   });
 });

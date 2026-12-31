@@ -228,6 +228,7 @@ export const AgentEngineAssignmentSchema = z.object({
   contextMode: ContextModeSchema.default('fresh'),
   contextApprovedForConnectionId: z.string().nullable().default(null),
   contextSinceIso: z.string().nullable().default(null),
+  contextGeneration: z.number().int().min(0).default(0),
 });
 export type AgentEngineAssignment = z.infer<typeof AgentEngineAssignmentSchema>;
 

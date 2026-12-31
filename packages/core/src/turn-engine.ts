@@ -771,12 +771,22 @@ export class TurnEngine {
       const modeId = SAFE_MODES.has(agent.modePref ?? '') ? agent.modePref! : project.policy.permissionMode === 'plan' ? 'plan' : 'default';
 
       const builtinCtxPolicy = this.externalTurnExecutor?.getSessionAndContext(conversation.id, agent.id, DEFAULT_KIMI_CONNECTION_ID) ?? null;
-      const isFreshAfterSwitch = Boolean(builtinCtxPolicy && !builtinCtxPolicy.includeHistory && builtinCtxPolicy.contextSinceIso);
+      const currentGen = builtinCtxPolicy?.contextGeneration ?? 0;
+      const isFreshAfterSwitch = Boolean(builtinCtxPolicy && !builtinCtxPolicy.includeHistory && currentGen > 0);
       const storedEngineSess = this.store.getEngineSession(conversation.id, agent.id);
-      const storedUpdatedAt = storedEngineSess?.updated_at ? String(storedEngineSess.updated_at) : null;
+      const storedSessionMeta = this.externalTurnExecutor?.getBuiltinSessionGeneration?.(conversation.id, agent.id) ?? null;
+      // Validate session resume purely by explicit connectionId + contextGeneration (never updated_at, which status/state updates mutate).
       const canResumeStoredSession = Boolean(
         storedEngineSess?.external_session_id &&
-        (!isFreshAfterSwitch || (storedUpdatedAt && storedUpdatedAt >= builtinCtxPolicy!.contextSinceIso!)),
+        (
+          !isFreshAfterSwitch ||
+          (
+            storedSessionMeta &&
+            storedSessionMeta.connectionId === DEFAULT_KIMI_CONNECTION_ID &&
+            storedSessionMeta.generation === currentGen &&
+            storedSessionMeta.externalSessionId === String(storedEngineSess.external_session_id)
+          )
+        ),
       );
 
       try {
@@ -809,6 +819,7 @@ export class TurnEngine {
       }
 
       this.assertSlotCanRun(slot);
+      this.externalTurnExecutor?.recordBuiltinSessionGeneration?.(conversation.id, agent.id, info.externalSessionId, currentGen);
       this.sessionTokens.set(sessionKey, gatewayCfg.revoke);
       this.store.upsertEngineSession({
         id: sessionKey,

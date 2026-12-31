@@ -51,6 +51,7 @@ import { resolveMcpTransportSecrets } from '../mcp-secrets.js';
 export const CONNECTIONS_KV_KEY = 'universalProviders.connections.v1';
 export const ASSIGNMENTS_KV_KEY = 'universalProviders.assignments.v1';
 export const EXTERNAL_SESSIONS_KV_KEY = 'universalProviders.externalSessions.v1';
+export const BUILTIN_SESSION_GEN_KV_KEY = 'universalProviders.builtinSessionGen.v1';
 
 export interface StoredProviderConnection {
   id: string;
@@ -629,7 +630,15 @@ export class UniversalProviderManager {
     let changed = false;
     for (const [agentId, a] of Object.entries(map)) {
       if (a.connectionId === connectionId) {
-        map[agentId] = { agentId, connectionId: replacement, model: null, contextMode: 'fresh', contextApprovedForConnectionId: replacement, contextSinceIso: nowIso() };
+        map[agentId] = {
+          agentId,
+          connectionId: replacement,
+          model: null,
+          contextMode: 'fresh',
+          contextApprovedForConnectionId: replacement,
+          contextSinceIso: nowIso(),
+          contextGeneration: (a.contextGeneration ?? 0) + 1,
+        };
         changed = true;
       }
     }
@@ -1182,9 +1191,10 @@ export class UniversalProviderManager {
         contextMode: raw.contextMode === 'with-history' ? 'with-history' : 'fresh',
         contextApprovedForConnectionId: raw.contextApprovedForConnectionId ?? (connectionId === DEFAULT_KIMI_CONNECTION_ID ? connectionId : null),
         contextSinceIso: raw.contextSinceIso ?? null,
+        contextGeneration: typeof raw.contextGeneration === 'number' && Number.isFinite(raw.contextGeneration) && raw.contextGeneration >= 0 ? Math.floor(raw.contextGeneration) : 0,
       };
     }
-    return { agentId, connectionId: DEFAULT_KIMI_CONNECTION_ID, model: null, contextMode: 'fresh', contextApprovedForConnectionId: DEFAULT_KIMI_CONNECTION_ID, contextSinceIso: null };
+    return { agentId, connectionId: DEFAULT_KIMI_CONNECTION_ID, model: null, contextMode: 'fresh', contextApprovedForConnectionId: DEFAULT_KIMI_CONNECTION_ID, contextSinceIso: null, contextGeneration: 0 };
   }
 
   getAgentAssignment(agentId: string): AgentEngineAssignment {
@@ -1224,9 +1234,10 @@ export class UniversalProviderManager {
       contextMode: changingConnection ? (opts?.contextMode === 'with-history' ? 'with-history' : 'fresh') : prev.contextMode,
       contextApprovedForConnectionId: changingConnection ? connectionId : (prev.contextApprovedForConnectionId || connectionId),
       contextSinceIso: changingConnection ? nowIso() : (prev.contextSinceIso ?? null),
+      contextGeneration: changingConnection ? (prev.contextGeneration ?? 0) + 1 : (prev.contextGeneration ?? 0),
     };
-    // Always preserve contextSinceIso when switching back to built-in Kimi so the context-transfer boundary is never lost.
-    if (connectionId === DEFAULT_KIMI_CONNECTION_ID && !cleanModel && next.contextMode === 'fresh' && !next.contextSinceIso) delete map[agentId];
+    // Always preserve contextSinceIso/contextGeneration when switching back to built-in Kimi so the context-transfer boundary is never lost.
+    if (connectionId === DEFAULT_KIMI_CONNECTION_ID && !cleanModel && next.contextMode === 'fresh' && !next.contextSinceIso && !next.contextGeneration) delete map[agentId];
     else map[agentId] = next;
     this.writeAssignmentsMap(map);
 
@@ -1248,12 +1259,24 @@ export class UniversalProviderManager {
     return out;
   }
 
-  getContextPolicyForAgent(conversationId: string, agentId: string, connectionId: string): { includeHistory: boolean; externalSessionId: string | null; contextSinceIso: string | null } {
+  getContextPolicyForAgent(conversationId: string, agentId: string, connectionId: string): { includeHistory: boolean; externalSessionId: string | null; contextSinceIso: string | null; contextGeneration: number } {
     const a = this.getAgentAssignment(agentId);
     const includeHistory = a.connectionId === connectionId && a.contextApprovedForConnectionId === connectionId && a.contextMode === 'with-history';
     const map = this.store.getKv<Record<string, string>>(EXTERNAL_SESSIONS_KV_KEY, {}) || {};
     const externalSessionId = map[`${conversationId}:${agentId}:${connectionId}`] || null;
-    return { includeHistory, externalSessionId, contextSinceIso: a.contextSinceIso ?? null };
+    return { includeHistory, externalSessionId, contextSinceIso: a.contextSinceIso ?? null, contextGeneration: a.contextGeneration ?? 0 };
+  }
+
+  getBuiltinSessionGeneration(conversationId: string, agentId: string): { externalSessionId: string; generation: number; connectionId: string } | null {
+    const map = this.store.getKv<Record<string, { externalSessionId: string; generation: number; connectionId: string }>>(BUILTIN_SESSION_GEN_KV_KEY, {}) || {};
+    return map[`${conversationId}:${agentId}`] || null;
+  }
+
+  recordBuiltinSessionGeneration(conversationId: string, agentId: string, externalSessionId: string | null | undefined, generation: number): void {
+    if (!externalSessionId) return;
+    const map = this.store.getKv<Record<string, { externalSessionId: string; generation: number; connectionId: string }>>(BUILTIN_SESSION_GEN_KV_KEY, {}) || {};
+    map[`${conversationId}:${agentId}`] = { externalSessionId, generation, connectionId: DEFAULT_KIMI_CONNECTION_ID };
+    this.store.setKv(BUILTIN_SESSION_GEN_KV_KEY, map);
   }
 
   saveExternalSessionId(conversationId: string, agentId: string, connectionId: string, sessionId: string | null | undefined): void {
@@ -1267,6 +1290,15 @@ export class UniversalProviderManager {
     const map = this.store.getKv<Record<string, string>>(EXTERNAL_SESSIONS_KV_KEY, {}) || {};
     for (const k of Object.keys(map)) if (k.includes(`:${agentId}:`)) delete map[k];
     this.store.setKv(EXTERNAL_SESSIONS_KV_KEY, map);
+    const bmap = this.store.getKv<Record<string, { externalSessionId: string; generation: number; connectionId: string }>>(BUILTIN_SESSION_GEN_KV_KEY, {}) || {};
+    let bChanged = false;
+    for (const k of Object.keys(bmap)) {
+      if (k.endsWith(`:${agentId}`)) {
+        delete bmap[k];
+        bChanged = true;
+      }
+    }
+    if (bChanged) this.store.setKv(BUILTIN_SESSION_GEN_KV_KEY, bmap);
   }
 
   private clearAllExternalSessionsForConnection(connectionId: string): void {

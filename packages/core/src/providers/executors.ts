@@ -56,7 +56,9 @@ export interface ExternalTurnExecutor {
   getConnectionIdForAgent(agentId: string): string | null;
   getProviderLabelForAgent?(agentId: string): string | null;
   getModelForAgent(agentId: string): string | null;
-  getSessionAndContext(conversationId: string, agentId: string, connectionId: string): { includeHistory: boolean; externalSessionId: string | null; contextSinceIso: string | null };
+  getSessionAndContext(conversationId: string, agentId: string, connectionId: string): { includeHistory: boolean; externalSessionId: string | null; contextSinceIso: string | null; contextGeneration: number };
+  getBuiltinSessionGeneration?(conversationId: string, agentId: string): { externalSessionId: string; generation: number; connectionId: string } | null;
+  recordBuiltinSessionGeneration?(conversationId: string, agentId: string, externalSessionId: string | null | undefined, generation: number): void;
   recordExternalSession(conversationId: string, agentId: string, connectionId: string, sessionId: string | null | undefined): void;
   allowChatSandboxWithoutWorkspace(agentId: string): boolean;
   execute(sessionKey: string, input: ExternalTurnInput): Promise<ExternalTurnResult>;
@@ -166,8 +168,16 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
     return this.manager.getAgentAssignment(agentId).model;
   }
 
-  getSessionAndContext(conversationId: string, agentId: string, connectionId: string): { includeHistory: boolean; externalSessionId: string | null; contextSinceIso: string | null } {
+  getSessionAndContext(conversationId: string, agentId: string, connectionId: string): { includeHistory: boolean; externalSessionId: string | null; contextSinceIso: string | null; contextGeneration: number } {
     return this.manager.getContextPolicyForAgent(conversationId, agentId, connectionId);
+  }
+
+  getBuiltinSessionGeneration(conversationId: string, agentId: string): { externalSessionId: string; generation: number; connectionId: string } | null {
+    return this.manager.getBuiltinSessionGeneration(conversationId, agentId);
+  }
+
+  recordBuiltinSessionGeneration(conversationId: string, agentId: string, externalSessionId: string | null | undefined, generation: number): void {
+    this.manager.recordBuiltinSessionGeneration(conversationId, agentId, externalSessionId, generation);
   }
 
   recordExternalSession(conversationId: string, agentId: string, connectionId: string, sessionId: string | null | undefined): void {
