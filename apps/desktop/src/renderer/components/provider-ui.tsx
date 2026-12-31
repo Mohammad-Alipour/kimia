@@ -21,13 +21,6 @@ export function resolveBrandKey(raw?: string | null): string {
 
 export function ProviderIcon({ brandKey, size = 32, iconSize }: { brandKey?: string | null; size?: number; iconSize?: number }): React.ReactElement {
   const key = resolveBrandKey(brandKey);
-  if (key === 'gapcode') {
-    return (
-      <span className="prov-icon" style={{ width: size, height: size, borderRadius: Math.max(7, Math.round(size * 0.27)), overflow: 'hidden' }} aria-hidden="true">
-        <img src="./providers/gapgpt-icon-v3.png" alt="" width={Math.round(size * 0.82)} height={Math.round(size * 0.82)} style={{ borderRadius: Math.max(4, Math.round(size * 0.18)), objectFit: 'contain', display: 'block' }} />
-      </span>
-    );
-  }
   const spec = PROVIDER_BRAND_ICONS[key] || PROVIDER_BRAND_ICONS.custom!;
   const inner = iconSize ?? Math.round(size * 0.56);
   return (

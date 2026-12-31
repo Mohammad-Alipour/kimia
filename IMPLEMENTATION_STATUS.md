@@ -14,7 +14,7 @@
     - `npm test -- --run`: **31 files / 176 tests PASS** (includes `test/unit/gapcode-and-hardening.test.ts` 9/9).
     - `KIMI_BOT_NO_LIVE_PROVIDER=1 npm run test:e2e`: **PASS=50 FAIL=0**, zero renderer page errors, zero new `kb-pty` orphans.
     - `npm run dist:both` + `npm run verify:dist:arm64` + `npm run verify:dist:x64` + `bash scripts/verify-dmg.sh arm64`: **PASS** (`arm64` + `x86_64` DMG & ZIP, universal helpers, `codesign --deep --strict` valid, `ai.kimibot.desktop`, isolated launch `SQLite integrity_check: ok`).
-    - SHA-256: `Kimia-0.5.0-arm64.dmg` = `c0163b30761804e70e3389c61e70a159fa2d297cdf855ccf34acbc06390da782`, `Kimia-0.5.0-x64.dmg` = `21244c9ec550064e18ddd1376dd4c74893cf9a8f4f9ce4bb18eef647f1227e01`, `Kimia-0.5.0-arm64.zip` = `40c5c68e1bcc8697849508dcf55135153ef3feb6f72a724bff41f8e66da4c5b3`, `Kimia-0.5.0-x64.zip` = `fef151434e01a18e3b0d6489f66d480ad3268a81d29d4518d04fa11dcf946197`.
+    - SHA-256: `Kimia-0.5.0-arm64.dmg` = `88dc6fe3e0fe117ca0fcb03e97551ff6fea5c986bbaf1922c42f30b1df6ec7c9`, `Kimia-0.5.0-x64.dmg` = `972dfdd3e1a3687e3ebaabccaef3467070dec9db9a12b9d368bb8fe4900bad53`, `Kimia-0.5.0-arm64.zip` = `a9cada1b1a34ef50e1c8065158c0f78b86ce4749becd254958943b130f8ce6c9`, `Kimia-0.5.0-x64.zip` = `27bdfc5b505f8af1caaff54ebb5261b0728a6893fca865a02cd0c87a5ce832fc`.
     - Stable `/Users/mohammadalipour/Applications/Kimia.app` (`0.4.0`) verified untouched (`codesign` valid); updated Preview installed at `/Users/mohammadalipour/Applications/Kimia-0.5-Preview.app` (`0.5.0`, `codesign` valid).
     - **Not executed (safety/owner gates):** no paid external API prompts sent, Antigravity never executed, PR #19 NOT merged, no tag, no release.
 
