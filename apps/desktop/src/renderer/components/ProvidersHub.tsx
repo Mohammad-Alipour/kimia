@@ -1,137 +1,95 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Monitor, TerminalSquare, Cpu, RefreshCw, Search, KeyRound, Trash2, Pencil, Plug, Eye, EyeOff, Download, CheckCircle2, AlertTriangle, ExternalLink,
-} from 'lucide-react';
-import {
-  DEFAULT_KIMI_CONNECTION_ID,
-  MCP_SECRET_MASK,
-  providerConnectionStateLabel,
-  type Agent,
-  type ConnectionMethodOption,
-  type DetectedTool,
-  type ProviderCatalogEntry,
-  type ProviderConnectionPublic,
-  type ProviderConnectionState,
-  type ProviderGroup,
-  type ProviderMethod,
-  type ProviderModelInfo,
-} from '@kimi-bot/protocol';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, Eye, EyeOff, Loader2, Plus, RefreshCw, Search, Server } from 'lucide-react';
+import { type ConnectionMethodOption, type DetectedTool, type ProviderCatalogEntry, type ProviderConnectionPublic } from '@kimi-bot/protocol';
 import { api } from '../api.js';
 import { useApp } from '../store.js';
-import { Badge, ConfirmModal, Modal } from './common.js';
+import { Modal } from './common.js';
+import { ProviderIcon, ProviderStatusLabel, SegmentedControl } from './provider-ui.js';
+import { ConnectProviderDialog } from './ConnectProviderDialog.js';
+import { ManageProviderModal } from './ManageProviderModal.js';
 
-function CardGroup({ title, subtitle, footer, children }: { title?: string; subtitle?: string; footer?: React.ReactNode; children: React.ReactNode }): React.ReactElement {
-  return (
-    <div className="kb-set-group">
-      {title && <div className="kb-set-group-title">{title}</div>}
-      {subtitle && <div className="kb-set-group-foot" style={{ marginBottom: 8, marginTop: -2 }}>{subtitle}</div>}
-      <div className="kb-set-card">{children}</div>
-      {footer && <div className="kb-set-group-foot">{footer}</div>}
-    </div>
-  );
+export { AgentEngineSelector } from './AgentProviderSelector.js';
+
+interface ConnectTarget {
+  entry: ProviderCatalogEntry;
+  optionId?: string;
+  baseUrl?: string;
+  binaryPath?: string;
 }
 
-export function ProviderStateBadge({ state }: { state: ProviderConnectionState }): React.ReactElement {
-  return (
-    <span className={`kb-prov-state kb-prov-state-${state}`} data-testid={`prov-state-${state}`}>
-      {providerConnectionStateLabel(state)}
-    </span>
-  );
-}
-
-const BRAND_COLORS: Record<string, { bg: string; fg: string; letter: string }> = {
-  openai: { bg: '#10a37f22', fg: '#10a37f', letter: 'O' },
-  anthropic: { bg: '#d977571f', fg: '#e08a68', letter: 'A' },
-  kimi: { bg: '#3b82f622', fg: '#60a5fa', letter: 'K' },
-  gemini: { bg: '#4f8cff22', fg: '#6ea8ff', letter: 'G' },
-  antigravity: { bg: '#7c5cff22', fg: '#a48cff', letter: 'AG' },
-  cursor: { bg: '#ffffff1c', fg: '#e5e7eb', letter: 'C' },
-  opencode: { bg: '#34d39922', fg: '#34d399', letter: 'OC' },
-  openrouter: { bg: '#8b5cf622', fg: '#a78bfa', letter: 'OR' },
-  deepseek: { bg: '#2563eb22', fg: '#60a5fa', letter: 'DS' },
-  moonshot: { bg: '#6366f122', fg: '#818cf8', letter: 'M' },
-  groq: { bg: '#f9731622', fg: '#fb923c', letter: 'G' },
-  mistral: { bg: '#f59e0b22', fg: '#fbbf24', letter: 'M' },
-  ollama: { bg: '#e5e7eb1c', fg: '#e5e7eb', letter: 'OL' },
-  'lm-studio': { bg: '#06b6d422', fg: '#22d3ee', letter: 'LM' },
-  custom: { bg: '#9ca3af22', fg: '#d1d5db', letter: 'API' },
-};
-
-export function ProviderBrandIcon({ brandKey, size = 34 }: { brandKey: string; size?: number }): React.ReactElement {
-  const spec = BRAND_COLORS[brandKey] || BRAND_COLORS.custom;
-  return (
-    <span
-      className="kb-prov-brand-icon"
-      style={{ width: size, height: size, borderRadius: Math.round(size * 0.28), background: spec.bg, color: spec.fg, borderColor: spec.fg }}
-      aria-hidden="true"
-    >
-      <span style={{ fontSize: Math.max(10, Math.round(size * (spec.letter.length > 1 ? 0.34 : 0.46))) }}>{spec.letter}</span>
-    </span>
-  );
-}
-
-function kindIcon(kind: DetectedTool['kind']): React.ReactElement {
-  if (kind === 'desktop') return <Monitor size={17} />;
-  if (kind === 'cli') return <TerminalSquare size={17} />;
-  return <Cpu size={17} />;
-}
-
-function kindLabel(kind: DetectedTool['kind']): string {
-  if (kind === 'desktop') return 'Desktop app';
-  if (kind === 'cli') return 'CLI';
-  return 'Local server';
-}
-
-function groupLabel(g: ProviderGroup): string {
-  const map: Record<ProviderGroup, string> = {
-    platforms: 'AI Platforms & Agents',
-    api: 'API Providers',
-    local: 'Local Models',
-    custom: 'Custom Endpoints',
-  };
-  return map[g];
-}
-
-interface SetupTarget {
+function groupDetected(detected: DetectedTool[], catalog: ProviderCatalogEntry[]): Array<{
   providerId: string;
-  initialMethod?: ProviderMethod;
-  initialBaseUrl?: string;
-  initialBinaryPath?: string;
-  initialModel?: string;
+  entry?: ProviderCatalogEntry;
+  tools: DetectedTool[];
+  labels: string[];
+}> {
+  const out: Array<{ providerId: string; entry?: ProviderCatalogEntry; tools: DetectedTool[]; labels: string[] }> = [];
+  const map = new Map<string, DetectedTool[]>();
+  for (const t of detected) {
+    if (!t.installed) continue;
+    const arr = map.get(t.providerId) || [];
+    arr.push(t);
+    map.set(t.providerId, arr);
+  }
+  for (const [providerId, tools] of map.entries()) {
+    const entry = catalog.find((c) => c.id === providerId);
+    const labels: string[] = [];
+    for (const t of tools) {
+      const short = t.shortLabel || t.name.replace(/\s*(CLI|local server)$/i, '').trim();
+      if (short && !labels.includes(short)) labels.push(short);
+    }
+    out.push({ providerId, entry, tools, labels });
+  }
+  out.sort((a, b) => (a.entry?.name || a.providerId).localeCompare(b.entry?.name || b.providerId));
+  return out;
+}
+
+function findDetectedVersion(c: ProviderConnectionPublic, detected: DetectedTool[]): string | null {
+  if (!c.binaryPath) return null;
+  const match = detected.find((d) => d.path === c.binaryPath || (d.path && d.path.endsWith(`/${c.binaryPath!.split('/').pop()}`)));
+  return match?.version || null;
 }
 
 export function UniversalProvidersPanel(): React.ReactElement {
-  const { showToast, startProviderLoginFlow, refreshEngine } = useApp();
+  const { showToast } = useApp();
   const [connections, setConnections] = useState<ProviderConnectionPublic[]>([]);
   const [catalog, setCatalog] = useState<ProviderCatalogEntry[]>([]);
   const [detected, setDetected] = useState<DetectedTool[]>([]);
   const [scanning, setScanning] = useState(false);
-  const [lastScanAt, setLastScanAt] = useState<string | null>(null);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [setupTarget, setSetupTarget] = useState<SetupTarget | null>(null);
-  const [editing, setEditing] = useState<ProviderConnectionPublic | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<ProviderConnectionPublic | null>(null);
-  const [filterGroup, setFilterGroup] = useState<'all' | ProviderGroup>('all');
-  const [freeOpen, setFreeOpen] = useState(false);
-  const [freeModels, setFreeModels] = useState<ProviderModelInfo[]>([]);
-  const [freeNote, setFreeNote] = useState('');
-  const [loadingFree, setLoadingFree] = useState(false);
+  const [search, setSearch] = useState('');
+  const [groupFilter, setGroupFilter] = useState<'all' | 'platforms' | 'api' | 'local'>('all');
+  const [connectTarget, setConnectTarget] = useState<ConnectTarget | null>(null);
+  const [manageId, setManageId] = useState<string | null>(null);
+  const [addPickerOpen, setAddPickerOpen] = useState(false);
+  const [addSearch, setAddSearch] = useState('');
+
+  // Custom provider form
+  const [cName, setCName] = useState('');
+  const [cBaseUrl, setCBaseUrl] = useState('');
+  const [cAuth, setCAuth] = useState<'key' | 'none'>('key');
+  const [cKey, setCKey] = useState('');
+  const [cShowKey, setCShowKey] = useState(false);
+  const [cModel, setCModel] = useState('');
+  const [cModelsText, setCModelsText] = useState('');
+  const [cExecMode, setCExecMode] = useState<'agent' | 'chat-only'>('agent');
+  const [cAdvOpen, setCAdvOpen] = useState(false);
+  const [cBusy, setCBusy] = useState(false);
+  const [cResult, setCResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const customDraftRef = useRef<string | null>(null);
 
   const refreshConnections = useCallback(async () => {
-    const list = await api('providersListConnections');
-    setConnections(list as ProviderConnectionPublic[]);
-    await refreshEngine().catch(() => undefined);
-  }, [refreshEngine]);
+    const list = (await api('providersListConnections')) as ProviderConnectionPublic[];
+    setConnections(list);
+  }, []);
 
   const runScan = useCallback(async (quiet = false) => {
-    if (!quiet) setScanning(true);
-    else setScanning(true);
+    setScanning(true);
     try {
-      const res = await api('providersScanLocal', { force: true });
-      setDetected(res as DetectedTool[]);
-      setLastScanAt(new Date().toISOString());
-    } catch (err) {
-      showToast(`Local AI scan failed: ${(err as Error).message}`);
+      const res = (await api('providersScanLocal', { force: true })) as DetectedTool[];
+      setDetected(res);
+      if (!quiet) showToast('Finished scanning this Mac for AI apps, CLIs and local servers.');
+    } catch (e) {
+      showToast(`Scan failed: ${(e as Error).message}`);
     } finally {
       setScanning(false);
     }
@@ -141,373 +99,396 @@ export function UniversalProvidersPanel(): React.ReactElement {
     void api('providersCatalog').then((c) => setCatalog(c as ProviderCatalogEntry[])).catch(() => undefined);
     void refreshConnections().catch(() => undefined);
     void runScan(true);
-    const onRefresh = () => { void refreshConnections(); void refreshEngine(); };
+    const onRefresh = () => { void refreshConnections().catch(() => undefined); };
     window.addEventListener('kb:providers-refresh', onRefresh);
     const unsub = window.kimiBot.onStream((ev) => {
       if (ev.kind === 'run_event') {
         const d = ev.data as { type?: string };
-        if (d?.type === 'providers_changed') void refreshConnections();
+        if (d?.type === 'providers_changed') void refreshConnections().catch(() => undefined);
       }
     });
     return () => {
       window.removeEventListener('kb:providers-refresh', onRefresh);
       unsub();
     };
-  }, [refreshConnections, refreshEngine, runScan]);
+  }, [refreshConnections, runScan]);
 
-  const catalogById = useMemo(() => {
+  const entryById = useMemo(() => {
     const m = new Map<string, ProviderCatalogEntry>();
-    for (const c of catalog) m.set(c.id, c);
+    for (const e of catalog) m.set(e.id, e);
     return m;
   }, [catalog]);
 
-  const filteredCatalog = useMemo(() => {
-    const sorted = [...catalog].sort((a, b) => {
-      const order: ProviderGroup[] = ['platforms', 'api', 'local', 'custom'];
-      return order.indexOf(a.group) - order.indexOf(b.group);
-    });
-    return filterGroup === 'all' ? sorted : sorted.filter((c) => c.group === filterGroup);
-  }, [catalog, filterGroup]);
+  const detectedGroups = useMemo(() => groupDetected(detected, catalog), [detected, catalog]);
 
-  const openConnectForDetected = (tool: DetectedTool) => {
-    const entry = catalogById.get(tool.providerId);
-    if (!entry) {
-      showToast('No catalog entry for this detected item');
+  const connectedSorted = useMemo(() => {
+    const rank = (c: ProviderConnectionPublic) => (c.status === 'ready' || c.status === 'connected' ? 0 : 1);
+    return [...connections].sort((a, b) => rank(a) - rank(b));
+  }, [connections]);
+
+  const exploreItems = useMemo(() => {
+    return catalog
+      .filter((e) => e.id !== 'custom')
+      .filter((e) => {
+        if (groupFilter === 'platforms') return e.group === 'platforms';
+        if (groupFilter === 'api') return e.group === 'api';
+        if (groupFilter === 'local') return e.group === 'local';
+        return true;
+      })
+      .filter((e) => !search.trim() || `${e.name} ${e.shortDescription} ${e.summary}`.toLowerCase().includes(search.trim().toLowerCase()));
+  }, [catalog, groupFilter, search]);
+
+  const openDetected = (pid: string) => {
+    const g = detectedGroups.find((x) => x.providerId === pid);
+    const entry = entryById.get(pid);
+    if (!entry || !g) return;
+    const readyConn = connections.find((c) => c.providerId === pid && ['ready', 'connected'].includes(c.status));
+    if (readyConn) {
+      setManageId(readyConn.id);
       return;
     }
-    let method = tool.suggestedMethods[0] || entry.methods[0].method;
-    if (tool.status === 'auth_required') {
-      const oauthMethod = entry.methods.find((m) => m.method === 'oauth-cli');
-      if (oauthMethod) method = oauthMethod.method;
-    }
-    const opt = entry.methods.find((m) => m.method === method) || entry.methods[0];
-    setSetupTarget({
-      providerId: entry.id,
-      initialMethod: opt.method,
-      initialBaseUrl: tool.kind === 'local-server' && tool.path ? tool.path : undefined,
-      initialBinaryPath: tool.kind === 'cli' && (opt.transportKind === 'cli' || opt.transportKind === 'acp') ? tool.path || undefined : undefined,
+    const preferredOptId = g.tools.flatMap((t) => t.suggestedOptionIds || [])[0];
+    const localTool = g.tools.find((t) => t.kind === 'local-server');
+    const cliTool = g.tools.find((t) => t.kind === 'cli');
+    const opt: ConnectionMethodOption | undefined = entry.methods.find((m) => m.id === preferredOptId);
+    setConnectTarget({
+      entry,
+      optionId: opt?.id,
+      baseUrl: localTool?.path || undefined,
+      binaryPath: cliTool && opt && (opt.transportKind === 'cli' || opt.transportKind === 'acp') ? (cliTool.path || undefined) : undefined,
     });
   };
 
-  const runConnectionAction = async (key: string, fn: () => Promise<unknown>) => {
-    setBusyKey(key);
-    try { await fn(); } catch (err) { showToast((err as Error).message); } finally { setBusyKey(null); }
-  };
-
-  const handleTest = (c: ProviderConnectionPublic) => {
-    void runConnectionAction(`test:${c.id}`, async () => {
-      const res = await api('providersTestConnection', { connectionId: c.id }) as ProviderConnectionPublic;
-      await refreshConnections();
-      showToast(`${res.label}: ${providerConnectionStateLabel(res.status)} — ${res.statusDetail}`);
-    });
-  };
-
-  const handleFetchModels = (c: ProviderConnectionPublic) => {
-    void runConnectionAction(`models:${c.id}`, async () => {
-      const res = await api('providersFetchModels', { connectionId: c.id }) as { models: ProviderModelInfo[]; note: string };
-      await refreshConnections();
-      showToast(`Loaded ${res.models.length} models. ${res.note}`);
-    });
-  };
-
-  const handleSignIn = (c: ProviderConnectionPublic) => {
-    void runConnectionAction(`login:${c.id}`, async () => {
-      if (c.transportKind === 'acp') {
-        // Try CLI terminal login if this ACP provider offers an official terminal login command (OpenCode, Antigravity).
-        const opt = catalogById.get(c.providerId)?.methods.find((m) => m.method === c.method);
-        if (opt?.loginCommand?.length) {
-          const r = await api('providersStartLogin', { connectionId: c.id }) as { flow: { connectionId: string; label: string; instructions: string } };
-          startProviderLoginFlow(r.flow);
-          return;
-        }
-        showToast(`Starting ACP authentication flow for ${c.label}. Complete sign-in in your browser if opened.`);
-        const r = await api('providersAcpAuthenticate', { connectionId: c.id }) as { ok: boolean; detail: string };
-        await refreshConnections();
-        showToast(r.detail);
-        return;
+  const saveCustom = async (closeAfter: boolean): Promise<ProviderConnectionPublic> => {
+    setCBusy(true);
+    setCResult(null);
+    try {
+      const payload = {
+        providerId: 'custom',
+        methodOptionId: 'custom-openai-endpoint',
+        label: cName.trim() || 'Custom provider',
+        baseUrl: cBaseUrl.trim(),
+        apiKey: cAuth === 'key' ? (cKey.trim() || undefined) : '',
+        defaultModel: cModel.trim() || undefined,
+        customModelsText: cModelsText.trim() || undefined,
+        executionMode: cExecMode,
+        accountLabel: cAuth === 'key' ? 'Custom API key' : 'Custom endpoint',
+      };
+      let conn: ProviderConnectionPublic;
+      if (customDraftRef.current) {
+        const { providerId: _p, methodOptionId: _mo, ...patch } = payload;
+        void _p; void _mo;
+        const cleanPatch: Record<string, unknown> = { ...patch };
+        if (cleanPatch.apiKey === undefined) delete cleanPatch.apiKey;
+        conn = (await api('providersUpdateConnection', { connectionId: customDraftRef.current, patch: cleanPatch })) as ProviderConnectionPublic;
+      } else {
+        conn = (await api('providersCreateConnection', payload)) as ProviderConnectionPublic;
+        customDraftRef.current = conn.id;
       }
-      const r = await api('providersStartLogin', { connectionId: c.id }) as { flow: { connectionId: string; label: string; instructions: string } };
-      startProviderLoginFlow(r.flow);
-    });
-  };
-
-  const handleQuickLocal = (providerId: 'ollama' | 'lm-studio') => {
-    void runConnectionAction(`quick:${providerId}`, async () => {
-      const conn = await api('providersCreateConnection', { providerId, method: 'local-endpoint' }) as ProviderConnectionPublic;
       await refreshConnections();
-      await runScan(true);
-      showToast(`${conn.label}: ${providerConnectionStateLabel(conn.status)} — ${conn.statusDetail}`);
-    });
+      const ok = conn.status === 'ready' || conn.status === 'connected';
+      setCResult({ ok, text: `${conn.status === 'ready' || conn.status === 'connected' ? 'Connection verified' : 'Connection needs attention'}: ${conn.statusDetail}` });
+      if (ok) {
+        customDraftRef.current = null;
+        setCName(''); setCBaseUrl(''); setCKey(''); setCModel(''); setCModelsText('');
+        setCResult({ ok: true, text: `Connection verified: ${conn.label} is now in Connected providers above.` });
+        showToast(`${conn.label} added to Connected providers.`);
+      } else if (closeAfter) {
+        setCResult({ ok: false, text: `Connection is not ready yet: ${conn.statusDetail}` });
+      }
+      return conn;
+    } catch (e) {
+      setCResult({ ok: false, text: (e as Error).message });
+      throw e;
+    } finally {
+      setCBusy(false);
+    }
   };
 
-  const handleBrowseFree = () => {
-    setLoadingFree(true);
-    setFreeOpen(true);
-    void api('providersOpenRouterFreeModels')
-      .then((r) => {
-        const res = r as { models: ProviderModelInfo[]; note: string };
-        setFreeModels(res.models);
-        setFreeNote(res.note);
-      })
-      .catch((err) => {
-        setFreeModels([]);
-        setFreeNote(`Could not fetch live OpenRouter catalog right now: ${(err as Error).message}`);
-      })
-      .finally(() => setLoadingFree(false));
+  const discardCustomDraft = () => {
+    if (customDraftRef.current) {
+      void api('providersDeleteConnection', { connectionId: customDraftRef.current, confirmed: true }).then(() => refreshConnections()).catch(() => undefined);
+      customDraftRef.current = null;
+    }
+    setCResult(null);
   };
 
-  const methodShortLabel = (c: ProviderConnectionPublic): string => {
-    const entry = catalogById.get(c.providerId);
-    return entry?.methods.find((m) => m.method === c.method)?.label || c.method;
-  };
+  const manageConn = manageId ? (connections.find((c) => c.id === manageId) || null) : null;
 
   return (
-    <div className="kb-providers-hub" data-testid="universal-providers-hub">
-      <CardGroup
-        title="Detected on this Mac"
-        subtitle="Automatic read-only discovery of desktop apps (Info.plist metadata only), CLI tools and local model servers. Detection of an app never extracts its tokens or personal files and does not mean it is authenticated."
-      >
-        <div className="kb-set-row-block">
-          <div className="row space-between row-wrap">
-            <div className="small muted">
-              {scanning ? 'Scanning installed AI tools…' : lastScanAt ? `${detected.length} item(s) found · scanned ${new Date(lastScanAt).toLocaleTimeString()}` : `${detected.length} item(s) found`}
-            </div>
-            <button className="btn btn-sm" onClick={() => void runScan(false)} disabled={scanning} data-testid="scan-local-ai-btn">
-              <RefreshCw size={12} className={scanning ? 'spin' : undefined} /> {scanning ? 'Scanning…' : 'Scan again'}
-            </button>
-          </div>
-          <div className="kb-detected-list mt-8" data-testid="detected-tools-list">
-            {detected.length === 0 && !scanning && (
-              <div className="small muted kb-prov-empty" data-testid="detected-empty-state">No supported AI apps, CLIs or local servers detected automatically. You can still connect any provider below using an API key or local endpoint.</div>
-            )}
-            {detected.map((t, idx) => (
-              <div key={t.id} className="kb-detected-row" data-testid={`detected-row-${idx}`} data-provider-id={t.providerId} data-kind={t.kind}>
-                <div className="kb-detected-icon">{kindIcon(t.kind)}</div>
-                <div className="kb-prov-row-main">
-                  <div className="kb-prov-row-title">
-                    <b>{t.name}</b>
-                    <span className="kb-prov-kind-tag">{kindLabel(t.kind)}</span>
-                    {t.version && <span className="kb-prov-ver mono" dir="ltr">{t.version}</span>}
-                  </div>
-                  <div className="kb-prov-row-sub small muted" dir="auto">{t.detail}</div>
-                </div>
-                <div className="kb-prov-row-right">
-                  <ProviderStateBadge state={t.status} />
-                  <button className="btn btn-sm btn-soft" onClick={() => openConnectForDetected(t)} data-testid={`detected-connect-${idx}`} data-provider-id={t.providerId}>
-                    <Plug size={12} /> Connect
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+    <div data-testid="section-providers" className="prov-page">
+      <div className="settings-section-head prov-page-head">
+        <div className="col">
+          <h2 className="settings-section-title">Providers</h2>
+          <p className="settings-section-sub" style={{ margin: 0 }}>Connect your AI accounts and local engines.</p>
         </div>
-      </CardGroup>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => { setAddSearch(''); setAddPickerOpen(true); }} data-testid="add-provider-btn">
+          <Plus size={14} /> Add provider
+        </button>
+      </div>
 
-      <CardGroup
-        title="Your Connections & Active Accounts"
-        subtitle="Multiple providers and multiple accounts can stay active at the same time. Assign any of them to individual agents in Agent Profile → Overview or right here."
-      >
-        <div className="kb-connections-list" data-testid="provider-connections-list">
-          {connections.map((c) => {
-            const entry = catalogById.get(c.providerId);
-            const canTerminalLogin = c.method === 'oauth-cli' || (c.transportKind === 'acp' && (entry?.methods.find((m) => m.method === c.method)?.loginCommand.length ?? 0) > 0);
-            const showLoginBtn = !c.isBuiltin && (canTerminalLogin || c.transportKind === 'acp' || c.status === 'auth_required');
+      <section className="prov-section" data-testid="providers-connected-section">
+        <div className="prov-section-head">
+          <h3>Connected</h3>
+        </div>
+        <div className="prov-panel">
+          {connectedSorted.map((c) => {
+            const entry = entryById.get(c.providerId);
+            const title = c.isBuiltin ? 'Kimi Code' : (entry?.name || c.label);
             return (
-              <div key={c.id} className="kb-connection-row" data-testid="provider-connection-row" data-connection-id={c.id}>
-                <div className="row space-between row-wrap">
-                  <div className="row">
-                    <ProviderBrandIcon brandKey={entry?.brandKey || 'custom'} size={30} />
-                    <div>
-                      <div className="kb-prov-row-title"><b>{c.label}</b> {c.isBuiltin && <Badge tone="info">Built-in</Badge>}</div>
-                      <div className="small dim">{methodShortLabel(c)}</div>
-                    </div>
-                  </div>
-                  <ProviderStateBadge state={c.status} />
-                </div>
-                <div className="kb-prov-row-sub small muted mt-4" dir="auto" data-testid="connection-status-detail">{c.statusDetail}</div>
-                <div className="row-wrap mt-8">
-                  <span className="small dim">Models: <span dir="ltr">{c.models.length || 'custom/default'}</span></span>
-                  {!c.isBuiltin && c.models.length > 0 && (
-                    <select
-                      className="select select-sm"
-                      value={c.defaultModel || ''}
-                      onChange={(e) => void runConnectionAction(`model:${c.id}`, async () => { await api('providersUpdateConnection', { connectionId: c.id, patch: { defaultModel: e.target.value || null } }); await refreshConnections(); })}
-                      aria-label={`Default model for ${c.label}`}
-                    >
-                      <option value="">Default model</option>
-                      {c.models.slice(0, 80).map((m) => <option key={m.id} value={m.id}>{m.label || m.id}{m.free === true ? ' ($0 free tier)' : ''}</option>)}
-                      {c.defaultModel && !c.models.some((m) => m.id === c.defaultModel) && <option value={c.defaultModel}>{c.defaultModel}</option>}
-                    </select>
-                  )}
-                </div>
-                <div className="row-wrap mt-8">
-                  <button className="btn btn-sm" disabled={busyKey === `test:${c.id}`} onClick={() => handleTest(c)}>
-                    {busyKey === `test:${c.id}` ? 'Testing…' : 'Test'}
-                  </button>
-                  {!c.isBuiltin && (
-                    <button className="btn btn-sm" disabled={busyKey === `models:${c.id}`} onClick={() => handleFetchModels(c)}>
-                      <Download size={12} /> Fetch models
-                    </button>
-                  )}
-                  {showLoginBtn && (
-                    <button className="btn btn-sm" disabled={busyKey === `login:${c.id}`} onClick={() => handleSignIn(c)}>
-                      <KeyRound size={12} /> {busyKey === `login:${c.id}` ? 'Starting…' : (c.transportKind === 'acp' && !canTerminalLogin ? 'ACP Sign in' : 'Sign in')}
-                    </button>
-                  )}
-                  {!c.isBuiltin && (
-                    <>
-                      <button className="btn btn-sm" onClick={() => setEditing(c)}><Pencil size={12} /> Edit</button>
-                      <button className="btn btn-sm btn-ghost" onClick={() => setDeleteTarget(c)}><Trash2 size={12} /> Remove</button>
-                    </>
-                  )}
-                </div>
-                {!c.isBuiltin && (
-                  <div className="row-wrap mt-8">
-                    <span className="small dim">Assign to agent:</span>
-                    <AgentAssignInline connection={c} onAssigned={() => void refreshConnections()} />
-                  </div>
-                )}
+              <button type="button" key={c.id} className="prov-list-row" onClick={() => setManageId(c.id)} data-testid={`connected-provider-${c.id}`}>
+                <ProviderIcon brandKey={c.isBuiltin ? 'kimi' : (entry?.brandKey || c.providerId)} size={32} />
+                <span className="fill col prov-row-text">
+                  <b className="ellipsis">{title}</b>
+                  <small className="ellipsis">{c.accountLabel}</small>
+                </span>
+                <span className="prov-row-status"><ProviderStatusLabel status={c.status} /></span>
+                <span className="prov-manage-hint">Manage <ChevronRight size={13} /></span>
+              </button>
+            );
+          })}
+          {connectedSorted.length === 0 && <div className="prov-empty-row">No providers connected yet.</div>}
+        </div>
+      </section>
+
+      <section className="prov-section" data-testid="providers-detected-section">
+        <div className="prov-section-head">
+          <h3>Detected on your Mac</h3>
+          <button type="button" className="prov-link-btn" disabled={scanning} onClick={() => void runScan(false)} data-testid="providers-scan-again-btn">
+            <RefreshCw size={12} className={scanning ? 'spin' : ''} /> Scan again
+          </button>
+        </div>
+        <div className="prov-panel">
+          {detectedGroups.length === 0 ? (
+            <div className="prov-empty-row">{scanning ? 'Scanning installed apps, CLIs and local servers…' : 'No additional AI apps or local servers were detected on this Mac.'}</div>
+          ) : detectedGroups.map((g) => {
+            const entry = g.entry;
+            const brandKey = entry?.brandKey || g.providerId;
+            const title = entry?.name || g.providerId;
+            const connected = connections.some((c) => c.providerId === g.providerId && ['ready', 'connected'].includes(c.status));
+            const authReq = g.tools.some((t) => t.status === 'auth_required');
+            const btnLabel = connected ? 'Manage' : authReq ? 'Configure' : 'Connect';
+            return (
+              <div key={g.providerId} className="prov-list-row" data-testid={`detected-group-${g.providerId}`}>
+                <ProviderIcon brandKey={brandKey} size={32} />
+                <span className="fill col prov-row-text">
+                  <b className="ellipsis">{title}</b>
+                  <small className="ellipsis">{g.labels.join(' · ')}</small>
+                </span>
+                <button type="button" className="btn btn-sm prov-row-btn" onClick={() => openDetected(g.providerId)} data-testid={`detected-action-${g.providerId}`}>
+                  {btnLabel}
+                </button>
               </div>
             );
           })}
         </div>
-      </CardGroup>
+      </section>
 
-      <CardGroup
-        title="Free & Local Models"
-        subtitle="Use models running on this Mac without an account, or inspect OpenRouter's live $0-priced catalog. Paid usage and rate-limit conditions are always stated explicitly."
-      >
-        <div className="kb-set-row-block">
-          <div className="row-wrap">
-            <button className="btn btn-sm" disabled={busyKey === 'quick:ollama'} onClick={() => handleQuickLocal('ollama')} data-testid="quick-connect-ollama-btn">
-              <Cpu size={13} /> Connect local Ollama (no account)
-            </button>
-            <button className="btn btn-sm" disabled={busyKey === 'quick:lm-studio'} onClick={() => handleQuickLocal('lm-studio')} data-testid="quick-connect-lmstudio-btn">
-              <Cpu size={13} /> Connect local LM Studio (no account)
-            </button>
-            <button className="btn btn-sm" onClick={handleBrowseFree} data-testid="browse-openrouter-free-btn">
-              <Search size={13} /> OpenRouter live $0 free models
-            </button>
-          </div>
-          <p className="small muted mt-8">
-            Local models run on your Mac hardware (RAM/GPU and model licenses apply). OpenRouter $0 models are real entries priced at $0 in OpenRouter's live catalog, but inference on OpenRouter requires an OpenRouter API key and free-tier rate limits apply.
-          </p>
+      <section className="prov-section" data-testid="providers-explore-section">
+        <div className="prov-section-head">
+          <h3>Explore providers</h3>
         </div>
-      </CardGroup>
-
-      <CardGroup
-        title="Connect a Provider"
-        subtitle="Every entry below uses official APIs, OAuth sign-in or ACP. Nothing here is a demo card or a placeholder."
-      >
-        <div className="kb-set-row-block">
-          <div className="row-wrap kb-prov-filter-pills" data-testid="provider-group-filters">
-            {(['all', 'platforms', 'api', 'local', 'custom'] as const).map((g) => (
-              <button
-                key={g}
-                type="button"
-                className={`btn btn-sm ${filterGroup === g ? 'btn-primary' : 'btn-ghost'}`}
-                onClick={() => setFilterGroup(g)}
-                data-testid={`provider-filter-${g}`}
-              >
-                {g === 'all' ? 'All' : groupLabel(g)}
-              </button>
-            ))}
+        <div className="prov-explore-toolbar">
+          <div className="prov-search-box grow" dir="ltr">
+            <Search size={14} />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search providers…" data-testid="explore-provider-search" />
           </div>
-          <div className="kb-provider-catalog-grid mt-12" data-testid="provider-catalog-grid">
-            {filteredCatalog.map((entry) => {
-              const count = connections.filter((c) => !c.isBuiltin && c.providerId === entry.id).length;
+          <SegmentedControl
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'platforms', label: 'Accounts & agents' },
+              { value: 'api', label: 'API' },
+              { value: 'local', label: 'Local' },
+            ]}
+            value={groupFilter}
+            onChange={(v) => setGroupFilter(v as 'all' | 'platforms' | 'api' | 'local')}
+            testId="explore-filter-seg"
+          />
+        </div>
+        {exploreItems.length === 0 ? (
+          <div className="prov-panel prov-empty-row">No providers match your search.</div>
+        ) : (
+          <div className="prov-explore-grid">
+            {exploreItems.map((entry) => {
+              const isConnected = connections.some((c) => c.providerId === entry.id && ['ready', 'connected'].includes(c.status));
               return (
-                <div key={entry.id} className="kb-provider-catalog-card" data-testid={`catalog-card-${entry.id}`}>
-                  <div className="row space-between">
-                    <ProviderBrandIcon brandKey={entry.brandKey} size={36} />
-                    {count > 0 && <Badge tone="ok">{count} connected</Badge>}
-                  </div>
-                  <div className="kb-provider-catalog-title mt-8">{entry.name}</div>
-                  <div className="kb-provider-catalog-summary small muted">{entry.summary}</div>
-                  <div className="kb-provider-catalog-actions mt-12">
-                    <button className="btn btn-sm btn-primary" onClick={() => setSetupTarget({ providerId: entry.id })} data-testid={`connect-${entry.id}`}>
-                      <Plug size={13} /> Connect
-                    </button>
-                    <button className="btn btn-sm btn-ghost" onClick={() => void api('openExternalUrl', { url: entry.officialDocsUrl })} title="Official documentation">
-                      <ExternalLink size={12} /> Docs
-                    </button>
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  key={entry.id}
+                  className="prov-explore-card"
+                  onClick={() => setConnectTarget({ entry })}
+                  data-testid={`explore-provider-${entry.id}`}
+                >
+                  <ProviderIcon brandKey={entry.brandKey} size={32} />
+                  <span className="fill col prov-row-text">
+                    <b className="ellipsis">{entry.name}</b>
+                    <small>{entry.shortDescription}</small>
+                  </span>
+                  <span className="prov-explore-action">{isConnected ? <CheckMark /> : <ChevronRight size={15} className="prov-chevron" />}</span>
+                </button>
               );
             })}
           </div>
+        )}
+      </section>
+
+      <section className="prov-section" data-testid="providers-custom-section">
+        <div className="prov-section-head">
+          <h3>Custom provider</h3>
         </div>
-      </CardGroup>
-
-      {setupTarget && (
-        <ProviderSetupModal
-          target={setupTarget}
-          catalogEntry={catalogById.get(setupTarget.providerId)}
-          onClose={() => setSetupTarget(null)}
-          onConnected={async (c) => {
-            await refreshConnections();
-            window.dispatchEvent(new CustomEvent('kb:providers-refresh'));
-            showToast(`${c.label}: ${providerConnectionStateLabel(c.status)} — ${c.statusDetail}`);
-          }}
-        />
-      )}
-
-      {editing && (
-        <EditConnectionModal
-          connection={editing}
-          catalogEntry={catalogById.get(editing.providerId)}
-          onClose={() => setEditing(null)}
-          onSaved={async () => {
-            await refreshConnections();
-            setEditing(null);
-            showToast('Connection updated and re-verified.');
-          }}
-        />
-      )}
-
-      {deleteTarget && (
-        <ConfirmModal
-          title={`Remove connection "${deleteTarget.label}"?`}
-          body={<div>Any saved encrypted API key for this connection is removed from Keychain storage. Agents assigned to it will switch back to the built-in Kimi engine.</div>}
-          confirmLabel="Remove connection"
-          danger
-          onCancel={() => setDeleteTarget(null)}
-          onConfirm={() => {
-            void runConnectionAction(`del:${deleteTarget.id}`, async () => {
-              await api('providersDeleteConnection', { connectionId: deleteTarget.id, confirmed: true });
-              setDeleteTarget(null);
-              await refreshConnections();
-              showToast('Connection removed.');
-            });
-          }}
-        />
-      )}
-
-      {freeOpen && (
-        <Modal
-          title="OpenRouter Live $0 Models"
-          onClose={() => setFreeOpen(false)}
-          wide
-          testId="openrouter-free-modal"
-          footer={<button className="btn" onClick={() => setFreeOpen(false)}>Close</button>}
-        >
-          <div className="banner accent mb-8 small" dir="auto">{loadingFree ? 'Fetching live OpenRouter catalog…' : freeNote}</div>
-          <div className="kb-free-models-list">
-            {freeModels.slice(0, 120).map((m) => (
-              <div key={m.id} className="kb-free-model-row">
-                <div className="kb-prov-row-main">
-                  <div className="mono small" dir="ltr">{m.id}</div>
-                  <div className="small dim">{m.pricingNote || 'Listed at $0 on OpenRouter'}</div>
-                </div>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => { setFreeOpen(false); setSetupTarget({ providerId: 'openrouter', initialModel: m.id }); }}
-                  data-testid="use-free-openrouter-model"
-                >
-                  Use with OpenRouter key
-                </button>
+        <div className="prov-panel prov-custom-body">
+          <div className="row" style={{ gap: 12 }}>
+            <label className="prov-field grow">
+              <span className="prov-label">Display Name</span>
+              <input className="input" value={cName} onChange={(e) => setCName(e.target.value)} placeholder="Self-hosted server" data-testid="custom-display-name" />
+            </label>
+            <label className="prov-field grow" style={{ flex: 1.4 }}>
+              <span className="prov-label">Base URL</span>
+              <input className="input mono" dir="ltr" value={cBaseUrl} onChange={(e) => setCBaseUrl(e.target.value)} placeholder="http://127.0.0.1:8000/v1" data-testid="custom-base-url" />
+            </label>
+          </div>
+          <div className="prov-custom-row-2">
+            <div className="prov-field">
+              <span className="prov-label">Authentication</span>
+              <SegmentedControl
+                options={[{ value: 'key', label: 'API key' }, { value: 'none', label: 'None' }]}
+                value={cAuth}
+                onChange={setCAuth}
+                testId="custom-auth-seg"
+              />
+            </div>
+            <label className="prov-field grow">
+              <span className="prov-label">Model</span>
+              <input className="input mono" dir="ltr" value={cModel} onChange={(e) => setCModel(e.target.value)} placeholder="Model ID on this server" data-testid="custom-model" />
+            </label>
+          </div>
+          {cAuth === 'key' && (
+            <label className="prov-field">
+              <span className="prov-label">API key</span>
+              <div className="prov-key-wrap">
+                <input className="input mono grow" dir="ltr" type={cShowKey ? 'text' : 'password'} value={cKey} onChange={(e) => setCKey(e.target.value)} placeholder="Paste API key (leave blank for unauthenticated local server)" autoComplete="off" data-testid="custom-api-key" />
+                <button type="button" className="prov-eye-btn" onClick={() => setCShowKey((v) => !v)} aria-label={cShowKey ? 'Hide key' : 'Show key'}>{cShowKey ? <EyeOff size={15} /> : <Eye size={15} />}</button>
               </div>
-            ))}
+            </label>
+          )}
+          <button type="button" className="prov-adv-toggle" onClick={() => setCAdvOpen((v) => !v)} aria-expanded={cAdvOpen} data-testid="custom-advanced-toggle">
+            <ChevronRight size={13} style={{ transform: cAdvOpen ? 'rotate(90deg)' : 'none' }} />
+            Advanced settings
+          </button>
+          {cAdvOpen && (
+            <div className="prov-adv-body">
+              <label className="prov-field">
+                <span className="prov-label">Additional model IDs (comma separated)</span>
+                <input className="input mono" dir="ltr" value={cModelsText} onChange={(e) => setCModelsText(e.target.value)} placeholder="model-a, model-b" data-testid="custom-models-text" />
+              </label>
+              <div className="prov-field">
+                <span className="prov-label">Execution mode</span>
+                <SegmentedControl
+                  options={[{ value: 'agent', label: 'Agent (tools)' }, { value: 'chat-only', label: 'Chat only' }]}
+                  value={cExecMode}
+                  onChange={setCExecMode}
+                  testId="custom-exec-mode-seg"
+                />
+              </div>
+            </div>
+          )}
+          {cResult && (
+            <div className={`prov-inline-banner ${cResult.ok ? 'ok' : 'err'}`} role="status" data-testid="custom-test-result">
+              <span className="grow">{cResult.text}</span>
+              {!cResult.ok && <button type="button" className="prov-link-btn" onClick={discardCustomDraft}>Discard draft</button>}
+            </div>
+          )}
+          <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={cBusy || !cBaseUrl.trim()}
+              onClick={() => void saveCustom(false).catch(() => undefined)}
+              data-testid="custom-test-btn"
+            >
+              {cBusy ? <Loader2 size={13} className="spin" /> : <Server size={13} />} Test Connection
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={cBusy || !cBaseUrl.trim()}
+              onClick={() => void saveCustom(true).then(() => showToast('Custom provider is ready to assign to agents.')).catch(() => undefined)}
+              data-testid="custom-save-btn"
+            >
+              Add provider
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {connectTarget && (
+        <ConnectProviderDialog
+          entry={connectTarget.entry}
+          initialOptionId={connectTarget.optionId}
+          initialBaseUrl={connectTarget.baseUrl}
+          initialBinaryPath={connectTarget.binaryPath}
+          onClose={() => setConnectTarget(null)}
+          onConnected={async () => {
+            await refreshConnections();
+            void runScan(true);
+          }}
+        />
+      )}
+
+      {manageConn && (
+        <ManageProviderModal
+          initialConnection={manageConn}
+          entry={entryById.get(manageConn.providerId)}
+          detectedVersion={findDetectedVersion(manageConn, detected)}
+          allConnections={connections}
+          onClose={() => setManageId(null)}
+          onChanged={refreshConnections}
+          onAddAnother={(pid) => {
+            setManageId(null);
+            const e = entryById.get(pid);
+            if (e) setConnectTarget({ entry: e });
+          }}
+        />
+      )}
+
+      {addPickerOpen && (
+        <Modal
+          title="Add provider"
+          onClose={() => setAddPickerOpen(false)}
+          testId="add-provider-picker-modal"
+          footer={
+            <button type="button" className="btn btn-sm" onClick={() => { setAddPickerOpen(false); document.querySelector<HTMLInputElement>('[data-testid="custom-base-url"]')?.focus(); }} data-testid="add-picker-custom-btn">
+              Set up a custom OpenAI-compatible server
+            </button>
+          }
+        >
+          <p className="prov-subtle-desc">Choose a provider to connect an account, API key or local engine.</p>
+          <div className="prov-search-box" dir="ltr">
+            <Search size={14} />
+            <input autoFocus value={addSearch} onChange={(e) => setAddSearch(e.target.value)} placeholder="Search providers…" data-testid="add-provider-search" />
+          </div>
+          <div className="col mt-8" style={{ gap: 4 }} data-testid="add-provider-options">
+            {catalog
+              .filter((e) => !addSearch.trim() || `${e.name} ${e.shortDescription}`.toLowerCase().includes(addSearch.toLowerCase()))
+              .map((e) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  className="prov-pick-row"
+                  onClick={() => {
+                    setAddPickerOpen(false);
+                    setConnectTarget({ entry: e });
+                  }}
+                  data-testid={`add-provider-pick-${e.id}`}
+                >
+                  <ProviderIcon brandKey={e.brandKey} size={30} />
+                  <span className="fill col">
+                    <b>{e.name}</b>
+                    <small>{e.shortDescription}</small>
+                  </span>
+                  <ChevronRight size={14} className="prov-chevron" />
+                </button>
+              ))}
           </div>
         </Modal>
       )}
@@ -515,407 +496,6 @@ export function UniversalProvidersPanel(): React.ReactElement {
   );
 }
 
-function AgentAssignInline({ connection, onAssigned }: { connection: ProviderConnectionPublic; onAssigned: () => void }): React.ReactElement {
-  const { agents, showToast } = useApp();
-  const [agentId, setAgentId] = useState('');
-  return (
-    <span className="row" style={{ gap: 6 }}>
-      <select className="select select-sm" value={agentId} onChange={(e) => setAgentId(e.target.value)} data-testid={`assign-agent-select-${connection.id}`}>
-        <option value="">Choose an agent…</option>
-        {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-      </select>
-      <button
-        className="btn btn-xs"
-        disabled={!agentId}
-        data-testid={`assign-agent-btn-${connection.id}`}
-        onClick={() => {
-          void api('agentsSetEngineAssignment', { agentId, connectionId: connection.id }).then(() => {
-            showToast('Agent engine updated. New turns use this connection.');
-            onAssigned();
-          }).catch((err) => showToast((err as Error).message));
-        }}
-      >
-        Assign
-      </button>
-    </span>
-  );
-}
-
-function ProviderSetupModal({
-  target,
-  catalogEntry,
-  onClose,
-  onConnected,
-}: {
-  target: SetupTarget;
-  catalogEntry?: ProviderCatalogEntry;
-  onClose: () => void;
-  onConnected: (c: ProviderConnectionPublic) => Promise<void>;
-}): React.ReactElement {
-  const [entry, setEntry] = useState<ProviderCatalogEntry | undefined>(catalogEntry);
-  useEffect(() => {
-    if (!entry) {
-      void api('providersCatalog').then((c) => {
-        const found = (c as ProviderCatalogEntry[]).find((x) => x.id === target.providerId);
-        if (found) setEntry(found);
-      });
-    }
-  }, [entry, target.providerId]);
-
-  const methods: ConnectionMethodOption[] = useMemo(() => entry?.methods.filter((m) => m.method !== 'builtin-kimi') || [], [entry]);
-  const [method, setMethod] = useState<ConnectionMethodOption | null>(null);
-
-  useEffect(() => {
-    if (!methods.length) return;
-    const wanted = target.initialMethod && methods.find((m) => m.method === target.initialMethod);
-    setMethod(wanted || methods[0]);
-  }, [methods, target.initialMethod]);
-
-  const [label, setLabel] = useState('');
-  const [baseUrl, setBaseUrl] = useState(target.initialBaseUrl ?? '');
-  const [binaryPath, setBinaryPath] = useState(target.initialBinaryPath ?? '');
-  const [apiKey, setApiKey] = useState('');
-  const [showKey, setShowKey] = useState(false);
-  const [defaultModel, setDefaultModel] = useState(target.initialModel ?? '');
-  const [customModelsText, setCustomModelsText] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [errorText, setErrorText] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!method) return;
-    setBaseUrl(target.initialBaseUrl ?? method.defaultBaseUrl ?? '');
-    if (method.transportKind === 'cli' || method.transportKind === 'acp') {
-      setBinaryPath(target.initialBinaryPath ?? '');
-    } else {
-      setBinaryPath('');
-    }
-    setErrorText(null);
-  }, [method, target.initialBaseUrl, target.initialBinaryPath]);
-
-  if (!entry || !method) {
-    return (
-      <Modal title="Connect AI Provider" onClose={onClose} testId="provider-setup-modal" footer={<button className="btn" onClick={onClose}>Cancel</button>}>
-        <div className="small muted">Loading provider setup…</div>
-      </Modal>
-    );
-  }
-
-  const showBaseUrl = method.transportKind === 'api' || method.transportKind === 'local';
-  const showBinary = method.transportKind === 'cli' || method.transportKind === 'acp';
-  const showApiKey = method.transportKind === 'api' || method.transportKind === 'local' || Boolean(method.envKeyName) || method.method === 'oauth-cli' || method.method === 'cli-session';
-  const apiKeyRequired = method.requiresKey && !method.keyOptional;
-
-  const submit = async () => {
-    setSubmitting(true);
-    setErrorText(null);
-    try {
-      const created = await api('providersCreateConnection', {
-        providerId: entry.id,
-        method: method.method,
-        ...(label.trim() ? { label: label.trim() } : {}),
-        ...(showBaseUrl && baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
-        ...(showBinary && binaryPath.trim() ? { binaryPath: binaryPath.trim() } : {}),
-        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-        ...(defaultModel.trim() ? { defaultModel: defaultModel.trim() } : {}),
-        ...(customModelsText.trim() ? { customModelsText: customModelsText.trim() } : {}),
-      }) as ProviderConnectionPublic;
-      onClose();
-      await onConnected(created);
-    } catch (err) {
-      setErrorText((err as Error).message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <Modal
-      title={`Connect ${entry.name}`}
-      onClose={onClose}
-      wide
-      testId="provider-setup-modal"
-      footer={
-        <>
-          <button className="btn" onClick={onClose} disabled={submitting}>Cancel</button>
-          <button className="btn btn-primary" onClick={() => void submit()} disabled={submitting} data-testid="submit-provider-setup-btn">
-            {submitting ? 'Connecting & verifying…' : 'Connect & verify'}
-          </button>
-        </>
-      }
-    >
-      {methods.length > 1 && (
-        <div className="mb-12">
-          <div className="kb-field-label">Connection method (official)</div>
-          <div className="kb-setup-methods" role="radiogroup" aria-label="Connection method">
-            {methods.map((m) => (
-              <button
-                key={m.method}
-                type="button"
-                role="radio"
-                aria-checked={method.method === m.method}
-                className={`kb-setup-method-card ${method.method === m.method ? 'active' : ''}`}
-                onClick={() => setMethod(m)}
-                data-testid={`setup-method-${m.method}`}
-              >
-                <div className="kb-prov-row-title"><b>{m.label}</b></div>
-                <div className="small muted mt-4">{m.description}</div>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {methods.length === 1 && (
-        <div className="banner mb-12 small">
-          <b>{method.label}</b> — {method.description}
-        </div>
-      )}
-
-      {errorText && <div className="kb-prov-error-box" role="alert" data-testid="setup-error-box">{errorText}</div>}
-
-      <div className="kb-setup-form">
-        <label className="kb-field">
-          <span className="kb-field-label">Connection name (optional)</span>
-          <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder={`${entry.name} account`} maxLength={120} data-testid="setup-label" />
-        </label>
-
-        {showBaseUrl && (
-          <label className="kb-field">
-            <span className="kb-field-label">Base URL</span>
-            <input className="input mono" dir="ltr" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={method.defaultBaseUrl || 'https://...'} data-testid="setup-base-url" />
-          </label>
-        )}
-
-        {showBinary && (
-          <label className="kb-field">
-            <span className="kb-field-label">CLI binary path (optional override)</span>
-            <input className="input mono" dir="ltr" value={binaryPath} onChange={(e) => setBinaryPath(e.target.value)} placeholder="Auto-detect official CLI from PATH" data-testid="setup-binary-path" />
-          </label>
-        )}
-
-        {showApiKey && (
-          <label className="kb-field">
-            <span className="kb-field-label">
-              API key {apiKeyRequired ? '(required)' : '(optional — uses existing authorized session if blank)'}
-            </span>
-            <div className="row" style={{ gap: 6 }}>
-              <input
-                className="input mono grow"
-                dir="ltr"
-                type={showKey ? 'text' : 'password'}
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={apiKeyRequired ? 'Paste API key…' : 'Leave blank to use local session'}
-                autoComplete="off"
-                spellCheck={false}
-                data-testid="setup-api-key"
-              />
-              <button type="button" className="btn btn-sm" onClick={() => setShowKey((v) => !v)} aria-label={showKey ? 'Hide API key' : 'Show API key'}>
-                {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
-              </button>
-            </div>
-            <span className="small dim">Encrypted with macOS Keychain (Electron safeStorage). Never written to plain-text settings or logs.</span>
-          </label>
-        )}
-
-        <label className="kb-field">
-          <span className="kb-field-label">Default model ID (optional)</span>
-          <input className="input mono" dir="ltr" value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)} placeholder="Leave blank to pick from live model list after connect" data-testid="setup-default-model" />
-        </label>
-
-        {method.supportsCustomModels && (
-          <label className="kb-field">
-            <span className="kb-field-label">Custom model configuration (optional comma-separated model IDs)</span>
-            <input className="input mono" dir="ltr" value={customModelsText} onChange={(e) => setCustomModelsText(e.target.value)} placeholder="model-id-1, model-id-2" data-testid="setup-custom-models" />
-          </label>
-        )}
-      </div>
-
-      {entry.officialLimitations.length > 0 && (
-        <div className="kb-prov-notes mt-12">
-          <div className="small" style={{ fontWeight: 600, marginBottom: 4 }}>Important notes, official limitations & costs</div>
-          <ul className="small muted kb-prov-notes-list">
-            {entry.officialLimitations.map((n, i) => <li key={i}>{n}</li>)}
-            {method.transportKind === 'api' && method.method !== 'local-endpoint' && <li>API calls may incur per-token charges according to the provider's pricing plan; only verified $0 entries are labeled free.</li>}
-          </ul>
-        </div>
-      )}
-    </Modal>
-  );
-}
-
-function EditConnectionModal({
-  connection,
-  catalogEntry,
-  onClose,
-  onSaved,
-}: {
-  connection: ProviderConnectionPublic;
-  catalogEntry?: ProviderCatalogEntry;
-  onClose: () => void;
-  onSaved: () => Promise<void>;
-}): React.ReactElement {
-  const [label, setLabel] = useState(connection.label);
-  const [baseUrl, setBaseUrl] = useState(connection.baseUrl || '');
-  const [binaryPath, setBinaryPath] = useState(connection.binaryPath || '');
-  const [apiKey, setApiKey] = useState(connection.hasSecret ? MCP_SECRET_MASK : '');
-  const [showKey, setShowKey] = useState(false);
-  const [defaultModel, setDefaultModel] = useState(connection.defaultModel || '');
-  const [customModelsText, setCustomModelsText] = useState(connection.customModelsText || '');
-  const [busy, setBusy] = useState(false);
-  const [errorText, setErrorText] = useState<string | null>(null);
-
-  const showBaseUrl = connection.transportKind === 'api' || connection.transportKind === 'local';
-  const showBinary = connection.transportKind === 'cli' || connection.transportKind === 'acp';
-
-  const save = async () => {
-    setBusy(true);
-    setErrorText(null);
-    try {
-      await api('providersUpdateConnection', {
-        connectionId: connection.id,
-        patch: {
-          label: label.trim() || connection.label,
-          ...(showBaseUrl ? { baseUrl: baseUrl.trim() } : {}),
-          ...(showBinary && binaryPath.trim() ? { binaryPath: binaryPath.trim() } : {}),
-          apiKey,
-          defaultModel: defaultModel.trim() || null,
-          customModelsText,
-        },
-      });
-      await onSaved();
-    } catch (err) {
-      setErrorText((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  void catalogEntry;
-
-  return (
-    <Modal
-      title={`Edit ${connection.label}`}
-      onClose={onClose}
-      testId="edit-connection-modal"
-      footer={
-        <>
-          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className="btn btn-primary" onClick={() => void save()} disabled={busy} data-testid="save-edit-connection-btn">{busy ? 'Saving…' : 'Save & test'}</button>
-        </>
-      }
-    >
-      {errorText && <div className="kb-prov-error-box" role="alert">{errorText}</div>}
-      <div className="kb-setup-form">
-        <label className="kb-field"><span className="kb-field-label">Name</span><input className="input" value={label} onChange={(e) => setLabel(e.target.value)} /></label>
-        {showBaseUrl && <label className="kb-field"><span className="kb-field-label">Base URL</span><input className="input mono" dir="ltr" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} data-testid="edit-base-url" /></label>}
-        {showBinary && <label className="kb-field"><span className="kb-field-label">Binary path</span><input className="input mono" dir="ltr" value={binaryPath} onChange={(e) => setBinaryPath(e.target.value)} data-testid="edit-binary-path" /></label>}
-        {(connection.transportKind === 'api' || connection.transportKind === 'cli' || connection.transportKind === 'acp') && (
-          <label className="kb-field">
-            <span className="kb-field-label">API key {connection.hasSecret ? '(saved — leave unchanged to keep)' : '(optional)'}</span>
-            <div className="row" style={{ gap: 6 }}>
-              <input className="input mono grow" dir="ltr" type={showKey ? 'text' : 'password'} value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="off" data-testid="edit-api-key" />
-              <button type="button" className="btn btn-sm" onClick={() => setShowKey((v) => !v)}>{showKey ? <EyeOff size={14} /> : <Eye size={14} />}</button>
-              {connection.hasSecret && <button type="button" className="btn btn-sm btn-ghost" onClick={() => setApiKey('')}>Clear</button>}
-            </div>
-            <span className="small dim">Saving a new value rotates and deletes the old Keychain-encrypted secret. Clearing revokes stored key.</span>
-          </label>
-        )}
-        <label className="kb-field">
-          <span className="kb-field-label">Default model</span>
-          {connection.models.length > 0 && (
-            <select className="select mb-4" value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)} data-testid="edit-model-select">
-              <option value="">Auto-select / connection default</option>
-              {connection.models.map((m) => <option key={m.id} value={m.id}>{m.label || m.id}</option>)}
-            </select>
-          )}
-          <input className="input mono" dir="ltr" value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)} placeholder="Model ID" data-testid="edit-default-model" />
-        </label>
-        <label className="kb-field"><span className="kb-field-label">Custom model IDs</span><input className="input mono" dir="ltr" value={customModelsText} onChange={(e) => setCustomModelsText(e.target.value)} /></label>
-      </div>
-    </Modal>
-  );
-}
-
-export function AgentEngineSelector({ bot }: { bot: Agent }): React.ReactElement {
-  const { showToast, refreshProjectData, openSettings } = useApp();
-  const [connections, setConnections] = useState<ProviderConnectionPublic[]>([]);
-  const [connectionId, setConnectionId] = useState(DEFAULT_KIMI_CONNECTION_ID);
-  const [model, setModel] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    void api('providersListConnections').then((c) => setConnections(c as ProviderConnectionPublic[]));
-    void api('agentsGetEngineAssignments', { projectId: bot.projectId }).then((list) => {
-      const found = (list as Array<{ agentId: string; connectionId: string; model: string | null }>).find((x) => x.agentId === bot.id);
-      setConnectionId(found?.connectionId || DEFAULT_KIMI_CONNECTION_ID);
-      setModel(found?.model || '');
-    });
-  }, [bot.id, bot.projectId]);
-
-  const activeConn = connections.find((c) => c.id === connectionId) || connections[0];
-
-  const apply = async (nextConnId: string, nextModel: string) => {
-    setBusy(true);
-    try {
-      await api('agentsSetEngineAssignment', { agentId: bot.id, connectionId: nextConnId, model: nextModel || null });
-      setConnectionId(nextConnId);
-      setModel(nextModel);
-      await refreshProjectData().catch(() => undefined);
-      const label = connections.find((c) => c.id === nextConnId)?.label || 'Kimi Code (Built-in ACP)';
-      showToast(`Engine for ${bot.name}: ${label}. Next turn uses this engine.`);
-    } catch (err) {
-      showToast(`Could not switch engine: ${(err as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="kb-agent-engine-box mt-8" data-testid="agent-engine-selector">
-      <div className="small muted mb-4">Engine / Provider:</div>
-      <select
-        className="select w-full"
-        value={connectionId}
-        disabled={busy}
-        onChange={(e) => { const next = connections.find((c) => c.id === e.target.value); void apply(e.target.value, next?.defaultModel || ''); }}
-        data-testid="agent-engine-select"
-      >
-        {connections.length === 0 && <option value={DEFAULT_KIMI_CONNECTION_ID}>Kimi Code (Built-in ACP)</option>}
-        {connections.map((c) => (
-          <option key={c.id} value={c.id}>{c.label} — {providerConnectionStateLabel(c.status)}</option>
-        ))}
-      </select>
-      {activeConn && !activeConn.isBuiltin && (
-        <div className="mt-8">
-          <div className="small muted mb-4">Model for this agent:</div>
-          {activeConn.models.length > 0 && (
-            <select className="select w-full mb-4" value={model} onChange={(e) => void apply(connectionId, e.target.value)} data-testid="agent-engine-model-select">
-              <option value="">Connection default ({activeConn.defaultModel || 'agent default'})</option>
-              {activeConn.models.slice(0, 80).map((m) => <option key={m.id} value={m.id}>{m.label || m.id}{m.free === true ? ' ($0 free tier)' : ''}</option>)}
-            </select>
-          )}
-          <input
-            className="input mono w-full"
-            dir="ltr"
-            defaultValue={model}
-            key={`${connectionId}:${model}`}
-            onBlur={(e) => { const v = e.target.value.trim(); if (v !== model) void apply(connectionId, v); }}
-            placeholder={activeConn.defaultModel || 'Enter model ID…'}
-          />
-        </div>
-      )}
-      <div className="small dim mt-4" dir="auto">
-        {activeConn ? `${providerConnectionStateLabel(activeConn.status)} · ${activeConn.statusDetail}` : 'Kimi Code built-in engine'}
-      </div>
-      <div className="mt-8">
-        <button className="kb-link-btn small" type="button" onClick={() => openSettings('providers')}>
-          <CheckCircle2 size={11} /> Manage providers in Settings
-        </button>
-        {activeConn && activeConn.status === 'auth_required' && (
-          <div className="small mt-4" style={{ color: 'var(--warn)' }}><AlertTriangle size={11} /> Authentication required before turns can run on this connection.</div>
-        )}
-      </div>
-    </div>
-  );
+function CheckMark(): React.ReactElement {
+  return <span className="small green" style={{ fontSize: 12 }}>Connected</span>;
 }

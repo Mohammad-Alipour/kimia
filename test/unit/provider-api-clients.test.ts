@@ -153,9 +153,9 @@ afterAll(async () => {
 describe('Universal provider catalog coverage', () => {
   it('contains every required platform, API, local and custom provider with real official methods and no Coming Soon placeholders', () => {
     const requiredIds = [
-      'openai-codex', 'anthropic-claude', 'kimi-code', 'google-gemini', 'google-antigravity', 'cursor',
-      'openai-api', 'anthropic-api', 'gemini-api', 'openrouter', 'deepseek', 'moonshot-api', 'groq', 'mistral',
-      'ollama', 'lm-studio', 'custom-openai',
+      'openai', 'anthropic', 'moonshot', 'google', 'cursor', 'opencode',
+      'openrouter', 'deepseek', 'groq', 'mistral',
+      'ollama', 'lm-studio', 'custom',
     ];
     for (const id of requiredIds) {
       const entry = getCatalogEntry(id);

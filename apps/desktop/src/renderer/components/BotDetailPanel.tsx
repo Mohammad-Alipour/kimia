@@ -267,7 +267,6 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
             <section className="kb-panel-section">
               <h2>{'Model & workspace'}</h2>
               <AgentEngineSelector bot={bot} />
-              {project?.repos[0] && <div className="small dim mono mt-4" dir="ltr">{project.repos[0].canonicalPath}</div>}
             </section>
             <section className="kb-panel-section">
               <h2>{'Role & responsibilities'}</h2>

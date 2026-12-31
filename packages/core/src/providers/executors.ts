@@ -18,18 +18,31 @@ import {
   streamOpenAiChat,
   type ChatMessageInput,
 } from './api-clients.js';
+import {
+  createAnthropicToolProvider,
+  createGeminiToolProvider,
+  createOllamaToolProvider,
+  createOpenAiToolProvider,
+  type ToolLoopProvider,
+} from './tool-clients.js';
+import { runToolLoop, type ToolApprovalRequest } from './tool-loop.js';
 
 export interface ExternalTurnInput {
   connectionId: string;
   model: string | null;
   turnId: string;
+  conversationId: string;
+  agentId: string;
+  projectId: string;
   promptText: string;
   systemPreamble: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
   cwd: string;
-  externalSessionId: string | null;
+  readOnlyPolicy: boolean;
   signal: AbortSignal;
   emitEvent: (ev: ProviderEvent) => void;
+  requestApproval: (req: ToolApprovalRequest) => Promise<{ approved: boolean }>;
+  emitNotice: (text: string) => void;
 }
 
 export interface ExternalTurnResult {
@@ -42,6 +55,9 @@ export interface ExternalTurnExecutor {
   handlesAgent(agentId: string): boolean;
   getConnectionIdForAgent(agentId: string): string | null;
   getModelForAgent(agentId: string): string | null;
+  getSessionAndContext(conversationId: string, agentId: string, connectionId: string): { includeHistory: boolean; externalSessionId: string | null; contextSinceIso: string | null };
+  recordExternalSession(conversationId: string, agentId: string, connectionId: string, sessionId: string | null | undefined): void;
+  allowChatSandboxWithoutWorkspace(agentId: string): boolean;
   execute(sessionKey: string, input: ExternalTurnInput): Promise<ExternalTurnResult>;
   closeSession?(sessionKey: string): Promise<void>;
   closeConnectionSessions?(connectionId: string): Promise<void>;
@@ -59,11 +75,6 @@ interface PooledAcpSession {
   currentTurnId: string | null;
 }
 
-interface PendingCliProc {
-  child: ChildProcessWithoutNullStreams;
-  connectionId: string;
-}
-
 function mergeConsecutiveRoles(messages: Array<{ role: 'user' | 'assistant'; content: string }>): Array<{ role: 'user' | 'assistant'; content: string }> {
   const out: Array<{ role: 'user' | 'assistant'; content: string }> = [];
   for (const m of messages) {
@@ -76,9 +87,9 @@ function mergeConsecutiveRoles(messages: Array<{ role: 'user' | 'assistant'; con
 }
 
 function fallbackModelFor(record: StoredProviderConnection): string {
-  if (record.providerId === 'openai-codex' || record.providerId === 'openai-api') return 'gpt-4o-mini';
-  if (record.providerId === 'anthropic-claude' || record.providerId === 'anthropic-api') return 'claude-sonnet-4-5';
-  if (record.providerId === 'google-gemini' || record.providerId === 'gemini-api') return 'gemini-2.5-flash';
+  if (record.providerId === 'openai') return 'gpt-4o-mini';
+  if (record.providerId === 'anthropic') return 'claude-sonnet-4-5';
+  if (record.providerId === 'google') return 'gemini-2.5-flash';
   return '';
 }
 
@@ -89,7 +100,7 @@ export function errorResultFrom(err: unknown, aborted = false): ExternalTurnResu
   return {
     stopReason: 'error',
     error: {
-      ...(code === -32000 ? { code: 401 } : code === 'AUTH_REQUIRED' ? { code: 401 } : {}),
+      ...(code === -32000 || code === 'AUTH_REQUIRED' ? { code: 401 } : {}),
       dataCode: typeof code === 'string' ? code : undefined,
       message: msg.slice(0, 1200),
     },
@@ -97,7 +108,7 @@ export function errorResultFrom(err: unknown, aborted = false): ExternalTurnResu
 }
 
 function errStringMessage(err: unknown): string {
-  const e = err as { message?: string; data?: unknown; code?: unknown };
+  const e = err as { message?: string; data?: unknown };
   let msg = e?.message || String(err);
   if (e?.data && typeof e.data === 'object' && typeof (e.data as Record<string, unknown>).message === 'string') {
     msg += ': ' + String((e.data as Record<string, unknown>).message);
@@ -119,7 +130,6 @@ function extractLocations(locations: unknown): string[] {
 export class UniversalTurnRunner implements ExternalTurnExecutor {
   private acpPool = new Map<string, PooledAcpSession>();
   private externalKeyToSessionKey = new Map<string, string>();
-  private activeCliBySession = new Map<string, PendingCliProc>();
 
   constructor(
     private manager: UniversalProviderManager,
@@ -148,6 +158,22 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
     return this.manager.getAgentAssignment(agentId).model;
   }
 
+  getSessionAndContext(conversationId: string, agentId: string, connectionId: string): { includeHistory: boolean; externalSessionId: string | null; contextSinceIso: string | null } {
+    return this.manager.getContextPolicyForAgent(conversationId, agentId, connectionId);
+  }
+
+  recordExternalSession(conversationId: string, agentId: string, connectionId: string, sessionId: string | null | undefined): void {
+    this.manager.saveExternalSessionId(conversationId, agentId, connectionId, sessionId);
+  }
+
+  allowChatSandboxWithoutWorkspace(agentId: string): boolean {
+    const a = this.manager.getAgentAssignment(agentId);
+    if (a.connectionId === DEFAULT_KIMI_CONNECTION_ID) return false;
+    const rec = this.manager.getStoredInternal(a.connectionId);
+    if (!rec) return false;
+    return rec.executionMode === 'chat-only' || !rec.capabilities.toolCalling;
+  }
+
   listSessionKeys(): string[] {
     return [...this.acpPool.keys()];
   }
@@ -165,21 +191,15 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
     const pooled = this.acpPool.get(sessionKey);
     this.acpPool.delete(sessionKey);
     if (pooled) {
-      try { await pooled.proc.conn.closeSession({ sessionId: pooled.externalSessionId }); } catch { /* optional ACP capability */ }
+      try { await pooled.proc.conn.closeSession({ sessionId: pooled.externalSessionId }); } catch { /* optional capability */ }
       await pooled.proc.stop().catch(() => undefined);
-    }
-    const cli = this.activeCliBySession.get(sessionKey);
-    if (cli) {
-      try { cli.child.kill('SIGKILL'); } catch { /* ignore */ }
-      this.activeCliBySession.delete(sessionKey);
     }
   }
 
   async closeConnectionSessions(connectionId: string): Promise<void> {
-    const keys: string[] = [];
-    for (const [k, p] of this.acpPool) if (p.connectionId === connectionId) keys.push(k);
-    for (const [k, c] of this.activeCliBySession) if (c.connectionId === connectionId) keys.push(k);
-    for (const k of keys) await this.closeSession(k);
+    for (const [k, p] of [...this.acpPool.entries()]) {
+      if (p.connectionId === connectionId) await this.closeSession(k);
+    }
   }
 
   async disposeAll(): Promise<void> {
@@ -188,28 +208,43 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
 
   async execute(sessionKey: string, input: ExternalTurnInput): Promise<ExternalTurnResult> {
     const record = input.connectionId && input.connectionId !== DEFAULT_KIMI_CONNECTION_ID ? this.manager.getStoredInternal(input.connectionId) : null;
-    if (!record) return { stopReason: 'error', error: { message: 'Assigned provider connection no longer exists. Choose another engine for this agent.' } };
+    if (!record) return { stopReason: 'error', error: { message: 'Assigned provider connection no longer exists. Choose another connection for this agent.' } };
 
+    // Defense-in-depth: never reuse a session ID belonging to another connection, and only pass approved history scope.
+    const ctxPolicy = this.manager.getContextPolicyForAgent(input.conversationId, input.agentId, record.id);
+    const history = input.history;
+    const systemPreamble = input.systemPreamble;
+    const externalSessionId = ctxPolicy.externalSessionId;
     const model = input.model || record.defaultModel || record.models[0]?.id || fallbackModelFor(record);
+
     try {
+      let result: ExternalTurnResult;
       if (record.transportKind === 'api' || record.transportKind === 'local') {
-        return await this.executeApi(record, model, input);
+        result = await this.executeApi(record, model, history, systemPreamble, input);
+      } else if (record.transportKind === 'cli') {
+        result = await this.executeCli(sessionKey, record, model, history, systemPreamble, externalSessionId, input);
+      } else if (record.transportKind === 'acp') {
+        result = await this.executeAcp(sessionKey, record, model, systemPreamble, externalSessionId, input);
+      } else {
+        return { stopReason: 'error', error: { message: 'Unsupported connection transport for external execution' } };
       }
-      if (record.transportKind === 'cli') {
-        return await this.executeCli(sessionKey, record, model, input);
+
+      if (result.stopReason === 'end_turn' || result.stopReason === 'max_tokens') {
+        this.manager.markConnectionTurnResult(record.id, true);
+      } else if (result.error) {
+        this.manager.markConnectionTurnResult(record.id, false, result.error.message);
       }
-      if (record.transportKind === 'acp') {
-        return await this.executeAcp(sessionKey, record, model, input);
-      }
-      return { stopReason: 'error', error: { message: 'Unsupported connection transport for external execution' } };
+      return result;
     } catch (err) {
       if (input.signal.aborted || (err instanceof AppError && err.code === 'TURN_CANCELLED')) return { stopReason: 'cancelled', error: null };
-      return errorResultFrom(err);
+      const res = errorResultFrom(err);
+      if (res.error) this.manager.markConnectionTurnResult(record.id, false, res.error.message);
+      return res;
     }
   }
 
-  private async executeApi(record: StoredProviderConnection, model: string, input: ExternalTurnInput): Promise<ExternalTurnResult> {
-    if (!model) throw new AppError('MODEL_REQUIRED', 'No model selected for this connection. Choose or enter a model in Settings → Providers.');
+  private async executeApi(record: StoredProviderConnection, model: string, history: Array<{ role: 'user' | 'assistant'; content: string }>, systemPreamble: string, input: ExternalTurnInput): Promise<ExternalTurnResult> {
+    if (!model) throw new AppError('MODEL_REQUIRED', 'Select a model for this connection before starting an agent turn.');
     const key = this.manager.getDecryptedKeyForExecution(record.secretRef);
     const style = record.apiStyle || 'openai';
     const baseUrl = record.baseUrl!;
@@ -220,40 +255,100 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
       if (t) input.emitEvent({ type: 'thought_delta', text: t, turnId: input.turnId, messageId: null });
     };
 
+    const modelInfo = record.models.find((m) => m.id === model);
+    const allowTools = record.executionMode === 'agent' && record.capabilities.toolCalling !== false && record.adapterKey !== 'kimi-builtin' && modelInfo?.supportsTools !== false;
+    // Note: connection.capabilities.toolCalling may be false when stale; for API/local with adapter loop check executionMode directly.
+    const useToolLoop = record.executionMode === 'agent' && modelInfo?.supportsTools !== false && (style === 'openai' || style === 'anthropic' || style === 'gemini' || style === 'ollama');
+    void allowTools;
+
+    if (useToolLoop) {
+      const messages: ChatMessageInput[] = [
+        ...(systemPreamble ? [{ role: 'system', content: systemPreamble } as ChatMessageInput] : []),
+        ...history.map((m) => ({ role: m.role, content: m.content } as ChatMessageInput)),
+        { role: 'user', content: input.promptText },
+      ];
+      const anthMessages: Array<{ role: 'user' | 'assistant'; content: unknown }> = [
+        ...mergeConsecutiveRoles(history).map((m) => ({ role: m.role, content: m.content })),
+        { role: 'user', content: input.promptText },
+      ];
+      const gemMessages: ChatMessageInput[] = [...history.map((m) => ({ role: m.role, content: m.content } as ChatMessageInput)), { role: 'user', content: input.promptText }];
+      const ollamaMessages: Array<Record<string, unknown>> = messages.map((m) => ({ role: m.role, content: m.content }));
+
+      let toolProvider: ToolLoopProvider;
+      if (style === 'anthropic') {
+        if (!key) throw new AppError('AUTH_REQUIRED', 'Anthropic API key missing for this connection');
+        toolProvider = createAnthropicToolProvider({ baseUrl, apiKey: key, model, system: systemPreamble, messages: anthMessages, onText: emitDelta, signal: input.signal });
+      } else if (style === 'gemini') {
+        if (!key) throw new AppError('AUTH_REQUIRED', 'Gemini API key missing for this connection');
+        toolProvider = createGeminiToolProvider({ baseUrl, apiKey: key, model, system: systemPreamble, messages: gemMessages, onText: emitDelta, signal: input.signal });
+      } else if (style === 'ollama') {
+        toolProvider = createOllamaToolProvider({ baseUrl, model, messages: ollamaMessages, onText: emitDelta, signal: input.signal });
+      } else {
+        toolProvider = createOpenAiToolProvider({ baseUrl, apiKey: key, model, messages, onText: emitDelta, onReasoning: emitThought, signal: input.signal });
+      }
+
+      try {
+        const loop = await runToolLoop({
+          provider: toolProvider,
+          systemPreamble,
+          workspaceRoot: input.cwd,
+          appDataDir: this.manager.getAppDataDirForToolBoundary(),
+          readOnlyPolicy: input.readOnlyPolicy,
+          maxSteps: 12,
+          turnId: input.turnId,
+          signal: input.signal,
+          onEvent: input.emitEvent,
+          requestApproval: input.requestApproval,
+        });
+        if (loop.stopReason === 'end_turn' && loop.stepsUsed >= 12) {
+          input.emitNotice('Reached the maximum number of agent tool steps (12) for this turn; partial results were preserved.');
+        }
+        return { externalSessionId: null, stopReason: loop.stopReason, error: null };
+      } catch (err) {
+        // If provider rejects tools on the first request without side effects, degrade truthfully to Chat Only for this model.
+        if (err instanceof AppError && err.code === 'TOOLS_UNSUPPORTED') {
+          this.manager.markModelToolsUnsupported(record.id, model);
+          input.emitNotice(`Model '${model}' does not accept tool calling; answered in Chat Only mode.`);
+          // Fall through to plain chat streaming below.
+        } else {
+          throw err;
+        }
+      }
+    }
+
     if (style === 'ollama') {
       const messages: ChatMessageInput[] = [
-        ...(input.systemPreamble ? [{ role: 'system', content: input.systemPreamble } as ChatMessageInput] : []),
-        ...input.history.map((m) => ({ role: m.role, content: m.content } as ChatMessageInput)),
+        ...(systemPreamble ? [{ role: 'system', content: systemPreamble } as ChatMessageInput] : []),
+        ...history.map((m) => ({ role: m.role, content: m.content } as ChatMessageInput)),
         { role: 'user', content: input.promptText },
       ];
       await streamOllamaChat({ baseUrl, model, messages, signal: input.signal, onText: emitDelta });
       return { externalSessionId: null, stopReason: input.signal.aborted ? 'cancelled' : 'end_turn' };
     }
-
     if (style === 'anthropic') {
       if (!key) throw new AppError('AUTH_REQUIRED', 'Anthropic API key missing for this connection');
-      const conv = mergeConsecutiveRoles([...input.history, { role: 'user', content: input.promptText }]);
-      await streamAnthropicChat({ baseUrl, apiKey: key, model, system: input.systemPreamble, messages: conv, signal: input.signal, onText: emitDelta, onReasoning: emitThought });
+      const conv = mergeConsecutiveRoles([...history, { role: 'user', content: input.promptText }]);
+      await streamAnthropicChat({ baseUrl, apiKey: key, model, system: systemPreamble, messages: conv, signal: input.signal, onText: emitDelta, onReasoning: emitThought });
       return { externalSessionId: null, stopReason: input.signal.aborted ? 'cancelled' : 'end_turn' };
     }
-
     if (style === 'gemini') {
       if (!key) throw new AppError('AUTH_REQUIRED', 'Gemini API key missing for this connection');
-      const conv = mergeConsecutiveRoles([...input.history, { role: 'user', content: input.promptText }]);
-      await streamGeminiChat({ baseUrl, apiKey: key, model, system: input.systemPreamble, messages: conv, signal: input.signal, onText: emitDelta, onReasoning: emitThought });
+      const conv = mergeConsecutiveRoles([...history, { role: 'user', content: input.promptText }]);
+      await streamGeminiChat({ baseUrl, apiKey: key, model, system: systemPreamble, messages: conv, signal: input.signal, onText: emitDelta, onReasoning: emitThought });
       return { externalSessionId: null, stopReason: input.signal.aborted ? 'cancelled' : 'end_turn' };
     }
 
     const messages: ChatMessageInput[] = [
-      ...(input.systemPreamble ? [{ role: 'system', content: input.systemPreamble } as ChatMessageInput] : []),
-      ...input.history.map((m) => ({ role: m.role, content: m.content } as ChatMessageInput)),
+      ...(systemPreamble ? [{ role: 'system', content: systemPreamble } as ChatMessageInput] : []),
+      ...history.map((m) => ({ role: m.role, content: m.content } as ChatMessageInput)),
       { role: 'user', content: input.promptText },
     ];
     await streamOpenAiChat({ baseUrl, apiKey: key, model, messages, signal: input.signal, onText: emitDelta, onReasoning: emitThought });
     return { externalSessionId: null, stopReason: input.signal.aborted ? 'cancelled' : 'end_turn' };
   }
 
-  private async executeCli(sessionKey: string, record: StoredProviderConnection, model: string, input: ExternalTurnInput): Promise<ExternalTurnResult> {
+  private async executeCli(sessionKey: string, record: StoredProviderConnection, model: string, history: Array<{ role: 'user' | 'assistant'; content: string }>, systemPreamble: string, externalSessionId: string | null, input: ExternalTurnInput): Promise<ExternalTurnResult> {
+    void history;
     const binary = record.binaryPath!;
     const key = this.manager.getDecryptedKeyForExecution(record.secretRef);
     const extraEnv: Record<string, string> = {};
@@ -264,70 +359,62 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
     const env = minimalChildEnv({ ...extraEnv, PATH: [path.dirname(binary), ...defaultCliSearchDirs()].join(':') });
     const cliKind = record.cliKind || 'codex';
     const secrets = key ? [key] : [];
+    const modelSelection = record.capabilities.modelSelection;
 
     let args: string[];
     let stdinText: string | null = null;
-    let emitPromptMode: 'stdin' | 'argv' = 'stdin';
 
     if (cliKind === 'claude') {
       args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'none'];
-      if (model) args.push('--model', model);
-      if (input.externalSessionId) args.push('--resume', input.externalSessionId);
+      if (input.readOnlyPolicy) args.push('--permission-mode', 'plan');
+      if (model && modelSelection !== 'engine-managed') args.push('--model', model);
+      if (externalSessionId) args.push('--resume', externalSessionId);
       else args.push('--session-id', randomUUID());
-      const preamble = input.systemPreamble ? `${input.systemPreamble}\n\n---\n\n` : '';
+      const preamble = systemPreamble ? `${systemPreamble}\n\n---\n\n` : '';
       stdinText = `${preamble}User message to respond to:\n${input.promptText}`;
     } else if (cliKind === 'codex') {
-      if (input.externalSessionId) {
-        args = ['exec', 'resume', input.externalSessionId, '--json', '--skip-git-repo-check'];
+      // Strict sandbox_mode=read-only and approval_policy=never enforced on EVERY turn, including resume.
+      const safetyCfg = ['-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"'];
+      if (externalSessionId) {
+        args = ['exec', 'resume', externalSessionId, '--json', '--skip-git-repo-check', ...safetyCfg];
       } else {
-        args = ['exec', '--json', '--skip-git-repo-check', '-s', 'read-only'];
-        if (model) args.push('-m', model);
+        args = ['exec', '--json', '--skip-git-repo-check', '-s', 'read-only', ...safetyCfg];
+        if (model && modelSelection !== 'engine-managed') args.push('-m', model);
       }
-      const preamble = !input.externalSessionId && input.systemPreamble ? `${input.systemPreamble}\n\n---\n\n` : '';
       args.push('-');
+      const preamble = !externalSessionId && systemPreamble ? `${systemPreamble}\n\n---\n\n` : '';
       stdinText = `${preamble}User message to respond to:\n${input.promptText}`;
     } else {
-      // Cursor Agent headless read-only Q&A mode
       args = ['-p', '--output-format', 'stream-json', '--stream-partial-output', '--trust', '--mode', 'ask', '--workspace', input.cwd];
-      if (model) args.push('--model', model);
-      if (input.externalSessionId) args.push('--resume', input.externalSessionId);
+      if (model && modelSelection === 'list') args.push('--model', model);
+      if (externalSessionId) args.push('--resume', externalSessionId);
       args.push(input.promptText);
-      emitPromptMode = 'argv';
     }
-    void emitPromptMode;
 
     return new Promise<ExternalTurnResult>((resolve) => {
       let settled = false;
       let fullAssistant = '';
       const seenClaudeIds = new Set<string>();
-      let capturedSessionId: string | null = input.externalSessionId || null;
+      const seenItemIds = new Set<string>();
+      let capturedSessionId: string | null = externalSessionId || null;
       let stderrTail = '';
       let resultError: string | null = null;
-      const seenItemIds = new Set<string>();
 
       const finish = (res: ExternalTurnResult) => {
         if (settled) return;
         settled = true;
         clearTimeout(killTimer);
         input.signal.removeEventListener('abort', onAbort);
-        this.activeCliBySession.delete(sessionKey);
         resolve(res);
       };
 
       let child: ChildProcessWithoutNullStreams;
       try {
-        child = spawn(binary, args, {
-          cwd: input.cwd,
-          env,
-          stdio: ['pipe', 'pipe', 'pipe'],
-          shell: false,
-        });
+        child = spawn(binary, args, { cwd: input.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], shell: false });
       } catch (err) {
         resolve(errorResultFrom(err, input.signal.aborted));
         return;
       }
-
-      this.activeCliBySession.set(sessionKey, { child, connectionId: record.id });
 
       const onAbort = () => {
         try { child.kill('SIGTERM'); } catch { /* ignore */ }
@@ -348,7 +435,6 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
         if (!t || !t.startsWith('{')) return;
         let ev: Record<string, unknown>;
         try { ev = JSON.parse(t) as Record<string, unknown>; } catch { return; }
-
         if (typeof ev.session_id === 'string' && ev.session_id) capturedSessionId = ev.session_id;
         if (ev.type === 'thread.started' && typeof ev.thread_id === 'string') capturedSessionId = ev.thread_id;
 
@@ -393,7 +479,6 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
             resultError = ev.message.slice(0, 500);
           }
         } else {
-          // Cursor Agent stream-json (adaptive cumulative vs delta handling)
           if (ev.type === 'assistant') {
             const message = (ev.message && typeof ev.message === 'object' ? ev.message : {}) as Record<string, unknown>;
             const content = Array.isArray(message.content) ? message.content : [];
@@ -407,13 +492,9 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
                 const delta = text.slice(fullAssistant.length);
                 fullAssistant = text;
                 if (delta) input.emitEvent({ type: 'text_delta', text: delta, messageId: null, turnId: input.turnId, externalTurnId: capturedSessionId });
-              } else if (!text.includes(fullAssistant.slice(-20)) || !fullAssistant) {
-                // Treat as incremental chunk when it does not look like a cumulative prefix.
-                const looksLikeRepeat = fullAssistant.endsWith(text);
-                if (!looksLikeRepeat) {
-                  fullAssistant += text;
-                  input.emitEvent({ type: 'text_delta', text, messageId: null, turnId: input.turnId, externalTurnId: capturedSessionId });
-                }
+              } else if (!fullAssistant.endsWith(text)) {
+                fullAssistant += text;
+                input.emitEvent({ type: 'text_delta', text, messageId: null, turnId: input.turnId, externalTurnId: capturedSessionId });
               }
             }
           } else if (ev.type === 'result') {
@@ -437,17 +518,11 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
         }
         if (buf.length > 2_000_000) buf = buf.slice(-100_000);
       });
-
       child.stderr.setEncoding('utf8');
-      child.stderr.on('data', (chunk: string) => {
-        stderrTail = (stderrTail + chunk).slice(-4000);
-      });
+      child.stderr.on('data', (chunk: string) => { stderrTail = (stderrTail + chunk).slice(-4000); });
+      child.on('error', (err) => finish(errorResultFrom(new AppError('ENGINE_PROCESS_ERROR', `Failed to launch CLI: ${err.message}`), input.signal.aborted)));
 
-      child.on('error', (err) => {
-        finish(errorResultFrom(new AppError('ENGINE_PROCESS_ERROR', `Failed to launch CLI: ${err.message}`), input.signal.aborted));
-      });
-
-      child.on('close', (code, _signal) => {
+      child.on('close', (code) => {
         if (buf.trim()) handleLine(buf);
         if (input.signal.aborted) {
           finish({ externalSessionId: capturedSessionId, stopReason: 'cancelled', error: null });
@@ -472,10 +547,10 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
     });
   }
 
-  private async executeAcp(sessionKey: string, record: StoredProviderConnection, model: string, input: ExternalTurnInput): Promise<ExternalTurnResult> {
+  private async executeAcp(sessionKey: string, record: StoredProviderConnection, model: string, systemPreamble: string, _externalSessionId: string | null, input: ExternalTurnInput): Promise<ExternalTurnResult> {
+    void _externalSessionId;
     let pooled = this.acpPool.get(sessionKey) || null;
-    const connectionMismatch = pooled && pooled.connectionId !== record.id;
-    if (pooled && (pooled.proc.isClosed || connectionMismatch || path.resolve(pooled.cwd) !== path.resolve(input.cwd))) {
+    if (pooled && (pooled.proc.isClosed || pooled.connectionId !== record.id || path.resolve(pooled.cwd) !== path.resolve(input.cwd))) {
       await this.closeSession(sessionKey);
       pooled = null;
     }
@@ -531,7 +606,6 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
             }
           },
           onPermissionRequest: (externalKey, params) => {
-            const poolEntry = this.acpPool.get(sessionKey);
             this.externalKeyToSessionKey.set(externalKey, sessionKey);
             this.permissionBridge({
               externalKey,
@@ -544,7 +618,6 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
               locations: extractLocations(params.toolCall?.locations),
               options: (params.options || []).map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })),
             });
-            void poolEntry;
           },
           onProcessExit: () => {
             const poolEntry = this.acpPool.get(sessionKey);
@@ -554,14 +627,15 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
       });
       procRef.current = proc;
 
+      const mcpServers = this.manager.getMcpServersForExternalAgent(input.projectId);
       let sessionRes;
       try {
-        sessionRes = await proc.withTimeout(proc.conn.newSession({ cwd: input.cwd, mcpServers: [] }), 30_000, 'ACP session/new');
+        sessionRes = await proc.withTimeout(proc.conn.newSession({ cwd: input.cwd, mcpServers }), 30_000, 'ACP session/new');
       } catch (err) {
         await proc.stop().catch(() => undefined);
         const code = (err as { code?: number }).code;
         if (code === -32000) {
-          return { stopReason: 'error', error: { code: 401, dataCode: 'AUTH_REQUIRED', message: `Agent requires sign-in (${errStringMessage(err)}). Open Settings → Providers and click Sign in, or add an API key.` } };
+          return { stopReason: 'error', error: { code: 401, dataCode: 'AUTH_REQUIRED', message: `Agent requires sign-in (${errStringMessage(err)}). Open Settings → Providers and click Reconnect.` } };
         }
         throw err;
       }
@@ -571,40 +645,28 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
       this.acpPool.set(sessionKey, newPooled);
       pooled = newPooled;
 
-      // Apply selected model via ACP session config option when the agent exposes a model selector.
       const modelOpts = ((sessionRes.configOptions || []) as Array<Record<string, unknown>>).filter((o) => o.id === 'model' || o.category === 'model');
-      if (model && modelOpts.length) {
+      if (model && modelOpts.length && record.capabilities.modelSelection !== 'engine-managed') {
         const firstOpt = modelOpts[0];
         const rawOpts = Array.isArray(firstOpt.options) ? firstOpt.options : [];
         const allowedValues = rawOpts.map((item) => String((item as Record<string, unknown>).value ?? '')).filter(Boolean);
-        const optId = String(firstOpt.id || 'model');
         try {
           if (!allowedValues.length || allowedValues.includes(model)) {
-            await proc.withTimeout(proc.conn.setSessionConfigOption({ sessionId: externalSessionId, configId: optId, value: model }), 5000, 'set model');
+            await proc.withTimeout(proc.conn.setSessionConfigOption({ sessionId: externalSessionId, configId: String(firstOpt.id || 'model'), value: model }), 5000, 'set model');
           }
-        } catch {
-          // Non-fatal: agent default model remains active and error is surfaced if rejected at prompt time.
-        }
+        } catch { /* non-fatal */ }
       }
     }
 
     pooled.currentTurnId = input.turnId;
     const activePooled = pooled;
-    const onAbort = () => {
-      activePooled.proc.conn.cancel({ sessionId: activePooled.externalSessionId }).catch(() => undefined);
-    };
+    const onAbort = () => { activePooled.proc.conn.cancel({ sessionId: activePooled.externalSessionId }).catch(() => undefined); };
     input.signal.addEventListener('abort', onAbort, { once: true });
 
-    const promptBlocks: Array<{ type: 'text'; text: string }> = [];
-    if (input.history.length === 0 && input.systemPreamble) {
-      promptBlocks.push({ type: 'text', text: `${input.systemPreamble}\n\n---\n\nUser message:\n${input.promptText}` });
-    } else {
-      promptBlocks.push({ type: 'text', text: input.promptText });
-    }
-
+    const promptText = systemPreamble ? `${systemPreamble}\n\n---\n\n${input.promptText}` : input.promptText;
     try {
       const res = await activePooled.proc.withTimeout(
-        activePooled.proc.conn.prompt({ sessionId: activePooled.externalSessionId, prompt: promptBlocks }),
+        activePooled.proc.conn.prompt({ sessionId: activePooled.externalSessionId, prompt: [{ type: 'text', text: promptText }] }),
         30 * 60_000,
         'ACP session/prompt',
       );
@@ -613,7 +675,7 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
       if (input.signal.aborted) return { externalSessionId: activePooled.externalSessionId, stopReason: 'cancelled', error: null };
       const code = (err as { code?: number }).code;
       if (code === -32000) {
-        return { externalSessionId: activePooled.externalSessionId, stopReason: 'error', error: { code: 401, dataCode: 'AUTH_REQUIRED', message: 'Agent session requires sign-in. Open Settings → Providers and click Sign in.' } };
+        return { externalSessionId: activePooled.externalSessionId, stopReason: 'error', error: { code: 401, dataCode: 'AUTH_REQUIRED', message: 'Agent session requires sign-in. Open Settings → Providers and click Reconnect.' } };
       }
       return { externalSessionId: activePooled.externalSessionId, stopReason: 'error', error: { dataCode: typeof code === 'number' ? String(code) : undefined, message: errStringMessage(err) } };
     } finally {

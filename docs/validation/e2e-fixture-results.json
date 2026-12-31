@@ -1,6 +1,6 @@
 {
   "mode": "fixture ACP subprocess (FakeKimiForTests) + real Electron UI + real PTY + real MCP server + real sandboxed browser view",
-  "passed": 47,
+  "passed": 48,
   "failed": 0,
   "results": [
     {
@@ -229,7 +229,12 @@
       "detail": ""
     },
     {
-      "name": "47 Universal AI Connectivity: catalog without Coming Soon, automatic detection, secure Keychain API connection via Setup UI, per-agent engine assignment and real HTTP SSE chat turn in Electron",
+      "name": "47 Universal AI Providers v0.5 UI: grouped catalog, read-only scan, sections, custom endpoint Test/Add, Manage modal (Keychain safety, models, Live test), and per-agent Provider/Model selection + context confirmation with real HTTP SSE turn",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "48 Appearance and Sidebar Compact Rail: pure black dark background, 88px compact rail without removing sidebar, Light mode and restore",
       "state": "PASS",
       "detail": ""
     },

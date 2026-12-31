@@ -34,6 +34,7 @@ import { TerminalManager, canonicalTarget, isPathInside } from '@kimi-bot/tools'
 import { assertTaskTransition, computeApprovalDigest } from './policy.js';
 import { buildAgentContextPreamble, contextFingerprint, formatGroupTranscript } from './context.js';
 import type { ExternalTurnExecutor, ExternalTurnInput } from './providers/executors.js';
+import type { ToolApprovalRequest } from './providers/tool-loop.js';
 
 export interface QueuedTurnJob {
   jobId: string;
@@ -120,6 +121,7 @@ export class TurnEngine {
   private closed = false;
   private externalTurnExecutor: ExternalTurnExecutor | null = null;
   private externalAborts = new Map<string, AbortController>();
+  private toolLoopApprovalResolvers = new Map<string, (res: { approved: boolean; optionId: string | null }) => void>();
 
   setExternalTurnExecutor(executor: ExternalTurnExecutor | null): void {
     this.externalTurnExecutor = executor;
@@ -592,8 +594,24 @@ export class TurnEngine {
     const task = job.taskId ? this.store.getTask(job.taskId) : null;
     if (job.taskId && (!task || ['CANCELLED', 'COMPLETED', 'FAILED', 'INTERRUPTED'].includes(task.status))) throw new JobCancelledBeforeRun('cancelled');
 
-    let cwd = this.appDataDir;
-    try { cwd = this.resolveCwdFor(conversation, agent.id, task); } catch { cwd = this.appDataDir; }
+    const connectionId = executor.getConnectionIdForAgent(job.agentId) || '';
+    const ctxPolicy = executor.getSessionAndContext(conversation.id, job.agentId, connectionId);
+    let cwd = '';
+    let workspaceError: string | null = null;
+    try { cwd = this.resolveCwdFor(conversation, agent.id, task); } catch (err) { workspaceError = (err as Error)?.message || 'Workspace unavailable'; cwd = ''; }
+    if (cwd && (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory())) { workspaceError = `Workspace folder is missing on disk: ${cwd}`; cwd = ''; }
+    if (!cwd || workspaceError) {
+      if (!executor.allowChatSandboxWithoutWorkspace(job.agentId)) {
+        throw new AppError('WORKSPACE_INVALID', `Workspace is missing or invalid; agent run stopped without fallback (${workspaceError || 'no workspace folder'}).`);
+      }
+      // Standalone chat-only fallback uses an isolated empty sandbox folder, never Kimia's internal appDataDir root.
+      cwd = path.join(this.appDataDir, 'chat-sandbox', conversation.id);
+      fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    }
+    const isChatSandbox = cwd.startsWith(path.join(this.appDataDir, 'chat-sandbox') + path.sep);
+    if (!isChatSandbox && (path.resolve(cwd) === path.resolve(this.appDataDir) || cwd.startsWith(path.resolve(this.appDataDir) + path.sep))) {
+      throw new AppError('WORKSPACE_INVALID', 'External agent is not allowed to run inside Kimia application data directory.');
+    }
 
     const run = this.store.createRun({ taskId: job.taskId ?? null, engineSessionId: sessionKey, conversationId: job.conversationId, attempt: task?.attempt ?? 1 });
     slot.runId = run.id;
@@ -627,14 +645,16 @@ export class TurnEngine {
       this.emitConversationAgentStatuses();
       this.emitActiveJobs();
 
+      // Fresh mode keeps only messages sent after the provider switch (session-local continuity for stateless APIs).
+      // Prior conversation history and memory are included ONLY when the user explicitly approved context transfer.
       const rawHistory = this.store.listMessages(conversation.id, { limit: 40 })
-        .filter((m) => m.senderType === 'user' || m.senderType === 'agent')
+        .filter((m) => (m.senderType === 'user' || m.senderType === 'agent') && (ctxPolicy.includeHistory || !ctxPolicy.contextSinceIso || m.createdAt >= ctxPolicy.contextSinceIso))
         .map((m) => ({ role: m.senderType === 'user' ? 'user' as const : 'assistant' as const, content: m.content }));
       if (rawHistory.length && rawHistory[rawHistory.length - 1].role === 'user' && rawHistory[rawHistory.length - 1].content === job.text) rawHistory.pop();
 
-      const memories = this.store.retrieveContextMemories(project.id, agent.id, job.text, 6000);
+      const memories = ctxPolicy.includeHistory ? this.store.retrieveContextMemories(project.id, agent.id, job.text, 6000) : [];
       const participants = conversation.agentIds.map((id) => this.store.getAgent(id)).filter((a): a is Agent => Boolean(a));
-      const systemPreamble = buildAgentContextPreamble({
+      const fullPreamble = buildAgentContextPreamble({
         project,
         agent,
         repos: project.repos,
@@ -642,24 +662,29 @@ export class TurnEngine {
         participants,
         isGroup: job.groupMode || conversation.kind === 'group',
       });
-      const externalSessionId = (this.store.getEngineSession(conversation.id, agent.id)?.external_session_id as string | null) ?? null;
-
+      // Context, memory and external session IDs are only passed when explicitly approved for THIS connection.
       const input: ExternalTurnInput = {
-        connectionId: executor.getConnectionIdForAgent(job.agentId) || '',
+        connectionId,
         model: executor.getModelForAgent(job.agentId),
         turnId: job.jobId,
-        promptText: job.groupMode || conversation.kind === 'group' ? `${formatGroupTranscript(this.store.listMessages(conversation.id, { limit: 30 }), agent.name)}New message for you to respond to now:\n${job.text}` : job.text,
-        systemPreamble,
+        conversationId: conversation.id,
+        agentId: job.agentId,
+        projectId: project.id,
+        promptText: (job.groupMode || conversation.kind === 'group') && ctxPolicy.includeHistory ? `${formatGroupTranscript(this.store.listMessages(conversation.id, { limit: 30 }), agent.name)}New message for you to respond to now:\n${job.text}` : job.text,
+        systemPreamble: fullPreamble,
         history: rawHistory,
         cwd,
-        externalSessionId,
+        readOnlyPolicy: project.policy.permissionMode === 'plan' || agent.modePref === 'plan',
         signal: controller.signal,
         emitEvent: (ev) => this.handleRuntimeEvent(sessionKey, ev),
+        requestApproval: (req) => this.requestToolLoopApproval(sessionKey, req, controller.signal),
+        emitNotice: (text) => this.addNoticeMessage(conversation.id, text),
       };
 
       const result = await executor.execute(sessionKey, input);
       if (this.activeBySession.get(sessionKey)?.jobId === job.jobId) {
-        this.store.upsertEngineSession({ id: sessionKey, projectId: project.id, agentId: agent.id, conversationId: conversation.id, cwd, externalSessionId: result.externalSessionId ?? null, state: 'idle' });
+        executor.recordExternalSession(conversation.id, agent.id, connectionId, result.externalSessionId ?? null);
+        this.store.upsertEngineSession({ id: sessionKey, projectId: project.id, agentId: agent.id, conversationId: conversation.id, cwd, state: 'idle' });
         const stopReason = controller.signal.aborted && result.stopReason !== 'cancelled' ? 'cancelled' : result.stopReason;
         this.handleRuntimeEvent(sessionKey, { type: 'turn_finished', turnId: job.jobId, stopReason, error: result.error ?? null });
       }
@@ -1154,10 +1179,74 @@ export class TurnEngine {
     this.handlePermissionRequest(info);
   }
 
-  private respondPermissionAny(sessionKey: string | null | undefined, externalKey: string, optionId: string | null): boolean {
+  private respondPermissionAny(sessionKey: string | null | undefined, externalKey: string, optionId: string | null, decisionStatus?: string): boolean {
+    const toolResolver = this.toolLoopApprovalResolvers.get(externalKey);
+    if (toolResolver) {
+      this.toolLoopApprovalResolvers.delete(externalKey);
+      toolResolver({ approved: decisionStatus === 'approved' || (decisionStatus === undefined && optionId !== null && !/^reject/i.test(optionId)), optionId });
+      return true;
+    }
     const extDelivered = sessionKey && this.externalTurnExecutor?.respondPermission ? this.externalTurnExecutor.respondPermission(sessionKey, externalKey, optionId) : false;
     if (extDelivered) return true;
     return this.runtime.respondPermission(externalKey, optionId);
+  }
+
+  async requestToolLoopApproval(sessionKey: string, req: ToolApprovalRequest, signal: AbortSignal): Promise<{ approved: boolean }> {
+    const externalKey = crypto.randomUUID();
+    return new Promise<{ approved: boolean }>((resolve) => {
+      let settled = false;
+      const finish = (res: { approved: boolean }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        this.toolLoopApprovalResolvers.delete(externalKey);
+        resolve(res);
+      };
+      this.toolLoopApprovalResolvers.set(externalKey, (res) => finish(res));
+      const timer = setTimeout(() => {
+        try { this.store.expireApproval(externalKey, 'expired'); } catch { /* ignore */ }
+        finish({ approved: false });
+      }, APPROVAL_TIMEOUT_MS);
+      const onAbort = () => {
+        try { this.store.expireApproval(externalKey, 'cancelled'); } catch { /* ignore */ }
+        finish({ approved: false });
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.requestExternalPermission({
+        externalKey,
+        sessionKey,
+        externalSessionId: sessionKey,
+        toolCallId: req.toolCallId,
+        toolTitle: req.toolTitle,
+        toolKind: req.toolKind,
+        rawInput: req.rawInput,
+        locations: req.locations,
+        options: req.options,
+      });
+      // If handlePermissionRequest auto-cancelled (no active turn / emergency stop), resolve promptly.
+      const row = this.store.getApproval(externalKey);
+      if (row && row.status !== 'pending') {
+        this.respondPermissionAny(sessionKey, externalKey, null, row.status === 'approved' ? 'approved' : 'cancelled');
+      }
+    });
+  }
+
+  async prepareAgentEngineSwitch(agentId: string): Promise<void> {
+    // Cancel active turns for this agent safely and wait briefly for external workers to exit before closing sessions.
+    const activeSessions = new Set<string>();
+    for (const [key, a] of this.activeBySession.entries()) if (a.agentId === agentId) activeSessions.add(key);
+    for (const convId of new Set([...this.activeBySession.values()].filter((a) => a.agentId === agentId).map((a) => a.conversationId))) {
+      await this.conversationCancel({ conversationId: convId, agentId }).catch(() => undefined);
+    }
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline) {
+      const stillExternal = [...this.activeBySession.values()].some((a) => a.agentId === agentId && a.external);
+      if (!stillExternal) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    for (const key of activeSessions) this.externalAborts.get(key)?.abort();
+    await this.closeSessionsForAgent(agentId);
   }
 
   private handlePermissionRequest(info: {
@@ -1424,7 +1513,7 @@ export class TurnEngine {
 
     let delivered = false;
     if (current.kind === 'permission') {
-      delivered = this.respondPermissionAny(current.engineSessionKey, current.id, optionIdToSend);
+      delivered = this.respondPermissionAny(current.engineSessionKey, current.id, optionIdToSend, status);
       const hint = this.permissionWriteHints.get(current.id);
       this.permissionWriteHints.delete(current.id);
       if (hint && status === 'approved') {
@@ -2289,6 +2378,8 @@ export class TurnEngine {
     this.pendingAppActionResolvers.clear();
     for (const ac of this.externalAborts.values()) ac.abort();
     this.externalAborts.clear();
+    for (const resolve of this.toolLoopApprovalResolvers.values()) resolve({ approved: false, optionId: null });
+    this.toolLoopApprovalResolvers.clear();
     if (this.externalTurnExecutor?.disposeAll) await this.externalTurnExecutor.disposeAll().catch(() => undefined);
     await this.runtime.close();
     this.terminals.disposeAll();

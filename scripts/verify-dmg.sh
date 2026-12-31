@@ -14,7 +14,8 @@ echo "SHA256:" && shasum -a 256 "$DMG"
 MOUNT="/tmp/kimia-dmg-mount-$$"
 mkdir -p "$MOUNT"
 hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT" >/tmp/kb-hdiutil.log
-trap 'hdiutil detach "$MOUNT" -quiet || true; rm -rf "$MOUNT"' EXIT
+VERIFY_TMP="$(mktemp -d /tmp/kimia-dmg-verify-XXXXXX)"
+trap 'pkill -9 -f "$VERIFY_TMP" 2>/dev/null || true; hdiutil detach "$MOUNT" -quiet || true; rm -rf "$MOUNT" "$VERIFY_TMP"' EXIT
 
 test -d "$MOUNT/Kimia.app" || { echo "Missing Kimia.app inside DMG"; exit 1; }
 test -L "$MOUNT/Applications" || { echo "Missing drag-to-Applications symlink in DMG"; exit 1; }
@@ -38,22 +39,31 @@ if [ "$ARCH" != "arm64" ]; then
   exit 0
 fi
 
-DEST_DIR="$HOME/Applications"
-mkdir -p "$DEST_DIR"
-pkill -f "$DEST_DIR/Kimia.app/Contents/MacOS/Kimia" 2>/dev/null || true
-rm -rf "$DEST_DIR/Kimia.app"
+DEST_DIR="$VERIFY_TMP/Applications"
+DATA_DIR="$VERIFY_TMP/data"
+mkdir -p "$DEST_DIR" "$DATA_DIR"
 ditto "$MOUNT/Kimia.app" "$DEST_DIR/Kimia.app"
 
 codesign -dv "$DEST_DIR/Kimia.app" 2>&1 | head -6 || true
-echo "Launching installed app via LaunchServices 'open'..."
-open -n "$DEST_DIR/Kimia.app"
-sleep 6
-if pgrep -f "$DEST_DIR/Kimia.app/Contents/MacOS/Kimia" >/dev/null; then
-  echo "Installed app is RUNNING from $DEST_DIR after LaunchServices open"
-  pkill -f "$DEST_DIR/Kimia.app/Contents/MacOS/Kimia" || true
+echo "Launching isolated DMG copy via LaunchServices 'open' with dedicated data dir (never touches ~/Applications/Kimia.app or real user data)..."
+open -n "$DEST_DIR/Kimia.app" --args --kimia-data-dir="$DATA_DIR"
+RUNNING=false
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if pgrep -f "$DEST_DIR/Kimia.app/Contents/MacOS/Kimia" >/dev/null; then
+    sleep 2
+    if pgrep -f "$DEST_DIR/Kimia.app/Contents/MacOS/Kimia" >/dev/null; then RUNNING=true; break; fi
+  fi
   sleep 1
-  echo "PASS: DMG verified and Kimia.app launched via LaunchServices"
+done
+if [ "$RUNNING" = "true" ]; then
+  echo "Isolated app is RUNNING from $DEST_DIR after LaunchServices open"
+  pkill -TERM -f "$DEST_DIR/Kimia.app/Contents/MacOS/Kimia" || true
+  sleep 2
+  pkill -9 -f "$DEST_DIR/Kimia.app/Contents/MacOS/Kimia" || true
+  pkill -9 -f "$VERIFY_TMP" || true
+  sleep 1
+  echo "PASS: DMG verified and Kimia.app launched via LaunchServices in isolated temp dir (Stable app untouched)"
 else
-  echo "FAIL: installed app did not stay running after open"
+  echo "FAIL: isolated app did not stay running after open"
   exit 1
 fi

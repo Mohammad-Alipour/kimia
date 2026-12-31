@@ -288,10 +288,20 @@ export class Orchestrator {
     return this.turnEngine.engineStartLogin();
   }
 
-  async setAgentEngineAssignment(agentId: string, connectionId: string, model?: string | null) {
-    // Close previous engine sessions first so switching provider never reuses an incompatible process session.
-    await this.turnEngine.closeSessionsForAgent(agentId);
-    return this.providers.setAgentAssignment(agentId, connectionId, model);
+  async setAgentEngineAssignment(
+    agentId: string,
+    connectionId: string,
+    model?: string | null,
+    opts?: { contextConfirmed?: boolean; contextMode?: 'fresh' | 'with-history' },
+  ) {
+    const prev = this.providers.getAgentAssignment(agentId);
+    const changing = prev.connectionId !== connectionId;
+    if (changing && !opts?.contextConfirmed) {
+      throw new AppError('CONTEXT_CONFIRMATION_REQUIRED', 'Explicit confirmation is required before changing an agent connection or transferring context.');
+    }
+    if (changing) await this.turnEngine.prepareAgentEngineSwitch(agentId);
+    const result = this.providers.setAgentAssignment(agentId, connectionId, model, { contextConfirmed: opts?.contextConfirmed ?? true, contextMode: opts?.contextMode ?? 'fresh' });
+    return result;
   }
 
   engineCancelLogin() {

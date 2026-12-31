@@ -1,29 +1,37 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import {
   AppError,
   MCP_SECRET_MASK,
   DEFAULT_KIMI_CONNECTION_ID,
+  LEGACY_PROVIDER_ID_MAP,
+  normalizeConnectionState,
   type AgentEngineAssignment,
+  type AgentSupportLevel,
   type ApiStyle,
   type CliKind,
-  type EngineStatus,
+  type ContextMode,
+  type ExecutionMode,
+  type ModelSelectionKind,
+  type ProviderCapabilities,
   type ProviderCatalogEntry,
   type ProviderConnectionPublic,
   type ProviderConnectionState,
   type ProviderMethod,
   type ProviderModelInfo,
   type ProviderTransportKind,
+  type EngineStatus,
+  type VerificationLevel,
 } from '@kimi-bot/protocol';
 import { newId, nowIso, type RepositoryStore } from '@kimi-bot/storage';
 import type { TerminalManager } from '@kimi-bot/tools';
-import { AcpProcess, minimalChildEnv } from '@kimi-bot/kimi-adapter';
+import { AcpProcess, minimalChildEnv, mcpDefsToAcp } from '@kimi-bot/kimi-adapter';
 import type { SecretCipher } from '../secrets.js';
-import { UNIVERSAL_PROVIDER_CATALOG, getCatalogEntry, getMethodOption } from './catalog.js';
+import type { McpServer } from '@agentclientprotocol/sdk';
+import { UNIVERSAL_PROVIDER_CATALOG, getCatalogEntry, getMethodOptionById } from './catalog.js';
 import {
   checkOllamaVersion,
   listAnthropicModels,
@@ -31,20 +39,30 @@ import {
   listOllamaModels,
   listOpenAiModels,
   listOpenRouterFreeModels,
+  streamOpenAiChat,
+  streamAnthropicChat,
+  streamGeminiChat,
   validateProviderBaseUrl,
 } from './api-clients.js';
 import { defaultCliSearchDirs, findBundledOpenCodeCli, resolveCliOnDisk, scanLocalAiTools, type DiscoveryScanOptions } from './discovery.js';
-
-const execFileAsync = promisify(execFile);
+import { parseCliAuthStatus, isTokenExpiredMessage } from './auth-status.js';
+import { resolveMcpTransportSecrets } from '../mcp-secrets.js';
 
 export const CONNECTIONS_KV_KEY = 'universalProviders.connections.v1';
 export const ASSIGNMENTS_KV_KEY = 'universalProviders.assignments.v1';
+export const EXTERNAL_SESSIONS_KV_KEY = 'universalProviders.externalSessions.v1';
 
 export interface StoredProviderConnection {
   id: string;
   providerId: string;
   label: string;
+  accountLabel: string;
+  accountTypeLabel: string;
+  adapterKey: string;
+  engineId: string;
+  engineLabel: string;
   method: ProviderMethod;
+  methodOptionId: string;
   transportKind: ProviderTransportKind;
   apiStyle?: ApiStyle;
   cliKind?: CliKind;
@@ -56,6 +74,10 @@ export interface StoredProviderConnection {
   defaultModel: string | null;
   customModelsText: string;
   models: ProviderModelInfo[];
+  capabilities: ProviderCapabilities;
+  executionMode: ExecutionMode;
+  verificationLevel: VerificationLevel;
+  lastVerifiedAt: string | null;
   status: ProviderConnectionState;
   statusDetail: string;
   createdAt: string;
@@ -65,27 +87,35 @@ export interface StoredProviderConnection {
 
 export interface CreateProviderConnectionInput {
   providerId: string;
-  method: ProviderMethod;
+  method?: ProviderMethod;
+  methodOptionId?: string;
   label?: string;
+  accountLabel?: string;
   baseUrl?: string;
   binaryPath?: string;
   apiKey?: string;
   defaultModel?: string;
   customModelsText?: string;
+  executionMode?: ExecutionMode;
 }
 
 export interface UpdateProviderConnectionPatch {
   label?: string;
+  accountLabel?: string;
   baseUrl?: string;
   binaryPath?: string;
   apiKey?: string;
   defaultModel?: string | null;
   customModelsText?: string;
+  executionMode?: ExecutionMode;
 }
 
 export interface ProviderManagerHooks {
   onConnectionsChanged?: () => void;
   onExternalSessionsCloseForConnection?: (connectionId: string) => void;
+  getBuiltinKimiStatus: () => EngineStatus;
+  getPtyHelperPath?: () => string | null;
+  emitStream?: (ev: { kind: 'run_event' | 'terminal_output'; data: unknown }) => void;
 }
 
 function customModelsToList(text: string): ProviderModelInfo[] {
@@ -110,26 +140,107 @@ function mergeModels(primary: ProviderModelInfo[], extraText: string): ProviderM
 function pickDefaultModel(providerId: string, models: ProviderModelInfo[]): string | null {
   if (!models.length) return null;
   const findMatch = (re: RegExp) => models.find((m) => re.test(m.id))?.id;
-  if (providerId.includes('openai')) return findMatch(/gpt-4o-mini|gpt-4\.1-mini|^gpt-5/i) || models[0].id;
-  if (providerId.includes('anthropic') || providerId.includes('claude')) return findMatch(/claude-sonnet/i) || models[0].id;
-  if (providerId.includes('gemini')) return findMatch(/gemini.*flash/i) || models[0].id;
-  if (providerId === 'openrouter') return findMatch(/deepseek|llama|qwen/i) || models[0].id;
+  if (providerId === 'openai') return findMatch(/gpt-4o-mini|gpt-4\.1-mini|^gpt-5/i) || models[0].id;
+  if (providerId === 'anthropic') return findMatch(/claude-sonnet/i) || models[0].id;
+  if (providerId === 'google' || providerId === 'gemini-api') return findMatch(/gemini.*flash/i) || models[0].id;
   return models[0].id;
 }
 
+function computeCapabilitiesFor(optAdapterDefaults: { supportsToolLoop: boolean; defaultAgentLevel: AgentSupportLevel; defaultModelSelection: ModelSelectionKind }, record: Pick<StoredProviderConnection, 'transportKind' | 'executionMode' | 'models' | 'defaultModel' | 'providerId'>): ProviderCapabilities {
+  if (record.transportKind === 'builtin-kimi') {
+    return { chat: true, streaming: true, toolCalling: true, agentLevel: 'full-agent', modelSelection: 'list' };
+  }
+  if (record.transportKind === 'api' || record.transportKind === 'local') {
+    const modelInfo = record.models.find((m) => m.id === record.defaultModel);
+    const modelSupportsTools = modelInfo?.supportsTools !== false;
+    const toolCalling = record.executionMode === 'agent' && optAdapterDefaults.supportsToolLoop && modelSupportsTools;
+    const level: AgentSupportLevel = toolCalling
+      ? (record.providerId === 'ollama' || record.providerId === 'lm-studio' ? 'limited-agent' : optAdapterDefaults.defaultAgentLevel)
+      : 'chat-only';
+    return {
+      chat: true,
+      streaming: true,
+      toolCalling,
+      agentLevel: level,
+      modelSelection: record.providerId === 'custom' && optAdapterDefaults.defaultModelSelection === 'freeform' ? 'freeform' : 'list',
+    };
+  }
+  if (record.transportKind === 'acp') {
+    return { chat: true, streaming: true, toolCalling: true, agentLevel: 'full-agent', modelSelection: record.models.length ? 'list' : 'engine-managed' };
+  }
+  // External CLI engines manage tools themselves; Codex/Claude models are engine-managed unless explicit models discovered.
+  return {
+    chat: true,
+    streaming: true,
+    toolCalling: false,
+    agentLevel: optAdapterDefaults.defaultAgentLevel === 'chat-only' ? 'limited-agent' : optAdapterDefaults.defaultAgentLevel,
+    modelSelection: record.models.length && optAdapterDefaults.defaultModelSelection === 'list' ? 'list' : optAdapterDefaults.defaultModelSelection,
+  };
+}
+
+function legacyMethodOptionId(oldProviderId: string, method: string, mappedProviderId?: string): string {
+  const map: Record<string, string> = {
+    'openai-api:api-key': 'openai-api-key',
+    'openai-codex:api-key': 'openai-api-key',
+    'openai-codex:oauth-cli': 'openai-codex-oauth',
+    'openai-codex:cli-session': 'openai-codex-session',
+    'anthropic-api:api-key': 'anthropic-api-key',
+    'anthropic-claude:api-key': 'anthropic-api-key',
+    'anthropic-claude:oauth-cli': 'anthropic-claude-oauth',
+    'anthropic-claude:cli-session': 'anthropic-claude-session',
+    'kimi-code:builtin-kimi': 'moonshot-kimi-builtin',
+    'kimi-code:api-key': 'moonshot-api-key',
+    'moonshot-api:api-key': 'moonshot-api-key',
+    'google-gemini:api-key': 'google-gemini-api-key',
+    'gemini-api:api-key': 'google-gemini-api-key',
+    'google-gemini:acp': 'google-gemini-cli-acp',
+    'google-antigravity:acp': 'google-antigravity-acp',
+    'cursor:oauth-cli': 'cursor-oauth',
+    'cursor:api-key': 'cursor-api-key',
+    'cursor:cli-session': 'cursor-session',
+    'opencode:acp': 'opencode-acp',
+    'openrouter:api-key': 'openrouter-api-key',
+    'deepseek:api-key': 'deepseek-api-key',
+    'groq:api-key': 'groq-api-key',
+    'mistral:api-key': 'mistral-api-key',
+    'ollama:local-endpoint': 'ollama-detected',
+    'lm-studio:local-endpoint': 'lm-studio-detected',
+    'custom-openai:custom-openai': 'custom-openai-endpoint',
+  };
+  if (map[oldProviderId + ':' + method]) return map[oldProviderId + ':' + method];
+  if (mappedProviderId === 'moonshot' && method === 'api-key') return 'moonshot-api-key';
+  return '';
+}
+
+function runProcQuiet(file: string, args: string[], timeoutMs: number, env: NodeJS.ProcessEnv): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFileQuiet(file, args, timeoutMs, env).then(resolve);
+  });
+}
+
+function execFileQuiet(file: string, args: string[], timeoutMs: number, env: NodeJS.ProcessEnv): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(file, args, { timeout: timeoutMs, maxBuffer: 256 * 1024, env, shell: false }, (err, stdout, stderr) => {
+      let code: number | null = 0;
+      if (err) {
+        const e = err as { code?: number | string | null; killed?: boolean };
+        if (e.killed) code = null;
+        else code = typeof e.code === 'number' ? e.code : 1;
+      }
+      resolve({ code, stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+}
+
 export class UniversalProviderManager {
-  private loginTerminals = new Map<string, string>(); // connectionId -> terminalId
+  private loginTerminals = new Map<string, string>();
 
   constructor(
     private store: RepositoryStore,
     private appDataDir: string,
     private cipher: SecretCipher | undefined,
     private terminals: TerminalManager,
-    private hooks: ProviderManagerHooks & {
-      getBuiltinKimiStatus: () => EngineStatus;
-      getPtyHelperPath?: () => string | null;
-      emitStream?: (ev: { kind: 'run_event' | 'terminal_output'; data: unknown }) => void;
-    },
+    private hooks: ProviderManagerHooks,
   ) {}
 
   catalog(): ProviderCatalogEntry[] {
@@ -137,8 +248,93 @@ export class UniversalProviderManager {
   }
 
   private readStored(): StoredProviderConnection[] {
-    const raw = this.store.getKv<StoredProviderConnection[]>(CONNECTIONS_KV_KEY, []);
-    return Array.isArray(raw) ? raw : [];
+    const raw = this.store.getKv<Array<Partial<StoredProviderConnection> & { providerId?: string; method?: string }>>(CONNECTIONS_KV_KEY, []);
+    if (!Array.isArray(raw)) return [];
+    let migrated = false;
+    const out: StoredProviderConnection[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const migratedItem = this.migrateRecord(item);
+      if (migratedItem !== item) migrated = true;
+      if (migratedItem) out.push(migratedItem);
+    }
+    if (migrated) {
+      try { this.store.setKv(CONNECTIONS_KV_KEY, out); } catch { /* non-fatal */ }
+    }
+    return out;
+  }
+
+  private migrateRecord(item: Record<string, unknown> | Partial<StoredProviderConnection>): StoredProviderConnection | null {
+    const base0 = item as Partial<StoredProviderConnection>;
+    const oldProviderId = String(base0.providerId || '');
+    let providerId = LEGACY_PROVIDER_ID_MAP[oldProviderId] || oldProviderId;
+    let entry = getCatalogEntry(providerId);
+    if (!entry) {
+      if (base0.baseUrl && typeof base0.baseUrl === 'string') {
+        providerId = 'custom';
+        entry = getCatalogEntry('custom');
+      }
+      if (!entry) return null;
+    }
+    const method = String(base0.method || 'api-key') as ProviderMethod;
+    const methodOptionId = String(base0.methodOptionId || '') || legacyMethodOptionId(oldProviderId, method, providerId);
+    // Resolve exact catalog option by preferred id, else match legacy method/transport on this grouped provider, else keep entry default.
+    const methods = entry.methods;
+    const opt = methods.find((m) => m.id === methodOptionId)
+      || methods.find((m) => m.method === method)
+      || (method === 'custom-openai' ? methods.find((m) => m.method === 'api-key' || m.id === 'custom-openai-endpoint') : undefined)
+      || methods[0]!;
+    const nextStatus = normalizeConnectionState(base0.status);
+    const changed = (
+      oldProviderId !== providerId ||
+      base0.methodOptionId !== opt.id ||
+      base0.status !== nextStatus ||
+      base0.adapterKey !== opt.adapterKey ||
+      !base0.capabilities ||
+      !base0.accountLabel ||
+      base0.verificationLevel === undefined
+    );
+    const base = item as Partial<StoredProviderConnection>;
+    const capabilities = base.capabilities || computeCapabilitiesFor(opt, {
+      transportKind: opt.transportKind,
+      executionMode: opt.supportsToolLoop ? 'agent' : 'agent',
+      models: base.models || [],
+      defaultModel: base.defaultModel ?? null,
+      providerId,
+    });
+    const rec: StoredProviderConnection = {
+      id: String(base.id || newId()),
+      providerId,
+      label: String(base.label || `${entry.name} — ${opt.engineLabel}`),
+      accountLabel: String(base.accountLabel || opt.defaultAccountLabel),
+      accountTypeLabel: String(base.accountTypeLabel || opt.accountTypeLabel),
+      adapterKey: String(base.adapterKey && base.adapterKey === opt.adapterKey ? base.adapterKey : opt.adapterKey),
+      engineId: String(base.engineId || opt.engineId),
+      engineLabel: String(base.engineLabel || opt.engineLabel),
+      method: opt.method,
+      methodOptionId: opt.id,
+      transportKind: opt.transportKind,
+      ...(base.apiStyle ? { apiStyle: base.apiStyle } : opt.apiStyle ? { apiStyle: opt.apiStyle } : {}),
+      ...(base.cliKind ? { cliKind: base.cliKind } : opt.cliKind ? { cliKind: opt.cliKind } : {}),
+      baseUrl: base.baseUrl ?? opt.defaultBaseUrl ?? null,
+      binaryPath: base.binaryPath ?? null,
+      acpArgs: Array.isArray(base.acpArgs) ? base.acpArgs : [...(opt.acpArgs || [])],
+      envKeyName: base.envKeyName ?? opt.envKeyName ?? null,
+      secretRef: base.secretRef ?? null,
+      defaultModel: base.defaultModel ?? null,
+      customModelsText: base.customModelsText || '',
+      models: base.models || [],
+      capabilities,
+      executionMode: base.executionMode || 'agent',
+      verificationLevel: base.verificationLevel || 'configured',
+      lastVerifiedAt: base.lastVerifiedAt ?? null,
+      status: nextStatus,
+      statusDetail: String(base.statusDetail || '').slice(0, 600),
+      createdAt: String(base.createdAt || nowIso()),
+      updatedAt: String(base.updatedAt || nowIso()),
+      lastCheckedAt: base.lastCheckedAt ?? null,
+    };
+    return changed ? rec : (item as StoredProviderConnection);
   }
 
   private writeStored(list: StoredProviderConnection[]): void {
@@ -160,23 +356,29 @@ export class UniversalProviderManager {
   private builtinPublic(): ProviderConnectionPublic {
     const st = this.hooks.getBuiltinKimiStatus();
     const models: ProviderModelInfo[] = (st.availableModels || []).map((m) => ({ id: m.value, label: m.name }));
-    let status: ProviderConnectionState = 'available';
-    let detail = 'Kimi Code CLI not detected yet. Install official Kimi Code or configure binary in the Kimi Code card below.';
+    let status: ProviderConnectionState = 'not_connected';
+    let detail = 'Kimi Code CLI not detected yet. Install official Kimi Code or choose its binary path below.';
     if (st.detected && st.authState === 'authenticated') {
       status = 'ready';
-      detail = `Kimi Code CLI ${st.version || ''} connected and authenticated via official ACP.`.trim();
+      detail = `Kimi Code ${st.version || ''} connected via official ACP.`.trim();
     } else if (st.detected && st.authState === 'auth_required') {
       status = 'auth_required';
-      detail = `Kimi Code CLI detected (${st.version || ''}) but sign-in is required.`.trim();
+      detail = 'Kimi Code CLI detected, but sign-in is required.';
     } else if (st.detected) {
       status = 'connected';
-      detail = `Kimi Code CLI detected (${st.version || 'unknown version'}) at ${st.path || 'PATH'}.`;
+      detail = `Kimi Code CLI detected (${st.version || 'version unknown'}).`;
     }
     return {
       id: DEFAULT_KIMI_CONNECTION_ID,
-      providerId: 'kimi-code',
-      label: 'Kimi Code (Built-in ACP)',
+      providerId: 'moonshot',
+      label: 'Kimi Code',
+      accountLabel: 'Personal account',
+      accountTypeLabel: 'Kimi account',
+      adapterKey: 'kimi-builtin',
+      engineId: 'kimi-code',
+      engineLabel: 'Kimi Code',
       method: 'builtin-kimi',
+      methodOptionId: 'moonshot-kimi-builtin',
       transportKind: 'builtin-kimi',
       baseUrl: null,
       binaryPath: st.path || null,
@@ -186,6 +388,10 @@ export class UniversalProviderManager {
       defaultModel: st.availableModels?.[0]?.value ?? null,
       customModelsText: '',
       models,
+      capabilities: { chat: true, streaming: true, toolCalling: true, agentLevel: 'full-agent', modelSelection: 'list' },
+      executionMode: 'agent',
+      verificationLevel: st.detected && st.authState === 'authenticated' ? 'verified' : 'configured',
+      lastVerifiedAt: st.detected && st.authState === 'authenticated' ? nowIso() : null,
       status,
       statusDetail: detail,
       isBuiltin: true,
@@ -196,26 +402,37 @@ export class UniversalProviderManager {
   }
 
   private toPublic(r: StoredProviderConnection): ProviderConnectionPublic {
+    const capabilities = r.capabilities || { chat: true, streaming: true, toolCalling: false, agentLevel: 'limited-agent', modelSelection: 'list' };
     const out: ProviderConnectionPublic = {
       id: r.id,
       providerId: r.providerId,
       label: r.label,
+      accountLabel: r.accountLabel || 'Personal account',
+      accountTypeLabel: r.accountTypeLabel || 'Account',
+      adapterKey: r.adapterKey || '',
+      engineId: r.engineId || 'custom',
+      engineLabel: r.engineLabel || 'Engine',
       method: r.method,
+      methodOptionId: r.methodOptionId || '',
       transportKind: r.transportKind,
-      baseUrl: r.baseUrl,
-      binaryPath: r.binaryPath,
+      baseUrl: r.baseUrl ?? null,
+      binaryPath: r.binaryPath ?? null,
       acpArgs: r.acpArgs || [],
       envKeyName: r.envKeyName ?? null,
       hasSecret: Boolean(r.secretRef),
       defaultModel: r.defaultModel ?? null,
       customModelsText: r.customModelsText || '',
       models: r.models || [],
+      capabilities,
+      executionMode: r.executionMode || 'agent',
+      verificationLevel: r.verificationLevel || 'configured',
+      lastVerifiedAt: r.lastVerifiedAt ?? null,
       status: r.status,
-      statusDetail: r.statusDetail,
+      statusDetail: r.statusDetail || '',
       isBuiltin: false,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
-      lastCheckedAt: r.lastCheckedAt,
+      lastCheckedAt: r.lastCheckedAt ?? null,
     };
     if (r.apiStyle) out.apiStyle = r.apiStyle;
     if (r.cliKind) out.cliKind = r.cliKind;
@@ -245,7 +462,7 @@ export class UniversalProviderManager {
     return ref;
   }
 
-  private resolveBinaryPath(method: ProviderMethod, providerId: string, explicit?: string): string | null {
+  private resolveBinaryPath(providerId: string, optId: string, explicit?: string): string | null {
     if (explicit && explicit.trim()) {
       const p = explicit.trim();
       try {
@@ -256,8 +473,8 @@ export class UniversalProviderManager {
         throw new AppError('INVALID_BINARY_PATH', `Executable not found or not executable at: ${p}`);
       }
     }
-    const catalogMethod = UNIVERSAL_PROVIDER_CATALOG.find((e) => e.id === providerId)?.methods.find((m) => m.method === method);
-    const candidates = catalogMethod?.binaryCandidates?.length ? catalogMethod.binaryCandidates : (catalogMethod?.binaryName ? [catalogMethod.binaryName] : []);
+    const opt = getCatalogEntry(providerId)?.methods.find((m) => m.id === optId);
+    const candidates = opt?.binaryCandidates?.length ? opt.binaryCandidates : (opt?.binaryName ? [opt.binaryName] : []);
     const dirs = defaultCliSearchDirs();
     for (const c of candidates) {
       const found = resolveCliOnDisk(c, dirs);
@@ -270,14 +487,13 @@ export class UniversalProviderManager {
   }
 
   async createConnection(input: CreateProviderConnectionInput): Promise<ProviderConnectionPublic> {
-    const entry = getCatalogEntry(input.providerId);
+    const providerId = LEGACY_PROVIDER_ID_MAP[input.providerId] || input.providerId;
+    const entry = getCatalogEntry(providerId);
     if (!entry) throw new AppError('INVALID_PROVIDER', `Unknown provider '${input.providerId}'`);
-    const opt = entry.methods.find((m) => m.method === input.method);
-    if (!opt) throw new AppError('INVALID_METHOD', `Connection method '${input.method}' is not supported for ${entry.name}`);
+    const opt = getMethodOptionById(providerId, input.methodOptionId, input.method);
+    if (!opt) throw new AppError('INVALID_METHOD', `Connection method not supported for ${entry.name}`);
 
-    if (opt.method === 'builtin-kimi' || opt.transportKind === 'builtin-kimi') {
-      return this.builtinPublic();
-    }
+    if (opt.transportKind === 'builtin-kimi') return this.builtinPublic();
 
     const transportKind = opt.transportKind;
     const baseUrlRaw = input.baseUrl !== undefined ? input.baseUrl.trim() : (opt.defaultBaseUrl || '');
@@ -289,25 +505,30 @@ export class UniversalProviderManager {
 
     let binaryPath: string | null = null;
     if (transportKind === 'cli' || transportKind === 'acp') {
-      binaryPath = this.resolveBinaryPath(input.method, input.providerId, input.binaryPath);
+      binaryPath = this.resolveBinaryPath(providerId, opt.id, input.binaryPath);
       if (!binaryPath) {
-        throw new AppError('ENGINE_NOT_FOUND', `Official binary for ${entry.name} was not found in PATH. Install the official CLI or specify its absolute path in Base/Binary path.`);
+        throw new AppError('ENGINE_NOT_FOUND', `Official binary for ${opt.engineLabel} was not found in PATH. Install the official CLI or provide its binary path.`);
       }
     }
 
     let secretRef: string | null = null;
     const apiKey = input.apiKey?.trim() || '';
-    if (opt.requiresKey && !apiKey) {
-      throw new AppError('API_KEY_REQUIRED', `API key is required for ${opt.label}`);
-    }
+    if (opt.requiresKey && !apiKey) throw new AppError('API_KEY_REQUIRED', `API key is required for ${opt.label}`);
     if (apiKey) secretRef = this.encryptKey(apiKey);
 
     const now = nowIso();
+    const executionMode: ExecutionMode = input.executionMode || 'agent';
     const record: StoredProviderConnection = {
       id: newId(),
-      providerId: entry.id,
-      label: (input.label || '').trim() || `${entry.name} — ${opt.label.replace(/\s*\(.*\)\s*$/, '').slice(0, 50)}`,
+      providerId,
+      label: (input.label || '').trim() || `${opt.engineLabel === entry.name ? entry.name : `${entry.name} · ${opt.engineLabel}`}`.slice(0, 100),
+      accountLabel: (input.accountLabel || '').trim() || opt.defaultAccountLabel,
+      accountTypeLabel: opt.accountTypeLabel,
+      adapterKey: opt.adapterKey,
+      engineId: opt.engineId,
+      engineLabel: opt.engineLabel,
       method: opt.method,
+      methodOptionId: opt.id,
       transportKind,
       ...(opt.apiStyle ? { apiStyle: opt.apiStyle } : {}),
       ...(opt.cliKind ? { cliKind: opt.cliKind } : {}),
@@ -319,25 +540,27 @@ export class UniversalProviderManager {
       defaultModel: input.defaultModel?.trim() || null,
       customModelsText: input.customModelsText || '',
       models: mergeModels([], input.customModelsText || ''),
+      capabilities: { chat: true, streaming: true, toolCalling: false, agentLevel: 'chat-only', modelSelection: opt.defaultModelSelection },
+      executionMode,
+      verificationLevel: 'configured',
+      lastVerifiedAt: null,
       status: 'installed',
-      statusDetail: 'Connection created; running initial verification…',
+      statusDetail: 'Verifying connection…',
       createdAt: now,
       updatedAt: now,
       lastCheckedAt: null,
     };
+    record.capabilities = computeCapabilitiesFor(opt, record);
 
     this.saveOne(record);
-    try {
-      await this.testConnection(record.id);
-    } catch {
-      // testConnection already records truthful error status on the record.
-    }
+    try { await this.testConnection(record.id); } catch { /* status already recorded */ }
     return this.toPublic(this.getStored(record.id)!);
   }
 
   async updateConnection(connectionId: string, patch: UpdateProviderConnectionPatch): Promise<ProviderConnectionPublic> {
     const current = this.getStored(connectionId);
-    if (!current) throw new AppError('NOT_FOUND', 'Provider connection not found (or built-in engine cannot be edited here)');
+    if (!current) throw new AppError('NOT_FOUND', 'Provider connection not found');
+    const opt = getMethodOptionById(current.providerId, current.methodOptionId, current.method);
 
     let nextSecretRef = current.secretRef;
     let rotatedOldRef: string | null = null;
@@ -346,16 +569,12 @@ export class UniversalProviderManager {
       if (!trimmed) {
         if (nextSecretRef) rotatedOldRef = nextSecretRef;
         nextSecretRef = null;
-      } else if (nextSecretRef) {
-        // Reuse existing ref if identical secret (avoid churn).
-        const oldPlain = this.decryptKey(nextSecretRef);
-        if (oldPlain !== trimmed) {
-          const fresh = this.encryptKey(trimmed);
-          rotatedOldRef = nextSecretRef;
-          nextSecretRef = fresh;
-        }
       } else {
-        nextSecretRef = this.encryptKey(trimmed);
+        const oldPlain = nextSecretRef ? this.decryptKey(nextSecretRef) : null;
+        if (oldPlain !== trimmed) {
+          nextSecretRef = this.encryptKey(trimmed);
+          rotatedOldRef = current.secretRef;
+        }
       }
     }
 
@@ -363,87 +582,116 @@ export class UniversalProviderManager {
       ? (current.transportKind === 'api' || current.transportKind === 'local' ? validateProviderBaseUrl(patch.baseUrl) : (patch.baseUrl.trim() || null))
       : current.baseUrl;
     let nextBinary = current.binaryPath;
-    if (patch.binaryPath !== undefined && patch.binaryPath.trim()) {
-      nextBinary = this.resolveBinaryPath(current.method, current.providerId, patch.binaryPath);
-    }
+    if (patch.binaryPath !== undefined && patch.binaryPath.trim()) nextBinary = this.resolveBinaryPath(current.providerId, current.methodOptionId, patch.binaryPath);
 
+    const customText = patch.customModelsText !== undefined ? patch.customModelsText : current.customModelsText;
+    const nonCustomModels = current.models.filter((m) => m.pricingNote !== 'Custom configured model ID');
     const updated: StoredProviderConnection = {
       ...current,
       label: patch.label !== undefined ? (patch.label.trim() || current.label) : current.label,
+      accountLabel: patch.accountLabel !== undefined ? (patch.accountLabel.trim() || current.accountLabel) : current.accountLabel,
       baseUrl: nextBaseUrl,
       binaryPath: nextBinary,
       secretRef: nextSecretRef,
       defaultModel: patch.defaultModel !== undefined ? (patch.defaultModel?.trim() || null) : current.defaultModel,
-      customModelsText: patch.customModelsText !== undefined ? patch.customModelsText : current.customModelsText,
-      models: customModelsToList(patch.customModelsText !== undefined ? patch.customModelsText : current.customModelsText).length
-        ? mergeModels(current.models.filter((m) => m.pricingNote !== 'Custom configured model ID'), patch.customModelsText !== undefined ? patch.customModelsText : current.customModelsText)
-        : current.models,
+      customModelsText: customText,
+      models: mergeModels(nonCustomModels, customText),
+      executionMode: patch.executionMode || current.executionMode,
       updatedAt: nowIso(),
     };
+    updated.capabilities = computeCapabilitiesFor(opt || { supportsToolLoop: current.capabilities.toolCalling, defaultAgentLevel: current.capabilities.agentLevel, defaultModelSelection: current.capabilities.modelSelection }, updated);
 
     storeTransaction(this.store, () => {
       this.saveOne(updated);
       if (rotatedOldRef) this.store.deleteSecretBlob(rotatedOldRef);
     });
-
     this.hooks.onExternalSessionsCloseForConnection?.(connectionId);
-    try { await this.testConnection(connectionId); } catch { /* status recorded */ }
+    try { await this.testConnection(connectionId); } catch { /* recorded */ }
     return this.toPublic(this.getStored(connectionId)!);
   }
 
-  async deleteConnection(connectionId: string, confirmed: boolean): Promise<{ ok: boolean }> {
-    if (!confirmed) throw new AppError('CONFIRMATION_REQUIRED', 'Explicit confirmation is required to delete a provider connection');
+  async deleteConnection(connectionId: string, confirmed: boolean, replacementConnectionId?: string | null): Promise<{ ok: boolean }> {
+    if (!confirmed) throw new AppError('CONFIRMATION_REQUIRED', 'Explicit confirmation is required to disconnect this account');
     const current = this.getStored(connectionId);
     if (!current) return { ok: true };
+    const replacement = replacementConnectionId && replacementConnectionId !== connectionId
+      ? (replacementConnectionId === DEFAULT_KIMI_CONNECTION_ID ? DEFAULT_KIMI_CONNECTION_ID : this.getStored(replacementConnectionId)?.id || DEFAULT_KIMI_CONNECTION_ID)
+      : DEFAULT_KIMI_CONNECTION_ID;
+
     storeTransaction(this.store, () => {
       this.writeStored(this.readStored().filter((c) => c.id !== connectionId));
       if (current.secretRef) this.store.deleteSecretBlob(current.secretRef);
     });
-    // Remap agents assigned to deleted connection back to default Kimi so work is not orphaned.
+
+    // Remap assigned agents to chosen replacement with fresh context (never leak old context implicitly).
     const map = this.readAssignmentsMap();
     let changed = false;
     for (const [agentId, a] of Object.entries(map)) {
       if (a.connectionId === connectionId) {
-        map[agentId] = { agentId, connectionId: DEFAULT_KIMI_CONNECTION_ID, model: null };
+        map[agentId] = { agentId, connectionId: replacement, model: null, contextMode: 'fresh', contextApprovedForConnectionId: replacement, contextSinceIso: nowIso() };
         changed = true;
       }
     }
     if (changed) this.writeAssignmentsMap(map);
+    this.clearAllExternalSessionsForConnection(connectionId);
     this.hooks.onExternalSessionsCloseForConnection?.(connectionId);
     this.notifyChanged();
     return { ok: true };
+  }
+
+  getConnectionUsage(connectionId: string): { agents: Array<{ id: string; name: string }> } {
+    const map = this.readAssignmentsMap();
+    const agents: Array<{ id: string; name: string }> = [];
+    for (const [agentId, a] of Object.entries(map)) {
+      if (a.connectionId === connectionId) {
+        const ag = this.store.getAgent(agentId);
+        if (ag) agents.push({ id: ag.id, name: ag.name });
+      }
+    }
+    return { agents };
   }
 
   private notifyChanged(): void {
     try {
       this.hooks.onConnectionsChanged?.();
       this.hooks.emitStream?.({ kind: 'run_event', data: { type: 'providers_changed' } });
-    } catch { /* ignore listener errors */ }
+    } catch { /* ignore */ }
   }
 
-  // ---------------------------------------------------------------- Test & model discovery
+  // ---------------------------------------------------------------- Test, verify & model discovery
 
   async testConnection(connectionId: string): Promise<ProviderConnectionPublic> {
     if (connectionId === DEFAULT_KIMI_CONNECTION_ID) return this.builtinPublic();
     const record = this.getStored(connectionId);
     if (!record) throw new AppError('NOT_FOUND', 'Provider connection not found');
-    const opt = getMethodOption(record.providerId, record.method);
-    const secrets: string[] = [];
+    const opt = getMethodOptionById(record.providerId, record.methodOptionId, record.method);
 
-    const applyResult = (status: ProviderConnectionState, statusDetail: string, models?: ProviderModelInfo[]) => {
+    const applyResult = (
+      status: ProviderConnectionState,
+      statusDetail: string,
+      verificationLevel: VerificationLevel,
+      models?: ProviderModelInfo[],
+      modelSelection?: ModelSelectionKind,
+    ): ProviderConnectionPublic => {
       const fresh = this.getStored(connectionId)!;
-      const nextModels = models !== undefined
-        ? mergeModels(models, fresh.customModelsText)
-        : mergeModels(fresh.models, fresh.customModelsText);
+      const nextModels = models !== undefined ? mergeModels(models, fresh.customModelsText) : mergeModels(fresh.models, fresh.customModelsText);
+      const nextModel = fresh.defaultModel && nextModels.some((m) => m.id === fresh.defaultModel)
+        ? fresh.defaultModel
+        : (fresh.defaultModel || pickDefaultModel(fresh.providerId, nextModels));
+      const now = nowIso();
       const next: StoredProviderConnection = {
         ...fresh,
         status,
         statusDetail: statusDetail.slice(0, 600),
         models: nextModels,
-        defaultModel: fresh.defaultModel && nextModels.some((m) => m.id === fresh.defaultModel) ? fresh.defaultModel : (fresh.defaultModel || pickDefaultModel(fresh.providerId, nextModels)),
-        lastCheckedAt: nowIso(),
-        updatedAt: nowIso(),
+        defaultModel: nextModel,
+        verificationLevel,
+        lastVerifiedAt: verificationLevel === 'verified' || verificationLevel === 'live_tested' ? now : fresh.lastVerifiedAt,
+        lastCheckedAt: now,
+        updatedAt: now,
       };
+      next.capabilities = computeCapabilitiesFor(opt || { supportsToolLoop: fresh.capabilities.toolCalling, defaultAgentLevel: fresh.capabilities.agentLevel, defaultModelSelection: fresh.capabilities.modelSelection }, next);
+      if (modelSelection) next.capabilities = { ...next.capabilities, modelSelection };
       this.saveOne(next);
       this.notifyChanged();
       return this.toPublic(next);
@@ -451,80 +699,59 @@ export class UniversalProviderManager {
 
     try {
       const key = this.decryptKey(record.secretRef);
-      if (key) secrets.push(key);
 
       if (record.transportKind === 'api' || record.transportKind === 'local') {
         const baseUrl = record.baseUrl!;
         if (record.apiStyle === 'ollama') {
           const ver = await checkOllamaVersion(baseUrl);
-          if (!ver) {
-            return applyResult('available', `Ollama server is not responding at ${baseUrl}. Start Ollama and click Test.`);
-          }
+          if (!ver) return applyResult('not_connected', `Ollama server is not responding at ${baseUrl}. Start Ollama and click Test.`, freshVerification(record), undefined);
           const models = await listOllamaModels(baseUrl);
-          return applyResult('ready', `Connected to Ollama v${ver} at ${baseUrl} — ${models.length} local model(s) installed. No account required.`, models);
+          return applyResult('ready', `Ollama connected (${models.length} local model(s) installed).`, 'verified', models);
         }
         if (record.apiStyle === 'anthropic') {
-          if (!key) return applyResult('auth_required', 'Anthropic API key is missing. Add your API key in Edit.');
+          if (!key) return applyResult('auth_required', 'API key is missing. Enter your Anthropic API key to connect.', 'configured');
           const models = await listAnthropicModels(baseUrl, key);
-          return applyResult('ready', `Anthropic Messages API key verified — ${models.length} models available. Billed per token.`, models);
+          return applyResult('ready', `Anthropic API key verified (${models.length} models).`, 'verified', models);
         }
         if (record.apiStyle === 'gemini') {
-          if (!key) return applyResult('auth_required', 'Gemini API key is missing. Add your API key in Edit.');
+          if (!key) return applyResult('auth_required', 'API key is missing. Enter your Gemini API key to connect.', 'configured');
           const models = await listGeminiModels(baseUrl, key);
-          return applyResult('ready', `Gemini API key verified — ${models.length} generation models available.`, models);
+          return applyResult('ready', `Gemini API key verified (${models.length} models).`, 'verified', models);
         }
-        // OpenAI-compatible (including custom-openai and LM Studio local)
         const models = await listOpenAiModels(baseUrl, key);
         const freeCount = models.filter((m) => m.free === true).length;
-        const freeNote = record.providerId === 'openrouter' ? ` (${freeCount} $0 free-tier models listed by OpenRouter pricing)` : '';
-        return applyResult('ready', `Endpoint verified at ${baseUrl} — ${models.length} models listed${freeNote}.`, models);
+        const freeNote = record.providerId === 'openrouter' ? `, including ${freeCount} $0 free-tier entries` : '';
+        return applyResult('ready', `Endpoint verified (${models.length} models${freeNote}).`, 'verified', models);
       }
 
       if (record.transportKind === 'cli') {
         const binary = record.binaryPath;
-        if (!binary || !fs.existsSync(binary)) return applyResult('installed', 'CLI binary is not present at configured path. Update Binary path in Edit.');
-        const cliKind = record.cliKind;
+        if (!binary || !fs.existsSync(binary)) return applyResult('unavailable', 'CLI binary not found at configured path.', 'configured');
+        const cliKind = record.cliKind || 'codex';
         const extraEnv: Record<string, string> = {};
-        if (key) extraEnv[record.envKeyName || (cliKind === 'cursor' ? 'CURSOR_API_KEY' : cliKind === 'claude' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY')] = key;
+        if (key) extraEnv[record.envKeyName || (cliKind === 'cursor' ? 'CURSOR_API_KEY' : 'ANTHROPIC_API_KEY')] = key;
         const dirs = defaultCliSearchDirs();
         const env = minimalChildEnv({ ...extraEnv, PATH: [...new Set([path.dirname(binary), ...dirs])].join(':') });
 
         if (opt?.statusCommand?.length) {
-          const args = opt.statusCommand;
-          let out = '';
-          try {
-            const r = await execFileAsync(binary, args, { timeout: 8000, maxBuffer: 256 * 1024, env });
-            out = String(r.stdout || '') + '\n' + String(r.stderr || '');
-          } catch (err) {
-            const e = err as { stdout?: string; stderr?: string; code?: number };
-            out = String(e.stdout || '') + '\n' + String(e.stderr || '');
+          const r = await runProcQuiet(binary, opt.statusCommand, 8000, env);
+          const parsed = parseCliAuthStatus(cliKind, r.code, r.stdout, r.stderr);
+          if (parsed.status === 'unavailable' || parsed.status === 'not_connected') {
+            return applyResult(parsed.status, parsed.detail, 'configured');
+          }
+          if (!parsed.authenticated) {
+            // Allow explicit API key for Cursor to be proven via --list-models below.
             if (key && cliKind === 'cursor') {
-              return applyResult('ready', 'Cursor API key configured for Cursor Agent CLI (status command skipped key). Verify with a test message.');
+              return this.verifyCursorListModels(record, binary, key, env, applyResult);
             }
-            if (cliKind === 'codex' || cliKind === 'claude' || cliKind === 'cursor') {
-              return applyResult('auth_required', `${cliKind} CLI is not authenticated (${(opt.statusCommand || []).join(' ')} failed). Click Sign in to complete official OAuth.`);
-            }
+            return applyResult('auth_required', parsed.detail, 'configured');
           }
-          if (cliKind === 'codex') {
-            if (/not logged in/i.test(out)) return applyResult('auth_required', 'Codex reports not logged in. Use Sign in with ChatGPT account.');
-            if (/logged in/i.test(out)) return applyResult('ready', `Codex authorized session ready (${out.toLowerCase().includes('chatgpt') ? 'ChatGPT account' : 'API credentials'}).`);
-          } else if (cliKind === 'claude') {
-            try {
-              const j = JSON.parse(out.trim().split('\n')[0] || '{}') as { loggedIn?: boolean };
-              if (typeof j.loggedIn === 'boolean') {
-                if (j.loggedIn || key) return applyResult('ready', `Claude Code session ready (loggedIn=${j.loggedIn}${key ? ', API key provided' : ''}).`);
-                return applyResult('auth_required', 'Claude Code reports loggedIn=false. Click Sign in to run `claude auth login`.');
-              }
-            } catch { /* fall through */ }
-            if (key) return applyResult('ready', 'Claude CLI present with API key configured.');
-            return applyResult('auth_required', 'Could not verify Claude login; click Test again or Sign in.');
-          } else if (cliKind === 'cursor') {
-            if (/not logged in|logged out|unauthenticated/i.test(out) && !key) return applyResult('auth_required', 'Cursor Agent is not signed in. Click Sign in or supply a Cursor API key.');
-            return applyResult('ready', 'Cursor Agent session active. Headless runs use read-only Q&A mode by default.');
+          if (cliKind === 'cursor') {
+            return this.verifyCursorListModels(record, binary, key, env, applyResult);
           }
+          return applyResult('connected', parsed.detail, 'authenticated');
         }
-        const models = this.staticModelsForCli(record.providerId);
-        return applyResult('ready', `${cliKind || 'CLI'} connection configured at ${binary}.`, models.length ? models : undefined);
+        return applyResult('connected', 'CLI binary is executable; model managed by engine.', 'authenticated');
       }
 
       if (record.transportKind === 'acp') {
@@ -533,28 +760,47 @@ export class UniversalProviderManager {
     } catch (err) {
       const code = (err as { code?: string }).code;
       const msg = err instanceof Error ? err.message : String(err);
-      if (code === 'AUTH_REQUIRED') return applyResult('auth_required', msg);
-      if (code === 'RATE_LIMITED') return applyResult('connected', `Credentials accepted, but provider rate-limited the model list request: ${msg}`);
-      return applyResult('installed', msg);
+      if (code === 'AUTH_REQUIRED') {
+        const expired = isTokenExpiredMessage(msg);
+        return applyResult(expired && freshVerification(record) !== 'configured' ? 'connection_expired' : 'auth_required', msg, 'configured');
+      }
+      if (code === 'RATE_LIMITED') return applyResult('connected', 'Key accepted, but provider rate-limited the model list check (429).', 'authenticated');
+      return applyResult('unavailable', msg, freshVerification(record));
     }
 
-    return applyResult('installed', 'Connection saved. Click Test to verify connectivity.');
+    return applyResult('not_connected', 'Connection saved but not yet verified.', 'configured');
   }
 
-  private staticModelsForCli(providerId: string): ProviderModelInfo[] {
-    if (providerId === 'anthropic-claude') {
-      return [
-        { id: 'sonnet', label: 'Claude Sonnet (default alias)', pricingNote: 'Claude Code model alias; billed per plan/API rules' },
-        { id: 'opus', label: 'Claude Opus (default alias)', pricingNote: 'Claude Code model alias; billed per plan/API rules' },
-        { id: 'haiku', label: 'Claude Haiku (default alias)', pricingNote: 'Claude Code model alias; billed per plan/API rules' },
-      ];
+  private async verifyCursorListModels(
+    record: StoredProviderConnection,
+    binary: string,
+    key: string | null,
+    env: NodeJS.ProcessEnv,
+    applyResult: (s: ProviderConnectionState, detail: string, vl: VerificationLevel, models?: ProviderModelInfo[]) => ProviderConnectionPublic,
+  ): Promise<ProviderConnectionPublic> {
+    const r = await runProcQuiet(binary, ['--list-models'], 15_000, env);
+    if (r.code !== 0) {
+      const combined = `${r.stdout}\n${r.stderr}`;
+      if (isTokenExpiredMessage(combined) || /login|auth/i.test(combined)) {
+        return applyResult('auth_required', 'Cursor Agent reported invalid or missing login. Click Reconnect to sign in again.', 'configured');
+      }
+      if (key) return applyResult('auth_required', 'Cursor API key was rejected while listing models.', 'configured');
+      return applyResult('connected', 'Cursor Agent session status OK; live model list check unavailable.', 'authenticated');
     }
-    return [];
+    const lines = r.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const models: ProviderModelInfo[] = [];
+    for (const line of lines) {
+      // Cursor --list-models outputs lines like "model-id - Label" or plain model ids.
+      const first = line.split(/\s+-\s+|\t+/)[0].trim();
+      if (!first || /\s/.test(first) || /^(model|available|models)$/i.test(first)) continue;
+      if (!models.some((m) => m.id === first)) models.push({ id: first, label: line.length <= 90 ? line : first });
+    }
+    return applyResult('ready', `Cursor Agent verified with ${models.length || 'live'} model(s) available.`, 'verified', models.length ? models : record.models);
   }
 
   private async testAcpConnection(
     record: StoredProviderConnection,
-    applyResult: (s: ProviderConnectionState, detail: string, models?: ProviderModelInfo[]) => ProviderConnectionPublic,
+    applyResult: (s: ProviderConnectionState, detail: string, vl: VerificationLevel, models?: ProviderModelInfo[], ms?: ModelSelectionKind) => ProviderConnectionPublic,
   ): Promise<ProviderConnectionPublic> {
     const key = record.secretRef ? this.decryptKey(record.secretRef) : null;
     const extraEnv: Record<string, string> = {};
@@ -571,11 +817,7 @@ export class UniversalProviderManager {
         fsCapable: false,
         terminalCapable: false,
         timeoutMs: 20_000,
-        hooks: {
-          onSessionUpdate: () => undefined,
-          onPermissionRequest: () => undefined,
-          onProcessExit: () => undefined,
-        },
+        hooks: { onSessionUpdate: () => undefined, onPermissionRequest: () => undefined, onProcessExit: () => undefined },
       });
       let newRes;
       try {
@@ -585,42 +827,35 @@ export class UniversalProviderManager {
         if (code === -32000) {
           const methods = (proc.initResponse?.authMethods || []) as Array<{ id?: string; name?: string }>;
           const names = methods.map((m) => m.name || m.id).filter(Boolean).join(', ');
-          return applyResult('auth_required', `Agent requires authentication (${names || 'sign-in required'}). Click Sign in to authenticate via official flow.`);
+          return applyResult('auth_required', `Agent requires sign-in (${names || 'authentication required'}). Click Reconnect to sign in.`, 'configured');
         }
         throw err;
       }
-      // Extract real model options from ACP session configOptions if exposed.
       const models: ProviderModelInfo[] = [];
-      const opts = (newRes.configOptions || []) as Array<Record<string, unknown>>;
-      for (const o of opts) {
+      for (const o of (newRes.configOptions || []) as Array<Record<string, unknown>>) {
         if (o.id !== 'model' && o.category !== 'model') continue;
-        const rawOpts = Array.isArray(o.options) ? o.options : [];
-        for (const item of rawOpts) {
+        for (const item of Array.isArray(o.options) ? o.options : []) {
           const io = item as Record<string, unknown>;
-          if (typeof io.value === 'string' && io.value) models.push({ id: io.value, label: typeof io.name === 'string' ? io.name : io.value, pricingNote: 'Model offered by ACP session' });
-          else if (Array.isArray(io.group)) {
-            for (const sub of io.group) {
+          if (typeof io.value === 'string' && io.value) models.push({ id: io.value, label: typeof io.name === 'string' ? io.name : io.value });
+          else if (Array.isArray(io.options)) {
+            for (const sub of io.options) {
               const so = sub as Record<string, unknown>;
               if (typeof so.value === 'string') models.push({ id: so.value, label: typeof so.name === 'string' ? so.name : so.value });
             }
           }
         }
       }
-      const agentName = (proc.initResponse?.agentInfo as { title?: string; name?: string } | undefined)?.title
-        || (proc.initResponse?.agentInfo as { name?: string } | undefined)?.name
-        || 'ACP agent';
-      return applyResult('ready', `${agentName} ACP handshake verified. ${models.length ? `${models.length} models offered.` : 'Models managed by agent default.'}`, models);
+      const agentName = (proc.initResponse?.agentInfo as { name?: string } | undefined)?.name || record.engineLabel || 'ACP agent';
+      return applyResult('ready', `${agentName} connected and verified.`, 'verified', models, models.length ? 'list' : 'engine-managed');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      return applyResult('installed', `ACP connection check failed: ${msg.slice(0, 400)}`);
+      return applyResult('unavailable', `Could not start agent: ${msg.slice(0, 300)}`, 'configured');
     } finally {
       if (proc) await proc.stop().catch(() => undefined);
     }
   }
 
   async fetchModels(connectionId: string): Promise<{ models: ProviderModelInfo[]; note: string }> {
-    const record = this.getStored(connectionId);
-    if (!record) throw new AppError('NOT_FOUND', 'Provider connection not found');
     const pub = await this.testConnection(connectionId);
     return { models: pub.models, note: pub.statusDetail };
   }
@@ -630,39 +865,70 @@ export class UniversalProviderManager {
       const models = await listOpenRouterFreeModels();
       return {
         models,
-        note: `${models.length} live $0-priced models from OpenRouter's public catalog. Free models require an OpenRouter API key to run and are subject to rate limits and provider terms.`,
+        note: `${models.length} live $0-priced models from OpenRouter catalog. Running them still requires an OpenRouter API key and free-tier rate limits apply.`,
       };
     } catch (err) {
-      throw new AppError('PROVIDER_NETWORK_ERROR', `Could not fetch OpenRouter live model catalog: ${(err as Error).message}`);
+      throw new AppError('PROVIDER_NETWORK_ERROR', `Could not fetch OpenRouter live catalog: ${(err as Error).message}`);
     }
   }
 
-  // ---------------------------------------------------------------- Official login flows (PTY terminal, no token extraction)
+  async liveTestConnection(connectionId: string, confirmedCost: boolean): Promise<ProviderConnectionPublic> {
+    const record = this.getStored(connectionId);
+    if (!record) throw new AppError('NOT_FOUND', 'Connection not found');
+    const isLoopback = (() => { try { const u = new URL(record.baseUrl || ''); return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1'; } catch { return false; } })();
+    const isLocalFree = record.providerId === 'ollama' || record.providerId === 'lm-studio' || isLoopback;
+    if (!isLocalFree && !confirmedCost) {
+      throw new AppError('COST_CONFIRMATION_REQUIRED', 'A live model prompt may use provider quota or billable API tokens. Explicit confirmation is required before sending any paid request.');
+    }
+
+    if (record.transportKind === 'api' || record.transportKind === 'local') {
+      const key = this.decryptKey(record.secretRef);
+      const model = record.defaultModel || record.models[0]?.id;
+      if (!model) throw new AppError('MODEL_REQUIRED', 'Select a model first to run a live test');
+      let out = '';
+      const baseUrl = record.baseUrl!;
+      const promptMessages = [{ role: 'user' as const, content: 'Reply with OK only.' }];
+      if (record.apiStyle === 'ollama') {
+        const { streamOllamaChat } = await import('./api-clients.js');
+        await streamOllamaChat({ baseUrl, model, messages: promptMessages, onText: (t) => { out += t; }, timeoutMs: 45_000 });
+      } else if (record.apiStyle === 'anthropic') {
+        await streamAnthropicChat({ baseUrl, apiKey: key || '', model, system: '', messages: promptMessages, onText: (t) => { out += t; } });
+      } else if (record.apiStyle === 'gemini') {
+        await streamGeminiChat({ baseUrl, apiKey: key || '', model, system: '', messages: promptMessages, onText: (t) => { out += t; } });
+      } else {
+        await streamOpenAiChat({ baseUrl, apiKey: key, model, messages: promptMessages, onText: (t) => { out += t; }, timeoutMs: 45_000 });
+      }
+      if (!out.trim()) throw new AppError('PROVIDER_EMPTY_RESPONSE', 'Live test prompt returned empty output');
+      const now = nowIso();
+      this.saveOne({ ...record, status: 'ready', verificationLevel: 'live_tested', lastVerifiedAt: now, lastCheckedAt: now, statusDetail: `Live test passed with model ${model}.`, updatedAt: now });
+      this.notifyChanged();
+      return this.toPublic(this.getStored(connectionId)!);
+    }
+    return this.testConnection(connectionId);
+  }
+
+  // ---------------------------------------------------------------- Login, Reconnect & session expiry
 
   async startLogin(connectionId: string): Promise<{ terminalId: string; flow: { connectionId: string; label: string; instructions: string } }> {
     const record = this.getStored(connectionId);
-    if (!record) throw new AppError('NOT_FOUND', 'Provider connection not found (use built-in Kimi login button for default Kimi)');
+    if (!record) throw new AppError('NOT_FOUND', 'Provider connection not found');
     const entry = getCatalogEntry(record.providerId);
-    const opt = getMethodOption(record.providerId, record.method);
+    const opt = getMethodOptionById(record.providerId, record.methodOptionId, record.method);
     const loginArgs = opt?.loginCommand || [];
-
     if (!loginArgs.length) {
-      throw new AppError('INVALID_METHOD', 'This connection method does not use an interactive CLI login; use ACP sign-in or API key entry.');
+      throw new AppError('INVALID_METHOD', 'This method uses ACP sign-in or API key entry rather than terminal login.');
     }
     const binary = record.binaryPath;
     if (!binary || !fs.existsSync(binary)) throw new AppError('ENGINE_NOT_FOUND', 'CLI binary not found for login');
 
-    // Reuse an already running login terminal for this connection.
     const existingId = this.loginTerminals.get(connectionId);
     if (existingId) {
       const existing = this.terminals.list().find((t) => t.id === existingId && !t.exited);
-      if (existing) return { terminalId: existing.id, flow: { connectionId, label: entry?.name || record.label, instructions: 'Complete sign-in in this terminal window.' } };
+      if (existing) return { terminalId: existing.id, flow: { connectionId, label: `${entry?.name || record.label} sign-in`, instructions: 'Complete the official sign-in steps shown below.' } };
     }
 
     const loginCwd = path.join(this.appDataDir, 'provider-logins', connectionId);
     fs.mkdirSync(loginCwd, { recursive: true, mode: 0o700 });
-
-    // Prefer a real PTY via user_terminal shell so interactive paste-code OAuth flows work.
     const ptyPath = this.hooks.getPtyHelperPath ? this.hooks.getPtyHelperPath() : null;
     const usePty = Boolean(ptyPath && fs.existsSync(ptyPath));
 
@@ -678,9 +944,7 @@ export class UniversalProviderManager {
       });
       termId = term.id;
       const cmdLine = `${[binary, ...loginArgs].map(shellQuote).join(' ')}; exit\n`;
-      setTimeout(() => {
-        try { this.terminals.write(termId, cmdLine); } catch { /* ignore */ }
-      }, 300);
+      setTimeout(() => { try { this.terminals.write(termId, cmdLine); } catch { /* ignore */ } }, 300);
     } else {
       const term = this.terminals.create({
         kind: 'login',
@@ -702,7 +966,7 @@ export class UniversalProviderManager {
         sessionId: termId,
         kind: usePty ? 'user_terminal' : 'login',
         title: `${entry?.name || record.label} official sign-in`,
-        data: `Launching official sign-in: ${binary} ${loginArgs.join(' ')}\nCredentials are handled by the official tool and never extracted by Kimia.\n`,
+        data: `Official sign-in started: ${opt?.engineLabel || record.engineLabel}\nCredentials are handled by the official tool and never read by Kimia.\n`,
       },
     });
 
@@ -719,8 +983,8 @@ export class UniversalProviderManager {
       terminalId: termId,
       flow: {
         connectionId,
-        label: `${entry?.name || record.label} Sign-in`,
-        instructions: 'Follow the official sign-in prompt or open the verification URL shown below. If asked for a code, paste it in the input box and press Enter.',
+        label: `${entry?.name || record.label} sign-in`,
+        instructions: 'Complete sign-in in your browser or follow the terminal prompt. Paste any requested code below and press Send.',
       },
     };
   }
@@ -734,9 +998,25 @@ export class UniversalProviderManager {
     return { ok: true };
   }
 
+  async reconnectConnection(connectionId: string): Promise<{ mode: 'login' | 'verified' | 'acp-auth'; terminalId?: string; flow?: { connectionId: string; label: string; instructions: string }; connection?: ProviderConnectionPublic; detail?: string }> {
+    const record = this.getStored(connectionId);
+    if (!record) throw new AppError('NOT_FOUND', 'Connection not found');
+    const opt = getMethodOptionById(record.providerId, record.methodOptionId, record.method);
+    const hasLoginCmd = (opt?.loginCommand?.length ?? 0) > 0;
+    if (record.transportKind === 'cli' || hasLoginCmd) {
+      const r = await this.startLogin(connectionId);
+      return { mode: 'login', terminalId: r.terminalId, flow: r.flow };
+    }
+    if (record.transportKind === 'acp' && !record.secretRef) {
+      return this.authenticateAcp(connectionId).then((r) => ({ mode: 'acp-auth' as const, detail: r.detail, connection: this.getStored(connectionId) ? this.toPublic(this.getStored(connectionId)!) : undefined }));
+    }
+    const c = await this.testConnection(connectionId);
+    return { mode: 'verified', connection: c };
+  }
+
   async authenticateAcp(connectionId: string, methodId?: string): Promise<{ ok: boolean; detail: string; methodId: string | null }> {
     const record = this.getStored(connectionId);
-    if (!record || record.transportKind !== 'acp') throw new AppError('INVALID_METHOD', 'Connection is not an ACP provider connection');
+    if (!record || record.transportKind !== 'acp') throw new AppError('INVALID_METHOD', 'Connection is not an ACP provider');
     const tmpCwd = path.join(this.appDataDir, 'provider-check');
     fs.mkdirSync(tmpCwd, { recursive: true, mode: 0o700 });
     const extraEnv: Record<string, string> = {};
@@ -758,25 +1038,21 @@ export class UniversalProviderManager {
       });
       const methods = (proc.initResponse?.authMethods || []) as Array<{ id: string; name?: string }>;
       if (!methods.length) {
-        // Maybe env key already authenticates — verify by opening a session.
         try {
           await proc.conn.newSession({ cwd: tmpCwd, mcpServers: [] });
+          await proc.stop(); proc = null;
           const tested = await this.testConnection(connectionId);
-          return { ok: tested.status === 'ready', detail: tested.statusDetail, methodId: null };
+          return { ok: tested.status === 'ready' || tested.status === 'connected', detail: tested.statusDetail, methodId: null };
         } catch (e) {
-          return { ok: false, detail: `Agent did not advertise ACP auth methods and new session failed: ${(e as Error).message}`, methodId: null };
+          return { ok: false, detail: `Agent did not advertise ACP auth methods and session open failed: ${(e as Error).message}`, methodId: null };
         }
       }
-      const chosen = methodId
-        ? methods.find((m) => m.id === methodId)
-        : (methods.find((m) => /oauth|personal|google|browser/i.test(m.id)) || methods[0]);
-      if (!chosen) return { ok: false, detail: `Authentication method '${methodId}' is not offered by this agent`, methodId: null };
-
+      const chosen = methodId ? methods.find((m) => m.id === methodId) : (methods.find((m) => /oauth|personal|google|browser/i.test(m.id)) || methods[0]);
+      if (!chosen) return { ok: false, detail: `Authentication method '${methodId}' is not offered by agent`, methodId: null };
       await proc.withTimeout(proc.conn.authenticate({ methodId: chosen.id }), 180_000, 'ACP authenticate');
-      await proc.stop().catch(() => undefined);
-      proc = null;
+      await proc.stop(); proc = null;
       const tested = await this.testConnection(connectionId);
-      return { ok: tested.status === 'ready', detail: tested.statusDetail, methodId: chosen.id };
+      return { ok: tested.status === 'ready' || tested.status === 'connected', detail: tested.statusDetail, methodId: chosen.id };
     } catch (err) {
       return { ok: false, detail: `ACP sign-in failed or was cancelled: ${(err as Error).message}`, methodId: null };
     } finally {
@@ -784,7 +1060,7 @@ export class UniversalProviderManager {
     }
   }
 
-  // ---------------------------------------------------------------- Per-agent engine assignment
+  // ---------------------------------------------------------------- Per-agent assignments & context transfer policy
 
   private readAssignmentsMap(): Record<string, AgentEngineAssignment> {
     return this.store.getKv<Record<string, AgentEngineAssignment>>(ASSIGNMENTS_KV_KEY, {}) || {};
@@ -794,30 +1070,64 @@ export class UniversalProviderManager {
     this.store.setKv(ASSIGNMENTS_KV_KEY, map);
   }
 
-  getAgentAssignment(agentId: string): AgentEngineAssignment {
-    const map = this.readAssignmentsMap();
-    const found = map[agentId];
-    if (found && (found.connectionId === DEFAULT_KIMI_CONNECTION_ID || this.getStored(found.connectionId))) {
-      return { agentId, connectionId: found.connectionId, model: found.model ?? null };
+  private normalizeAssignment(agentId: string, raw?: Partial<AgentEngineAssignment>): AgentEngineAssignment {
+    if (raw && typeof raw.connectionId === 'string' && (raw.connectionId === DEFAULT_KIMI_CONNECTION_ID || this.getStored(raw.connectionId))) {
+      const connectionId = raw.connectionId;
+      return {
+        agentId,
+        connectionId,
+        model: raw.model ?? null,
+        contextMode: raw.contextMode === 'with-history' ? 'with-history' : 'fresh',
+        contextApprovedForConnectionId: raw.contextApprovedForConnectionId ?? (connectionId === DEFAULT_KIMI_CONNECTION_ID ? connectionId : null),
+        contextSinceIso: raw.contextSinceIso ?? null,
+      };
     }
-    return { agentId, connectionId: DEFAULT_KIMI_CONNECTION_ID, model: null };
+    return { agentId, connectionId: DEFAULT_KIMI_CONNECTION_ID, model: null, contextMode: 'fresh', contextApprovedForConnectionId: DEFAULT_KIMI_CONNECTION_ID, contextSinceIso: null };
   }
 
-  setAgentAssignment(agentId: string, connectionId: string, model?: string | null): AgentEngineAssignment {
+  getAgentAssignment(agentId: string): AgentEngineAssignment {
+    const map = this.readAssignmentsMap();
+    return this.normalizeAssignment(agentId, map[agentId]);
+  }
+
+  setAgentAssignment(
+    agentId: string,
+    connectionId: string,
+    model?: string | null,
+    opts?: { contextConfirmed?: boolean; contextMode?: ContextMode },
+  ): AgentEngineAssignment {
     const agent = this.store.getAgent(agentId);
     if (!agent) throw new AppError('NOT_FOUND', 'Agent not found');
+    const prev = this.getAgentAssignment(agentId);
+    const changingConnection = prev.connectionId !== connectionId;
+
     if (connectionId !== DEFAULT_KIMI_CONNECTION_ID) {
       const rec = this.getStored(connectionId);
       if (!rec) throw new AppError('NOT_FOUND', 'Provider connection not found');
-      if (rec.status === 'auth_required') {
-        throw new AppError('AUTH_REQUIRED', `Connection '${rec.label}' requires sign-in or API key before agents can use it. Open Settings → Providers to authenticate.`);
+      if (!['ready', 'connected'].includes(rec.status)) {
+        throw new AppError('AUTH_REQUIRED', `Connection '${rec.label}' is not connected yet (status: ${rec.status}). Connect and verify it in Settings → Providers first.`);
       }
     }
+
+    if (changingConnection && !opts?.contextConfirmed) {
+      throw new AppError('CONTEXT_CONFIRMATION_REQUIRED', 'Confirm switching engine/account and whether to transfer prior conversation context before changing this agent.');
+    }
+
     const cleanModel = model?.trim() || null;
     const map = this.readAssignmentsMap();
-    if (connectionId === DEFAULT_KIMI_CONNECTION_ID && !cleanModel) delete map[agentId];
-    else map[agentId] = { agentId, connectionId, model: cleanModel };
+    const next: AgentEngineAssignment = {
+      agentId,
+      connectionId,
+      model: cleanModel,
+      contextMode: changingConnection ? (opts?.contextMode === 'with-history' ? 'with-history' : 'fresh') : prev.contextMode,
+      contextApprovedForConnectionId: changingConnection ? connectionId : (prev.contextApprovedForConnectionId || connectionId),
+      contextSinceIso: changingConnection ? nowIso() : (prev.contextSinceIso ?? null),
+    };
+    if (connectionId === DEFAULT_KIMI_CONNECTION_ID && !cleanModel && next.contextMode === 'fresh') delete map[agentId];
+    else map[agentId] = next;
     this.writeAssignmentsMap(map);
+
+    if (changingConnection) this.clearExternalSessionsForAgent(agentId);
     this.notifyChanged();
     return this.getAgentAssignment(agentId);
   }
@@ -825,18 +1135,75 @@ export class UniversalProviderManager {
   listAgentAssignments(projectId?: string): AgentEngineAssignment[] {
     const map = this.readAssignmentsMap();
     const out: AgentEngineAssignment[] = [];
-    for (const [agentId, a] of Object.entries(map)) {
+    for (const agentId of Object.keys(map)) {
       if (projectId) {
         const ag = this.store.getAgent(agentId);
         if (!ag || ag.projectId !== projectId) continue;
       }
-      if (a.connectionId === DEFAULT_KIMI_CONNECTION_ID) {
-        out.push({ agentId, connectionId: DEFAULT_KIMI_CONNECTION_ID, model: a.model ?? null });
-      } else {
-        out.push(this.getAgentAssignment(agentId));
-      }
+      out.push(this.getAgentAssignment(agentId));
     }
     return out;
+  }
+
+  getContextPolicyForAgent(conversationId: string, agentId: string, connectionId: string): { includeHistory: boolean; externalSessionId: string | null; contextSinceIso: string | null } {
+    const a = this.getAgentAssignment(agentId);
+    const includeHistory = a.connectionId === connectionId && a.contextApprovedForConnectionId === connectionId && a.contextMode === 'with-history';
+    const map = this.store.getKv<Record<string, string>>(EXTERNAL_SESSIONS_KV_KEY, {}) || {};
+    const externalSessionId = map[`${conversationId}:${agentId}:${connectionId}`] || null;
+    return { includeHistory, externalSessionId, contextSinceIso: a.contextSinceIso ?? null };
+  }
+
+  saveExternalSessionId(conversationId: string, agentId: string, connectionId: string, sessionId: string | null | undefined): void {
+    if (!sessionId) return;
+    const map = this.store.getKv<Record<string, string>>(EXTERNAL_SESSIONS_KV_KEY, {}) || {};
+    map[`${conversationId}:${agentId}:${connectionId}`] = sessionId;
+    this.store.setKv(EXTERNAL_SESSIONS_KV_KEY, map);
+  }
+
+  clearExternalSessionsForAgent(agentId: string): void {
+    const map = this.store.getKv<Record<string, string>>(EXTERNAL_SESSIONS_KV_KEY, {}) || {};
+    for (const k of Object.keys(map)) if (k.includes(`:${agentId}:`)) delete map[k];
+    this.store.setKv(EXTERNAL_SESSIONS_KV_KEY, map);
+  }
+
+  private clearAllExternalSessionsForConnection(connectionId: string): void {
+    const map = this.store.getKv<Record<string, string>>(EXTERNAL_SESSIONS_KV_KEY, {}) || {};
+    for (const k of Object.keys(map)) if (k.endsWith(`:${connectionId}`)) delete map[k];
+    this.store.setKv(EXTERNAL_SESSIONS_KV_KEY, map);
+  }
+
+  markConnectionTurnResult(connectionId: string, ok: boolean, errorMessage?: string): void {
+    if (connectionId === DEFAULT_KIMI_CONNECTION_ID) return;
+    const record = this.getStored(connectionId);
+    if (!record) return;
+    const now = nowIso();
+    if (ok) {
+      this.saveOne({ ...record, status: 'ready', verificationLevel: 'live_tested', lastVerifiedAt: now, lastCheckedAt: now, updatedAt: now });
+    } else {
+      const msg = errorMessage || '';
+      if (isTokenExpiredMessage(msg)) {
+        this.saveOne({ ...record, status: 'connection_expired', statusDetail: 'Session or API token expired. Reconnect to authenticate again.', verificationLevel: 'configured', lastCheckedAt: now, updatedAt: now });
+      } else if (/auth|api key|unauthorized|401/i.test(msg)) {
+        this.saveOne({ ...record, status: 'auth_required', statusDetail: msg.slice(0, 400), lastCheckedAt: now, updatedAt: now });
+      }
+    }
+    this.notifyChanged();
+  }
+
+  markModelToolsUnsupported(connectionId: string, modelId: string): void {
+    const record = this.getStored(connectionId);
+    if (!record) return;
+    const models = record.models.map((m) => (m.id === modelId ? { ...m, supportsTools: false } : m));
+    if (!models.some((m) => m.id === modelId)) models.push({ id: modelId, supportsTools: false });
+    const next: StoredProviderConnection = { ...record, models, updatedAt: nowIso() };
+    const opt = getMethodOptionById(record.providerId, record.methodOptionId, record.method);
+    next.capabilities = computeCapabilitiesFor(opt || { supportsToolLoop: next.capabilities.toolCalling, defaultAgentLevel: next.capabilities.agentLevel, defaultModelSelection: next.capabilities.modelSelection }, next);
+    this.saveOne(next);
+    this.notifyChanged();
+  }
+
+  getAppDataDirForToolBoundary(): string {
+    return this.appDataDir;
   }
 
   getStoredInternal(connectionId: string): StoredProviderConnection | null {
@@ -847,6 +1214,12 @@ export class UniversalProviderManager {
     return this.decryptKey(secretRef);
   }
 
+  getMcpServersForExternalAgent(projectId: string): McpServer[] {
+    const defs = this.store.listMcpServers(projectId).filter((m) => m.enabled && m.trusted);
+    const resolved = defs.map((d) => ({ ...d, transport: resolveMcpTransportSecrets(d.transport, this.store, this.cipher) }));
+    return mcpDefsToAcp(resolved);
+  }
+
   async runDiscovery(opts?: DiscoveryScanOptions): Promise<import('@kimi-bot/protocol').DetectedTool[]> {
     const tools = await scanLocalAiTools(opts);
     const conns = this.listConnections();
@@ -855,6 +1228,10 @@ export class UniversalProviderManager {
       return { ...t, linkedConnectionId: linked?.id ?? null };
     });
   }
+}
+
+function freshVerification(record: Pick<StoredProviderConnection, 'verificationLevel'>): VerificationLevel {
+  return record.verificationLevel || 'configured';
 }
 
 function shellQuote(arg: string): string {

@@ -112,7 +112,7 @@ async function dispatch(
     case 'providersUpdateConnection':
       return orch.providers.updateConnection(String(p.connectionId), (p.patch ?? {}) as Parameters<Orchestrator['providers']['updateConnection']>[1]);
     case 'providersDeleteConnection':
-      return orch.providers.deleteConnection(String(p.connectionId), p.confirmed === true);
+      return orch.providers.deleteConnection(String(p.connectionId), p.confirmed === true, p.replacementConnectionId ? String(p.replacementConnectionId) : null);
     case 'providersTestConnection':
       return orch.providers.testConnection(String(p.connectionId));
     case 'providersFetchModels':
@@ -128,7 +128,13 @@ async function dispatch(
     case 'agentsGetEngineAssignments':
       return orch.providers.listAgentAssignments(p.projectId ? String(p.projectId) : undefined);
     case 'agentsSetEngineAssignment':
-      return orch.setAgentEngineAssignment(String(p.agentId), String(p.connectionId), p.model === undefined ? undefined : (p.model as string | null));
+      return orch.setAgentEngineAssignment(String(p.agentId), String(p.connectionId), p.model === undefined ? undefined : (p.model as string | null), { contextConfirmed: p.contextConfirmed === true, contextMode: p.contextMode === 'with-history' ? 'with-history' : 'fresh' });
+    case 'providersReconnect':
+      return orch.providers.reconnectConnection(String(p.connectionId));
+    case 'providersLiveTest':
+      return orch.providers.liveTestConnection(String(p.connectionId), p.confirmedCost === true);
+    case 'providersConnectionUsage':
+      return orch.providers.getConnectionUsage(String(p.connectionId));
     case 'engineOpenInstallGuide':
       await shell.openExternal('https://moonshotai.github.io/kimi-code/en/guides/getting-started');
       return { ok: true };

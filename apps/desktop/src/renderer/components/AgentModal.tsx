@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { AGENT_ROLE_TEMPLATES } from '@kimi-bot/protocol';
-import type { AgentRole, McpServerDef } from '@kimi-bot/protocol';
+import { AGENT_ROLE_TEMPLATES, DEFAULT_KIMI_CONNECTION_ID } from '@kimi-bot/protocol';
+import type { AgentRole, McpServerDef, ProviderCatalogEntry, ProviderConnectionPublic } from '@kimi-bot/protocol';
 import { api } from '../api.js';
 import { Modal, Badge } from './common.js';
 import { BotAvatar } from './BotAvatar.js';
 import { AVATAR_COLORS, AVATAR_SHAPES, ROLE_DEFAULT_SHAPE, encodeAvatarSeed, decodeAvatarSeed } from '../avatar.js';
 import { useApp } from '../store.js';
+import { ModelMenu, ProviderIcon } from './provider-ui.js';
 import { te } from '../locales-extra.js';
 
 const ROLES: AgentRole[] = ['tech-lead', 'backend', 'frontend', 'qa', 'devops', 'general'];
@@ -32,11 +33,21 @@ export function AgentModal(): React.ReactElement {
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [avatarSeed, setAvatarSeed] = useState(existing?.avatarSeed ?? Math.random().toString(36).slice(2, 10));
+  const [engineConnId, setEngineConnId] = useState<string>(DEFAULT_KIMI_CONNECTION_ID);
+  const [engineModel, setEngineModel] = useState<string>('');
+  const [provConns, setProvConns] = useState<ProviderConnectionPublic[]>([]);
+  const [provCatalog, setProvCatalog] = useState<ProviderCatalogEntry[]>([]);
+  const [engineBoxOpen, setEngineBoxOpen] = useState(false);
 
   useEffect(() => {
     if (!projectId) return;
     void api('mcpList', { projectId }).then(setMcpServers).catch(() => undefined);
   }, [projectId]);
+
+  useEffect(() => {
+    void api('providersListConnections').then(setProvConns).catch(() => undefined);
+    void api('providersCatalog').then(setProvCatalog).catch(() => undefined);
+  }, []);
 
   if (!agentModal || !projectId) return <></>;
 
@@ -121,6 +132,15 @@ export function AgentModal(): React.ReactElement {
           toolSettings,
           avatarSeed,
         });
+        if (engineConnId && engineConnId !== DEFAULT_KIMI_CONNECTION_ID) {
+          await api('agentsSetEngineAssignment', {
+            agentId: created.id,
+            connectionId: engineConnId,
+            model: engineModel.trim() || null,
+            contextConfirmed: true,
+            contextMode: 'fresh',
+          });
+        }
         showToast(te('createdTeammateToast', { name }));
         setAgentModal(null);
         await refreshProjectData();
@@ -298,6 +318,65 @@ export function AgentModal(): React.ReactElement {
           <div>
             <label className="field-label">{te('instructionsFieldLabel')}</label>
             <textarea dir="auto" className="textarea" rows={5} value={instructions} onChange={(e) => setInstructions(e.target.value)} />
+          </div>
+
+          <div className="card" style={{ marginBottom: 0 }}>
+            <button type="button" className="row space-between w-full" style={{ background: 'none', border: 0, padding: 0, color: 'var(--text)', textAlign: 'left' }} onClick={() => setEngineBoxOpen((v) => !v)} aria-expanded={engineBoxOpen} data-testid="agent-create-engine-toggle">
+              <span className="row" style={{ gap: 8 }}>
+                {(() => {
+                  const c = provConns.find((x) => x.id === engineConnId);
+                  const e = c ? provCatalog.find((x) => x.id === c.providerId) : undefined;
+                  return <ProviderIcon brandKey={c?.isBuiltin ? 'kimi' : (e?.brandKey || 'moonshot')} size={24} />;
+                })()}
+                <span className="col">
+                  <b style={{ fontSize: 13, fontWeight: 500 }}>Provider &amp; model (optional)</b>
+                  <small className="small dim">{(() => {
+                    const c = provConns.find((x) => x.id === engineConnId);
+                    return c ? `${c.isBuiltin ? 'Kimi Code' : c.label} · ${c.accountLabel}` : 'Default (Kimi Code)';
+                  })()}</small>
+                </span>
+              </span>
+              <span className="small muted">{engineBoxOpen ? 'Hide' : 'Change'}</span>
+            </button>
+            {engineBoxOpen && (
+              <div className="form-grid mt-8">
+                <div>
+                  <label className="field-label">Provider connection</label>
+                  <ModelMenu
+                    items={provConns.filter((c) => ['ready', 'connected'].includes(c.status)).map((c) => ({ value: c.id, label: c.isBuiltin ? 'Kimi Code' : c.label, hint: `${c.accountLabel} · ${c.engineLabel}` }))}
+                    value={engineConnId}
+                    onSelect={(v) => {
+                      const cid = v || DEFAULT_KIMI_CONNECTION_ID;
+                      setEngineConnId(cid);
+                      const c = provConns.find((x) => x.id === cid);
+                      setEngineModel(c?.capabilities.modelSelection === 'engine-managed' ? '' : (c?.defaultModel || ''));
+                    }}
+                    placeholder="Default (Kimi Code)"
+                    testId="agent-create-provider-select"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Model</label>
+                  {(() => {
+                    const c = provConns.find((x) => x.id === engineConnId);
+                    if (c && c.capabilities.modelSelection === 'engine-managed') return <div className="small muted" style={{ padding: '8px 0' }}>Managed by {c.engineLabel}</div>;
+                    if (c && c.models.length > 0) {
+                      return (
+                        <ModelMenu
+                          items={c.models.map((m) => ({ value: m.id, label: m.label || m.id }))}
+                          value={engineModel}
+                          onSelect={setEngineModel}
+                          placeholder={c.defaultModel || 'Connection default'}
+                          allowEmpty
+                          testId="agent-create-model-select"
+                        />
+                      );
+                    }
+                    return <input className="input mono" dir="ltr" value={engineModel} onChange={(e) => setEngineModel(e.target.value)} placeholder={c?.defaultModel || 'Model ID (optional)'} data-testid="agent-create-model-input" />;
+                  })()}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="form-grid">

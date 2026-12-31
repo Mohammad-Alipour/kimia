@@ -235,7 +235,7 @@ describe('Universal AI Connectivity end-to-end core integration', () => {
     const orch = new Orchestrator({ appDataDir: dataDir, appVersion: '0.5.0', gatewayScriptPath: path.join(dataDir, 'gw.mjs'), ptyHelperPath: null, cuHelperPath: '/nonexistent', secretCipher: cipher });
     await orch.init({ autoProbeEngine: false, startRoutines: false });
     try {
-      const conn = await orch.providers.createConnection({ providerId: 'openai-api', method: 'api-key', baseUrl: httpBase, apiKey: TEST_KEY, defaultModel: 'model-alpha' });
+      const conn = await orch.providers.createConnection({ providerId: 'openai', methodOptionId: 'openai-api-key', baseUrl: httpBase, apiKey: TEST_KEY, defaultModel: 'model-alpha' });
       expect(conn.status).toBe('ready');
       expect(conn.hasSecret).toBe(true);
 
@@ -245,7 +245,7 @@ describe('Universal AI Connectivity end-to-end core integration', () => {
       expect(JSON.stringify(conn)).not.toContain('test-enc:');
 
       // Wrong API key -> truthful auth_required state
-      const bad = await orch.providers.createConnection({ providerId: 'openai-api', method: 'api-key', baseUrl: httpBase, apiKey: 'wrong-key-xyz', defaultModel: 'm' });
+      const bad = await orch.providers.createConnection({ providerId: 'openai', methodOptionId: 'openai-api-key', baseUrl: httpBase, apiKey: 'wrong-key-xyz', defaultModel: 'm' });
       expect(bad.status).toBe('auth_required');
 
       // Update with MCP_SECRET_MASK keeps key; explicit new value rotates blob and deletes old blob.
@@ -278,14 +278,14 @@ describe('Universal AI Connectivity end-to-end core integration', () => {
       const a1 = await orch.agentCreate({ projectId: p.id, name: 'API Agent', role: 'general', instructions: 'Use model alpha.' });
       const a2 = await orch.agentCreate({ projectId: p.id, name: 'Local Agent', role: 'general', instructions: 'Use local model.' });
 
-      const connA = await orch.providers.createConnection({ providerId: 'custom-openai', method: 'custom-openai', baseUrl: httpBase, apiKey: TEST_KEY, defaultModel: 'model-alpha' });
+      const connA = await orch.providers.createConnection({ providerId: 'custom', methodOptionId: 'custom-openai-endpoint', baseUrl: httpBase, apiKey: TEST_KEY, defaultModel: 'model-alpha' });
       expect(connA.status).toBe('ready');
       const connB = await orch.providers.createConnection({ providerId: 'ollama', method: 'local-endpoint', baseUrl: ollamaBase });
       expect(connB.status).toBe('ready');
       expect(connB.hasSecret).toBe(false);
 
-      const a1Assigned = await orch.setAgentEngineAssignment(a1.id, connA.id, 'model-alpha');
-      const a2Assigned = await orch.setAgentEngineAssignment(a2.id, connB.id, 'llama-local-a');
+      const a1Assigned = await orch.setAgentEngineAssignment(a1.id, connA.id, 'model-alpha', { contextConfirmed: true, contextMode: 'fresh' });
+      const a2Assigned = await orch.setAgentEngineAssignment(a2.id, connB.id, 'llama-local-a', { contextConfirmed: true, contextMode: 'fresh' });
       expect(a1Assigned.connectionId).toBe(connA.id);
       expect(a2Assigned.connectionId).toBe(connB.id);
 
@@ -331,12 +331,12 @@ describe('Universal AI Connectivity end-to-end core integration', () => {
     const orch = new Orchestrator({ appDataDir: dataDir, appVersion: '0.5.0', gatewayScriptPath: path.join(dataDir, 'gw.mjs'), ptyHelperPath: null, cuHelperPath: '/nonexistent', secretCipher: cipher });
     await orch.init({ autoProbeEngine: false, startRoutines: false });
     try {
-      const conn = await orch.providers.createConnection({ providerId: 'anthropic-claude', method: 'cli-session', binaryPath: fixtureClaude });
-      expect(conn.status).toBe('ready');
+      const conn = await orch.providers.createConnection({ providerId: 'anthropic', methodOptionId: 'anthropic-claude-session', binaryPath: fixtureClaude });
+      expect(conn.status).toBe('connected');
 
       const p = await orch.projectCreate({ name: 'CLI Project', path: wsDir });
       const a = await orch.agentCreate({ projectId: p.id, name: 'Claude Bot', role: 'general', instructions: '' });
-      await orch.setAgentEngineAssignment(a.id, conn.id, 'sonnet');
+      await orch.setAgentEngineAssignment(a.id, conn.id, 'sonnet', { contextConfirmed: true, contextMode: 'fresh' });
       const c = await orch.conversationCreate({ projectId: p.id, kind: 'direct', agentIds: [a.id], title: 'Claude CLI chat' });
 
       await orch.conversationSend({ conversationId: c.id, text: 'first message', mentions: [], clientRequestId: 'cli-1', attachmentIds: [], asTask: false });
@@ -363,6 +363,7 @@ const args = process.argv.slice(2);
 fs.writeFileSync(${JSON.stringify(path.join(tmpDir, 'cursor-args.json'))}, JSON.stringify(args));
 if (args[0] === 'status') { console.log(JSON.stringify({ status: 'authenticated', isAuthenticated: true })); process.exit(0); }
 if (args.includes('--version')) { console.log('cursor-fixture-1'); process.exit(0); }
+if (args[0] === '--list-models') { console.log('model-cursor-a' + String.fromCharCode(10) + 'model-cursor-b'); process.exit(0); }
 const events = [
   { type: 'system', subtype: 'init', session_id: 'cur-sess-777' },
   { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Cur' }] } },
@@ -380,11 +381,11 @@ for (const e of events) process.stdout.write(JSON.stringify(e) + String.fromChar
     const orch = new Orchestrator({ appDataDir: dataDir, appVersion: '0.5.0', gatewayScriptPath: path.join(dataDir, 'gw.mjs'), ptyHelperPath: null, cuHelperPath: '/nonexistent', secretCipher: cipher });
     await orch.init({ autoProbeEngine: false, startRoutines: false });
     try {
-      const conn = await orch.providers.createConnection({ providerId: 'cursor', method: 'cli-session', binaryPath: bin });
+      const conn = await orch.providers.createConnection({ providerId: 'cursor', methodOptionId: 'cursor-session', binaryPath: bin });
       expect(conn.status, conn.statusDetail).toBe('ready');
       const p = await orch.projectCreate({ name: 'Cursor Proj', path: wsDir });
       const a = await orch.agentCreate({ projectId: p.id, name: 'Cur Bot', role: 'general', instructions: '' });
-      await orch.setAgentEngineAssignment(a.id, conn.id, null);
+      await orch.setAgentEngineAssignment(a.id, conn.id, null, { contextConfirmed: true, contextMode: 'fresh' });
       const c = await orch.conversationCreate({ projectId: p.id, kind: 'direct', agentIds: [a.id], title: 'Cur chat' });
       await orch.conversationSend({ conversationId: c.id, text: 'Say CursorOK', mentions: [], clientRequestId: 'cur-1', attachmentIds: [], asTask: false });
       await waitFor(() => orch.store.listMessages(c.id, { limit: 20 }).some((m) => m.senderType === 'agent' && m.content === 'CursorOK'), 10000, 'Cursor streamed deduplicated text');
@@ -408,13 +409,13 @@ for (const e of events) process.stdout.write(JSON.stringify(e) + String.fromChar
     await orch.init({ autoProbeEngine: false, startRoutines: false });
     try {
       // Use google-gemini providerId with custom binaryPath pointing to fixture ACP agent (transportKind acp).
-      const conn = await orch.providers.createConnection({ providerId: 'google-gemini', method: 'acp', binaryPath: fixtureAcp });
+      const conn = await orch.providers.createConnection({ providerId: 'google', methodOptionId: 'google-gemini-cli-acp', binaryPath: fixtureAcp });
       expect(conn.status).toBe('ready');
       expect(conn.models.map((m) => m.id)).toContain('fixture-model-pro');
 
       const p = await orch.projectCreate({ name: 'ACP Project', path: wsDir });
       const a = await orch.agentCreate({ projectId: p.id, name: 'Gemini ACP Bot', role: 'general', instructions: '' });
-      await orch.setAgentEngineAssignment(a.id, conn.id, 'fixture-model-pro');
+      await orch.setAgentEngineAssignment(a.id, conn.id, 'fixture-model-pro', { contextConfirmed: true, contextMode: 'fresh' });
       const c = await orch.conversationCreate({ projectId: p.id, kind: 'direct', agentIds: [a.id], title: 'External ACP chat' });
 
       await orch.conversationSend({ conversationId: c.id, text: 'hello ACP', mentions: [], clientRequestId: 'acp-1', attachmentIds: [], asTask: false });

@@ -2143,7 +2143,7 @@ try {
     await closeOverlays();
   });
 
-  await step('47 Universal AI Connectivity: catalog without Coming Soon, automatic detection, secure Keychain API connection via Setup UI, per-agent engine assignment and real HTTP SSE chat turn in Electron', async () => {
+  await step('47 Universal AI Providers v0.5 UI: grouped catalog, read-only scan, sections, custom endpoint Test/Add, Manage modal (Keychain safety, models, Live test), and per-agent Provider/Model selection + context confirmation with real HTTP SSE turn', async () => {
     const secret = 'E2E_UNIVERSAL_SECRET_KEY_778899';
     const provServer = http.createServer((req, res) => {
       let body = '';
@@ -2173,61 +2173,114 @@ try {
     let newAgentId = null;
     try {
       await openSettingsNav('providers');
-      await page.waitForSelector('[data-testid="engine-status-card"]');
-      await page.waitForSelector('[data-testid="provider-catalog-grid"]');
-      const provUi = await page.evaluate(() => {
-        const sec = document.querySelector('[data-testid="section-providers"]');
-        const txt = sec?.innerText || '';
-        const ids = Array.from(document.querySelectorAll('[data-testid^="connect-"]')).map((b) => b.getAttribute('data-testid'));
-        return {
-          hasComingSoon: /coming soon/i.test(txt),
-          hasPersianChrome: /[\u0600-\u06FF]/.test(txt),
-          testIds: ids,
-          hasScanBtn: Boolean(document.querySelector('[data-testid="scan-local-ai-btn"]')),
-        };
-      });
-      assert(!provUi.hasComingSoon && !provUi.hasPersianChrome && provUi.hasScanBtn, `Providers UI is English-only with zero Coming Soon placeholders: ${JSON.stringify(provUi)}`);
-      for (const pid of ['openai-codex', 'anthropic-claude', 'kimi-code', 'google-gemini', 'google-antigravity', 'cursor', 'opencode', 'openrouter', 'deepseek', 'moonshot-api', 'groq', 'mistral', 'ollama', 'lm-studio', 'custom-openai']) {
-        assert(await page.locator(`[data-testid="catalog-card-${pid}"]`).count() === 1, `provider catalog card present and real: ${pid}`);
-      }
+      await page.waitForSelector('[data-testid="section-providers"]');
+      await page.waitForSelector('[data-testid="providers-connected-section"]');
+      await page.waitForSelector('[data-testid="providers-detected-section"]');
+      await page.waitForSelector('[data-testid="providers-explore-section"]');
+      await page.waitForSelector('[data-testid="providers-custom-section"]');
+      await page.waitForSelector('[data-testid="add-provider-btn"]');
+      const headText = await page.locator('[data-testid="section-providers"]').innerText();
+      assert(headText.includes('Providers') && headText.includes('Connect your AI accounts and local engines.'), 'Providers header and subtitle present');
+      assert(!headText.includes('Binary:') && !/[\u0600-\u06FF]/.test(headText) && !/coming soon/i.test(headText), 'No raw diagnostic pre-box, Persian chrome or Coming Soon text in Providers page');
 
-      // Automatic discovery completed on this Mac without throwing and never returned Antigravity as running executable.
-      await page.waitForFunction(() => !document.querySelector('[data-testid="scan-local-ai-btn"]')?.hasAttribute('disabled'), null, { timeout: 25000 });
-      assert(await page.locator('[data-testid="detected-tools-list"]').isVisible(), 'Detected on this Mac list visible');
+      // No native browser <select> inside the entire Providers page (spec §12)
+      const selectCount = await page.locator('[data-testid="section-providers"] select').count();
+      assert(selectCount === 0, `Providers UI uses custom selectors, not browser <select> (count=${selectCount})`);
 
-      // Connect custom OpenAI-compatible endpoint via real Setup modal UI
-      await page.click('[data-testid="connect-custom-openai"]');
-      await page.waitForSelector('[data-testid="provider-setup-modal"]');
-      await page.fill('[data-testid="setup-base-url"]', `http://127.0.0.1:${port}/v1`);
-      await page.fill('[data-testid="setup-api-key"]', secret);
-      await page.fill('[data-testid="setup-default-model"]', 'universal-model-a');
-      await page.click('[data-testid="submit-provider-setup-btn"]');
-      await page.waitForSelector('[data-testid="provider-setup-modal"]', { state: 'detached', timeout: 25000 });
-      await page.waitForFunction(() => Array.from(document.querySelectorAll('[data-testid="provider-connection-row"] [data-testid^="prov-state-"]')).some((el) => el.textContent === 'Ready to Use'), null, { timeout: 15000 });
+      // Explore search + filter works
+      await page.fill('[data-testid="explore-provider-search"]', 'DeepSeek');
+      assert(await page.locator('[data-testid="explore-provider-deepseek"]').count() === 1, 'Explore search finds DeepSeek');
+      await page.fill('[data-testid="explore-provider-search"]', '');
+      await page.click('[data-testid="explore-filter-seg"] [data-value="local"]');
+      assert(await page.locator('[data-testid="explore-provider-ollama"]').count() === 1 && (await page.locator('.prov-explore-card').count()) === 2, 'Local filter shows Ollama and LM Studio');
+      await page.click('[data-testid="explore-filter-seg"] [data-value="all"]');
 
+      // OpenAI Connect sheet offers Continue with ChatGPT, Use local Codex, Use an API key
+      await page.click('[data-testid="explore-provider-openai"]');
+      await page.waitForSelector('[data-testid="provider-connect-dialog"]');
+      assert(await page.locator('[data-testid="connect-method-openai-codex-oauth"]').count() === 1, 'OpenAI option: Continue with ChatGPT');
+      assert(await page.locator('[data-testid="connect-method-openai-codex-session"]').count() === 1, 'OpenAI option: Use local Codex');
+      assert(await page.locator('[data-testid="connect-method-openai-api-key"]').count() === 1, 'OpenAI option: Use an API key');
+      await page.click('[data-testid="connect-method-openai-api-key"]');
+      assert(await page.locator('[data-testid="connect-api-key-input"]').count() === 1, 'API key password field shown for API method');
+      await page.click('[data-testid="connect-cancel-btn"]');
+      await page.waitForSelector('[data-testid="provider-connect-dialog"]', { state: 'detached' });
+
+      // Ollama local connect dialog offers detected + manual methods
+      await page.click('[data-testid="explore-provider-ollama"]');
+      await page.waitForSelector('[data-testid="provider-connect-dialog"]');
+      assert(await page.locator('[data-testid="connect-method-ollama-detected"]').count() === 1, 'Ollama detected server option present');
+      assert(await page.locator('[data-testid="connect-method-ollama-manual"]').count() === 1, 'Ollama manual address option present');
+      await page.click('[data-testid="connect-cancel-btn"]');
+
+      // Custom provider form via real UI Test Connection (loopback server, real HTTP verification)
+      await page.fill('[data-testid="custom-display-name"]', 'E2E Local OpenAI');
+      await page.fill('[data-testid="custom-base-url"]', `http://127.0.0.1:${port}/v1`);
+      await page.fill('[data-testid="custom-api-key"]', secret);
+      await page.fill('[data-testid="custom-model"]', 'universal-model-a');
+      await page.click('[data-testid="custom-test-btn"]');
+      await page.waitForFunction(() => document.querySelector('[data-testid="custom-test-result"]')?.textContent?.includes('Connection verified'), null, { timeout: 20000 });
       const conns = await invoke('providersListConnections');
       const mine = conns.find((c) => !c.isBuiltin && c.baseUrl && c.baseUrl.includes(String(port)));
-      assert(mine && mine.status === 'ready' && mine.hasSecret === true, `connection persisted with verified status and Keychain secret flag: ${JSON.stringify({ id: mine?.id, status: mine?.status })}`);
+      assert(mine && mine.status === 'ready' && mine.hasSecret === true, `Custom connection verified via UI and Keychain-backed: ${JSON.stringify({ id: mine?.id, status: mine?.status })}`);
       createdConnId = mine.id;
       assert(!JSON.stringify(conns).includes(secret), 'Plaintext API key never crosses IPC to renderer');
+      assert(!headText.includes(secret) && !(await page.locator('[data-testid="section-providers"]').innerText()).includes(secret), 'API key never rendered in Providers page text');
 
-      // Edit modal displays masked key placeholder only
-      const rowCount = await page.locator('[data-testid="provider-connection-row"]').count();
-      let editClicked = false;
-      for (let i = 0; i < rowCount; i++) {
-        const row = page.locator('[data-testid="provider-connection-row"]').nth(i);
-        if ((await row.getAttribute('data-connection-id')) === createdConnId) {
-          await row.locator('button:has-text("Edit")').click();
-          editClicked = true;
-          break;
-        }
+      // Connected row shows name, account label, status, and Manage — no version/binary strings
+      const rowText = await page.locator(`[data-testid="connected-provider-${createdConnId}"]`).innerText();
+      assert(rowText.includes('Custom provider') && !rowText.includes('Binary') && !rowText.includes('/v1'), `Connected row clean: ${rowText}`);
+
+      // Scan again button works and returns cleanly (read-only; never runs Antigravity)
+      await page.click('[data-testid="providers-scan-again-btn"]');
+      await page.waitForFunction(() => !document.querySelector('[data-testid="providers-scan-again-btn"]')?.hasAttribute('disabled'), null, { timeout: 25000 });
+
+      // Manage Provider modal: summary, default model menu, Test, Live test (local free), Advanced without secrets
+      await page.click(`[data-testid="connected-provider-${createdConnId}"]`);
+      await page.waitForSelector('[data-testid="manage-provider-modal"]');
+      const manageText = await page.locator('[data-testid="manage-provider-modal"]').innerText();
+      assert(manageText.includes('Account label') && manageText.includes('Default model') && manageText.includes('Add another account'), 'Manage modal required sections present');
+      assert(await page.locator('[data-testid="manage-advanced-section"]').count() === 0, 'Advanced settings hidden by default');
+      await page.click('[data-testid="manage-test-connection-btn"]');
+      await page.waitForFunction(() => document.querySelector('[data-testid="manage-feedback"]')?.textContent?.includes('Test result: Ready to use'), null, { timeout: 15000 });
+      await page.click('[data-testid="manage-live-test-btn"]');
+      await page.waitForFunction(() => document.querySelector('[data-testid="manage-feedback"]')?.textContent?.includes('Live test passed'), null, { timeout: 15000 });
+      await page.click('[data-testid="manage-advanced-toggle"]');
+      assert((await page.inputValue('[data-testid="manage-api-key-input"]')) === '', 'API key input empty placeholder — never renders real key or mask');
+      const advText = await page.locator('[data-testid="manage-advanced-section"]').innerText();
+      assert(advText.includes('Adapter Type') && advText.includes('Protocol') && advText.includes('Last Successful Verification') && !advText.includes(secret), `Advanced diagnostics complete and secret-free: ${advText.slice(0, 180)}`);
+      await page.click('[data-testid="manage-close-btn"]');
+      await page.waitForSelector('[data-testid="manage-provider-modal"]', { state: 'detached' });
+
+      // OAuth LoginModal flow with harmless local script (never touches external account)
+      const loginScriptPath = path.join(os.tmpdir(), `kb-e2e-login-${Date.now()}.sh`);
+      fs.writeFileSync(loginScriptPath, '#!/bin/sh\nif [ "$1" = "login" ] && [ "$2" = "status" ]; then echo "Not logged in"; exit 1; fi\necho "Open https://auth.openai.com/verify?code=FIXTURE123 to authorize"\nIFS= read -r code || true\necho "Verified code received: $code"\nexit 0\n', { mode: 0o755 });
+      fs.chmodSync(loginScriptPath, 0o755);
+      const oauthConn = await invoke('providersCreateConnection', { providerId: 'openai', methodOptionId: 'openai-codex-oauth', method: 'oauth-cli', binaryPath: loginScriptPath });
+      let oauthManageOpened = false;
+      try {
+        assert(oauthConn.status === 'auth_required', `OAuth fixture starts auth_required: ${oauthConn.status}`);
+        await openSettingsNav('providers');
+        await page.waitForSelector(`[data-testid="connected-provider-${oauthConn.id}"]`);
+        await page.click(`[data-testid="connected-provider-${oauthConn.id}"]`);
+        await page.waitForSelector('[data-testid="manage-provider-modal"]');
+        oauthManageOpened = true;
+        await page.click('[data-testid="manage-reconnect-btn"]');
+        await page.waitForSelector('[data-testid="login-modal"]');
+        await page.waitForSelector('[data-testid="login-open-url"]', { timeout: 10000 });
+        const authUrlBtnCount = await page.locator('[data-testid="login-open-url"]:has-text("auth.openai.com")').count();
+        assert(authUrlBtnCount >= 1, 'Verification URL button for auth.openai.com rendered from real login terminal output');
+        await page.fill('[data-testid="login-terminal-input"]', 'CODE_FROM_USER_42');
+        await page.click('[data-testid="login-terminal-send"]');
+        await page.waitForFunction(() => document.querySelector('[data-testid="login-output"]')?.textContent?.includes('Verified code received: CODE_FROM_USER_42'), null, { timeout: 10000 });
+        await closeOverlays();
+      } finally {
+        if (oauthManageOpened) await closeOverlays();
+        await invoke('providersDeleteConnection', { connectionId: oauthConn.id, confirmed: true }).catch(() => undefined);
+        try { fs.rmSync(loginScriptPath, { force: true }); } catch {}
       }
-      assert(editClicked, 'Edit button clicked on our connection row');
-      await page.waitForSelector('[data-testid="edit-connection-modal"]');
-      assert((await page.inputValue('[data-testid="edit-api-key"]')) === '__KB_SECRET_SET__', 'Edit modal shows masked secret placeholder, not plaintext key');
-      await page.click('[data-testid="edit-connection-modal"] .modal-header .icon-btn');
 
-      // Close settings and create a dedicated agent, then assign connection from real Agent Profile selector
+      // Close settings and create a dedicated agent, then assign connection via new Agent Provider Selector UI
       await closeOverlays();
       await page.evaluate(() => { try { localStorage.setItem('kb.sidebarCollapsed.v1', '0'); localStorage.removeItem('kb.sidebarHidden.v2'); } catch {} });
       await page.reload();
@@ -2238,50 +2291,79 @@ try {
       await page.waitForSelector(`[data-testid="roster-entry"][data-agent-id="${newAgent.id}"]`);
       await page.locator(`[data-testid="roster-entry"][data-agent-id="${newAgent.id}"]`).first().click();
       await page.waitForSelector('[data-testid="composer-input"]');
-      if (!(await page.locator('[data-testid="agent-engine-select"]').count())) {
+      if (!(await page.locator('[data-testid="agent-provider-row"]').count())) {
         await page.locator('[data-testid="bot-title-btn"]').first().click();
       }
-      await page.waitForSelector('[data-testid="agent-engine-select"]');
-      await page.selectOption('[data-testid="agent-engine-select"]', createdConnId);
+      await page.waitForSelector('[data-testid="agent-provider-row"]');
+      assert(!(await page.locator('[data-testid="agent-engine-select"]').count()), 'Old <select> engine dropdown removed from agent profile');
+      await page.click('[data-testid="agent-provider-row"]');
+      await page.waitForSelector('[data-testid="agent-provider-picker"]');
+      await page.click(`[data-testid="agent-provider-option-${createdConnId}"]`);
+      await page.waitForSelector('[data-testid="provider-switch-confirm-modal"]');
+      assert((await page.locator('[data-testid="context-mode-fresh"]').getAttribute('aria-checked')) === 'true', 'Context transfer defaults to fresh (safe, no data leakage)');
+      await page.click('[data-testid="confirm-provider-switch-btn"]');
       await page.waitForFunction(([aid, cid]) => window.kimiBot.invoke('agentsGetEngineAssignments', {}).then((list) => list.some((x) => x.agentId === aid && x.connectionId === cid)), [newAgent.id, createdConnId], { timeout: 10000 });
+
+      // Model selection via custom Model sheet (not <select>)
+      await page.click('[data-testid="agent-model-row"]');
+      await page.waitForSelector('[data-testid="agent-model-picker-modal"]');
+      await page.click('[data-testid="agent-model-option-universal-model-b"]');
+      await page.waitForFunction(([aid]) => window.kimiBot.invoke('agentsGetEngineAssignments', {}).then((list) => list.some((x) => x.agentId === aid && x.model === 'universal-model-b')), [newAgent.id], { timeout: 10000 });
+      await page.click('[data-testid="agent-model-row"]');
+      await page.click('[data-testid="agent-model-option-universal-model-a"]');
+      await page.waitForFunction(([aid]) => window.kimiBot.invoke('agentsGetEngineAssignments', {}).then((list) => list.some((x) => x.agentId === aid && x.model === 'universal-model-a')), [newAgent.id], { timeout: 10000 });
+
+      // Cancel on provider switch modal must NOT switch provider
+      await page.click('[data-testid="agent-provider-row"]');
+      await page.click('[data-testid="agent-provider-option-default-kimi"]');
+      await page.waitForSelector('[data-testid="provider-switch-confirm-modal"]');
+      await page.locator('[data-testid="provider-switch-confirm-modal"] button:has-text("Cancel")').click();
+      await page.waitForSelector('[data-testid="provider-switch-confirm-modal"]', { state: 'detached' });
+      const stillAssigned = await invoke('agentsGetEngineAssignments', {});
+      assert(stillAssigned.some((x) => x.agentId === newAgent.id && x.connectionId === createdConnId), 'Cancelling context confirmation leaves provider unchanged');
 
       await page.fill('[data-testid="composer-input"]', 'Run real universal provider turn');
       await page.locator('[data-testid="composer-input"]').press('Enter');
-      await page.waitForFunction(() => Array.from(document.querySelectorAll('.kb-bubble')).some((b) => (b.textContent || '').includes('UniversalProviderOK[universal-model-a]: real SSE streamed reply')), null, { timeout: 20000 });
-      const persisted = await invoke('messagesGet', { conversationId: (await invoke('conversationsList', { projectId })).find((c) => c.primaryAgentId === newAgent.id || (c.agentIds || []).includes(newAgent.id))?.id || '', limit: 20 }).catch(() => []);
-      void persisted;
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('.kb-bubble')).some((b) => (b.textContent || '').includes('UniversalProviderOK[universal-model-a]: real SSE streamed reply')), null, { timeout: 25000 });
       const engAfter = await invoke('engineGetStatus');
       assert(engAfter.authState !== 'auth_required', 'External provider turn never flipped built-in Kimi engine auth status');
-
-      // Real PTY OAuth LoginModal flow with a temporary harmless login script (no real external account touched)
-      const loginScriptPath = path.join(os.tmpdir(), `kb-e2e-login-${Date.now()}.sh`);
-      fs.writeFileSync(loginScriptPath, '#!/bin/sh\nif [ "$1" = "login" ] && [ "$2" = "status" ]; then echo "Not logged in"; exit 1; fi\necho "Open https://auth.openai.com/verify?code=FIXTURE123 to authorize"\nIFS= read -r code || true\necho "Verified code received: $code"\nexit 0\n', { mode: 0o755 });
-      fs.chmodSync(loginScriptPath, 0o755);
-      const oauthConn = await invoke('providersCreateConnection', { providerId: 'openai-codex', method: 'oauth-cli', binaryPath: loginScriptPath });
-      try {
-        assert(oauthConn.status === 'auth_required', `OAuth fixture starts auth_required: ${oauthConn.status}`);
-        await openSettingsNav('providers');
-        await page.waitForSelector(`[data-testid="provider-connection-row"][data-connection-id="${oauthConn.id}"]`);
-        await page.locator(`[data-testid="provider-connection-row"][data-connection-id="${oauthConn.id}"] button:has-text("Sign in")`).click();
-        await page.waitForSelector('[data-testid="login-modal"]');
-        await page.waitForSelector('[data-testid="login-open-url"]', { timeout: 10000 });
-        const openLabel = await page.locator('[data-testid="login-open-url"]').first().innerText();
-        const authUrlBtnCount = await page.locator('[data-testid="login-open-url"]:has-text("auth.openai.com")').count();
-        assert(authUrlBtnCount >= 1, `verification URL button for auth.openai.com rendered from real PTY output (saw: ${openLabel})`);
-        await page.fill('[data-testid="login-terminal-input"]', 'CODE_FROM_USER_42');
-        await page.click('[data-testid="login-terminal-send"]');
-        await page.waitForFunction(() => document.querySelector('[data-testid="login-output"]')?.textContent?.includes('Verified code received: CODE_FROM_USER_42'), null, { timeout: 10000 });
-        await closeOverlays();
-      } finally {
-        await invoke('providersDeleteConnection', { connectionId: oauthConn.id, confirmed: true }).catch(() => undefined);
-        try { fs.rmSync(loginScriptPath, { force: true }); } catch {}
-      }
     } finally {
-      if (newAgentId) await invoke('agentsSetEngineAssignment', { agentId: newAgentId, connectionId: 'default-kimi' }).catch(() => undefined);
+      if (newAgentId) await invoke('agentsSetEngineAssignment', { agentId: newAgentId, connectionId: 'default-kimi', contextConfirmed: true }).catch(() => undefined);
       if (createdConnId) await invoke('providersDeleteConnection', { connectionId: createdConnId, confirmed: true }).catch(() => undefined);
       await new Promise((r) => provServer.close(() => r()));
       await closeOverlays();
     }
+  });
+
+  await step('48 Appearance and Sidebar Compact Rail: pure black dark background, 88px compact rail without removing sidebar, Light mode and restore', async () => {
+    await closeOverlays();
+    await page.evaluate(() => { try { localStorage.setItem('kb.sidebarCollapsed.v1', '0'); localStorage.removeItem('kb.sidebarHidden.v2'); } catch {} });
+    await page.reload();
+    await page.waitForSelector('[data-testid="sidebar-toggle-btn"]', { timeout: 20000 });
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForSelector('[data-testid="sidebar"][data-collapsed="true"]');
+    const railBox = await page.locator('[data-testid="sidebar"]').boundingBox();
+    assert(railBox && Math.abs(railBox.width - 88) <= 1, `Compact rail keeps sidebar visible at 88px width: ${JSON.stringify(railBox)}`);
+    assert(await page.locator('[data-testid="rail-agent-list"]').isVisible(), 'Compact rail keeps agent avatars accessible');
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForSelector('[data-testid="sidebar"]:not([data-collapsed="true"])');
+
+    await invoke('settingsUpdate', { patch: { theme: 'light' } });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.reload();
+    await page.waitForSelector('[data-testid="roster-entry"]');
+    await page.waitForTimeout(400);
+    const themeAttr = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    assert(themeAttr === 'light', `Light theme applied via settings (data-theme=${themeAttr})`);
+    await openSettingsNav('providers');
+    await page.waitForSelector('[data-testid="section-providers"]');
+    await closeOverlays();
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await page.reload();
+    await page.waitForSelector('[data-testid="roster-entry"]');
+    await page.waitForTimeout(300);
+    const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    assert(bg === 'rgb(0, 0, 0)', `Dark background is pure black #000000 after restore: ${bg}`);
   });
 
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));

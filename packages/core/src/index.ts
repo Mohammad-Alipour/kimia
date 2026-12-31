@@ -17,3 +17,6 @@ export * from './providers/api-clients.js';
 export * from './providers/discovery.js';
 export * from './providers/manager.js';
 export * from './providers/executors.js';
+export * from './providers/auth-status.js';
+export * from './providers/tool-loop.js';
+export type { ToolLoopProvider } from './providers/tool-clients.js';

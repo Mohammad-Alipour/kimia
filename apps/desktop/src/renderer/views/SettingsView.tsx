@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, KeyRound, Download, DatabaseBackup, ArrowDownToLine, RotateCcw, ExternalLink, Plus, ShieldAlert } from 'lucide-react';
+import { RefreshCw, Download, DatabaseBackup, ArrowDownToLine, RotateCcw, ExternalLink, Plus, ShieldAlert } from 'lucide-react';
 import { api, fmtDateTime } from '../api.js';
-import { Badge, ConfirmModal, Modal, StatusBadge } from '../components/common.js';
+import { Badge, ConfirmModal, Modal } from '../components/common.js';
 import { BotAvatar } from '../components/BotAvatar.js';
 import { useApp } from '../store.js';
 import { useUpdateState } from '../useUpdates.js';
@@ -63,10 +63,12 @@ export function SettingsView(): React.ReactElement {
   const { settingsSection} = useApp();
   return (
     <div className="settings-pane" data-testid="settings-view" data-section={settingsSection}>
-      <div className="settings-section-head">
-        <h2 className="settings-section-title">{settingsSectionLabel(settingsSection)}</h2>
-        <p className="settings-section-sub">{settingsSectionSubtitle(settingsSection)}</p>
-      </div>
+      {settingsSection !== 'providers' && (
+        <div className="settings-section-head">
+          <h2 className="settings-section-title">{settingsSectionLabel(settingsSection)}</h2>
+          <p className="settings-section-sub">{settingsSectionSubtitle(settingsSection)}</p>
+        </div>
+      )}
       {settingsSection === 'general' && <GeneralSection />}
       {settingsSection === 'appearance' && <AppearanceSection />}
       {settingsSection === 'providers' && <ProvidersSection />}
@@ -231,81 +233,7 @@ function AppearanceSection(): React.ReactElement {
 }
 
 function ProvidersSection(): React.ReactElement {
-  const { settings, engineStatus, setLoginModalOpen, refreshEngine, showToast } = useApp();
-  const [overrideInput, setOverrideInput] = useState(settings.enginePathOverride ?? '');
-  const [probing, setProbing] = useState(false);
-
-  useEffect(() => setOverrideInput(settings.enginePathOverride ?? ''), [settings.enginePathOverride]);
-
-  const probe = async (override?: string | null) => {
-    setProbing(true);
-    try {
-      const res = await api('engineProbe', { overridePath: override, force: true });
-      await refreshEngine();
-      showToast(res?.detected && res?.authState === 'authenticated' ? te('engineConnectedToast', { version: res.version }) : te('engineProbeFinishedToast', { detail: String(res?.error ?? res?.authState ?? '') }));
-    } catch (err) {
-      showToast(te('probeFailedToast', { msg: (err as Error).message }));
-    } finally {
-      setProbing(false);
-    }
-  };
-
-  return (
-    <div data-testid="section-providers">
-      <Group title={t('engineTitle')} footer={te('providerOnlyKimiNote')}>
-        <div className="kb-set-row-block" data-testid="engine-status-card">
-          <div className="row space-between row-wrap">
-            <div className="row small muted"><span>Kimi Code CLI</span></div>
-            <div className="row">
-              <StatusBadge status={engineStatus?.authState ?? 'unknown'} />
-              {engineStatus?.detected && <Badge tone="ok">{engineStatus.version}</Badge>}
-            </div>
-          </div>
-          <div className="pre-box mt-12" dir="ltr">
-            Binary: {engineStatus?.path ?? te('cliNotFoundText')}
-            {'\n'}Arch: {engineStatus?.arch ?? '—'}
-            {'\n'}Source: {engineStatus?.source ?? '—'} · Protocol version: {engineStatus?.protocolVersion ?? '—'}
-            {'\n'}Auth detail: {engineStatus?.authDetail ?? engineStatus?.error ?? 'unknown'}
-          </div>
-          {engineStatus && engineStatus.availableModels.length > 0 && (
-            <div className="small muted mt-8" dir="auto">
-              {te('negotiatedModelsLabel', { count: engineStatus.availableModels.length })} <span dir="ltr">{engineStatus.availableModels.map((m) => m.name).join(', ')}</span>
-            </div>
-          )}
-          <div className="row-wrap mt-12">
-            <button className="btn btn-sm btn-primary" onClick={() => setLoginModalOpen(true)} data-testid="settings-signin-btn">
-              <KeyRound size={12} /> {t('signInKimi')}
-            </button>
-            <button className="btn btn-sm" disabled={probing} onClick={() => void probe()}>
-              <RefreshCw size={12} /> {probing ? te('probingLabel') : t('reprobe')}
-            </button>
-            <button className="btn btn-sm" onClick={async () => { await api('engineSelectBinary'); await refreshEngine(); }}>
-              {t('chooseBinary')}
-            </button>
-            <button className="btn btn-sm" onClick={() => void api('engineOpenInstallGuide')}>
-              {te('officialInstallGuideBtn')}
-            </button>
-          </div>
-          <div className="row mt-12">
-            <input className="input mono grow" value={overrideInput} onChange={(e) => setOverrideInput(e.target.value)} placeholder="/Users/you/.kimi-code/bin/kimi" style={{ direction: 'ltr' }} />
-            <button className="btn btn-sm" onClick={() => void probe(overrideInput.trim() || null)}>{t('applyPath')}</button>
-            {settings.enginePathOverride && (
-              <button className="btn btn-sm btn-ghost" onClick={() => { setOverrideInput(''); void probe(null); }}>{t('autoDetect')}</button>
-            )}
-          </div>
-        </div>
-      </Group>
-
-      <UniversalProvidersPanel />
-
-      <Group title={te('officialInstallOnlyTitle')}>
-        <div className="kb-set-row-block">
-          <p className="small muted">{te('officialInstallHelp')}</p>
-          <pre className="pre-box mt-8" dir="ltr">{engineStatus?.officialInstallCommand ?? 'curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash'}</pre>
-        </div>
-      </Group>
-    </div>
-  );
+  return <UniversalProvidersPanel />;
 }
 
 function AgentsSection(): React.ReactElement {

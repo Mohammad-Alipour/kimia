@@ -92,26 +92,27 @@ describe('Non-invasive macOS AI Discovery', () => {
       checkCliAuth: true,
     });
 
-    expect(tools.some((t) => t.providerId === 'google-antigravity')).toBe(false);
+    expect(tools.some((t) => (t.shortLabel || '').includes('Antigravity'))).toBe(false);
     expect(tools.some((t) => t.name === 'Calculator')).toBe(false);
 
     const chatgpt = tools.find((t) => t.kind === 'desktop' && t.name === 'ChatGPT');
     expect(chatgpt?.bundleId).toBe('com.openai.chat');
     expect(chatgpt?.version).toBe('1.2026.1');
-    expect(chatgpt?.status).toBe('installed');
+    expect(chatgpt?.status).toBe('detected');
 
     const codex = tools.find((t) => t.kind === 'cli' && t.path?.endsWith('/codex'));
     expect(codex?.version).toContain('0.999.0');
-    expect(codex?.status).toBe('available');
+    expect(codex?.status).toBe('connected');
     expect(codex?.detail).toContain('ChatGPT');
 
     const claude = tools.find((t) => t.kind === 'cli' && t.path?.endsWith('/claude'));
-    expect(claude?.status).toBe('available');
+    expect(claude?.status).toBe('connected');
     expect(JSON.stringify(claude)).not.toContain('private-domain.invalid');
     expect(JSON.stringify(claude)).not.toContain('personal@');
 
     const cursor = tools.find((t) => t.kind === 'cli' && t.path?.endsWith('/cursor-agent'));
     expect(JSON.stringify(cursor)).not.toContain('someone@example.com');
+    expect(cursor?.status).toBe('not_connected');
 
     const bundledOpenCode = tools.find((t) => t.kind === 'cli' && t.path?.endsWith('Resources/opencode-cli'));
     expect(bundledOpenCode?.version).toContain('9.9.9');
@@ -120,7 +121,7 @@ describe('Non-invasive macOS AI Discovery', () => {
     const localOllama = tools.find((t) => t.kind === 'local-server' && t.providerId === 'ollama');
     expect(localOllama?.status).toBe('ready');
     expect(localOllama?.running).toBe(true);
-    expect(localOllama?.detail).toContain('2 installed model');
+    expect(localOllama?.detail).toContain('2 model(s) installed');
     expect(localOllama?.version).toBe('0.99.0-localtest');
   });
 
@@ -132,7 +133,7 @@ describe('Non-invasive macOS AI Discovery', () => {
       probeLocalServers: false,
       checkCliAuth: true,
     });
-    const codex = tools.find((t) => t.kind === 'cli' && t.providerId === 'openai-codex');
+    const codex = tools.find((t) => t.kind === 'cli' && t.providerId === 'openai');
     expect(codex?.status).toBe('auth_required');
   });
 

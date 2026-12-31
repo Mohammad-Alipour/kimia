@@ -2,11 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFile, execFileSync } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { DetectedTool, ProviderConnectionState } from '@kimi-bot/protocol';
-import { UNIVERSAL_PROVIDER_CATALOG } from './catalog.js';
-
-const execFileAsync = promisify(execFile);
+import { parseCliAuthStatus } from './auth-status.js';
 
 export interface DiscoveryScanOptions {
   appDirectories?: string[];
@@ -21,31 +18,47 @@ export interface DiscoveryScanOptions {
   timeoutMs?: number;
 }
 
-const KNOWN_DESKTOP_NAME_TO_PROVIDER: Record<string, string> = {
-  'ChatGPT': 'openai-codex',
-  'Codex': 'openai-codex',
-  'Claude': 'anthropic-claude',
-  'Kimi': 'kimi-code',
-  'Kimi Code': 'kimi-code',
-  'Cursor': 'cursor',
-  'OpenCode': 'opencode',
-  'Antigravity': 'google-antigravity',
-  'Antigravity IDE': 'google-antigravity',
-  'Ollama': 'ollama',
-  'LM Studio': 'lm-studio',
+const BUNDLE_TO_DESKTOP_INFO: Record<string, { providerId: string; shortLabel: string }> = {
+  'com.openai.chat': { providerId: 'openai', shortLabel: 'ChatGPT' },
+  'com.openai.codex': { providerId: 'openai', shortLabel: 'ChatGPT' },
+  'com.anthropic.claudefordesktop': { providerId: 'anthropic', shortLabel: 'Claude' },
+  'com.moonshot.kimichat': { providerId: 'moonshot', shortLabel: 'Kimi' },
+  'com.kimi.code.desktop': { providerId: 'moonshot', shortLabel: 'Kimi Code' },
+  'com.todesktop.230313mzl4w4u92': { providerId: 'cursor', shortLabel: 'Cursor' },
+  'ai.opencode.desktop': { providerId: 'opencode', shortLabel: 'OpenCode' },
+  'com.google.antigravity': { providerId: 'google', shortLabel: 'Antigravity' },
+  'com.electron.ollama': { providerId: 'ollama', shortLabel: 'Ollama' },
+  'com.ollama.ollama': { providerId: 'ollama', shortLabel: 'Ollama' },
+  'ai.elementlabs.lmstudio': { providerId: 'lm-studio', shortLabel: 'LM Studio' },
+  'com.lmstudio.lmstudio': { providerId: 'lm-studio', shortLabel: 'LM Studio' },
 };
 
-const CLI_TO_PROVIDER: Record<string, { providerId: string; label: string; skipVersionExec?: boolean }> = {
-  codex: { providerId: 'openai-codex', label: 'Codex CLI' },
-  claude: { providerId: 'anthropic-claude', label: 'Claude Code CLI' },
-  kimi: { providerId: 'kimi-code', label: 'Kimi Code CLI' },
-  gemini: { providerId: 'google-gemini', label: 'Gemini CLI' },
-  'cursor-agent': { providerId: 'cursor', label: 'Cursor Agent CLI' },
-  opencode: { providerId: 'opencode', label: 'OpenCode CLI' },
-  'opencode-cli': { providerId: 'opencode', label: 'OpenCode CLI' },
-  ollama: { providerId: 'ollama', label: 'Ollama CLI' },
-  lms: { providerId: 'lm-studio', label: 'LM Studio CLI' },
-  agy: { providerId: 'google-antigravity', label: 'Antigravity CLI', skipVersionExec: true },
+const KNOWN_DESKTOP_NAME_TO_PROVIDER: Record<string, { providerId: string; shortLabel: string }> = {
+  'ChatGPT': { providerId: 'openai', shortLabel: 'ChatGPT' },
+  'Codex': { providerId: 'openai', shortLabel: 'Codex' },
+  'Claude': { providerId: 'anthropic', shortLabel: 'Claude' },
+  'Kimi': { providerId: 'moonshot', shortLabel: 'Kimi' },
+  'Kimi Code': { providerId: 'moonshot', shortLabel: 'Kimi Code' },
+  'Cursor': { providerId: 'cursor', shortLabel: 'Cursor' },
+  'OpenCode': { providerId: 'opencode', shortLabel: 'OpenCode' },
+  'Antigravity': { providerId: 'google', shortLabel: 'Antigravity' },
+  'Antigravity IDE': { providerId: 'google', shortLabel: 'Antigravity IDE' },
+  'Ollama': { providerId: 'ollama', shortLabel: 'Ollama' },
+  'LM Studio': { providerId: 'lm-studio', shortLabel: 'LM Studio' },
+};
+
+const CLI_TO_PROVIDER: Record<string, { providerId: string; label: string; shortLabel: string; skipVersionExec?: boolean }> = {
+  codex: { providerId: 'openai', label: 'Codex CLI', shortLabel: 'Codex' },
+  claude: { providerId: 'anthropic', label: 'Claude Code CLI', shortLabel: 'Claude Code' },
+  kimi: { providerId: 'moonshot', label: 'Kimi Code CLI', shortLabel: 'Kimi Code' },
+  gemini: { providerId: 'google', label: 'Gemini CLI', shortLabel: 'Gemini CLI' },
+  'cursor-agent': { providerId: 'cursor', label: 'Cursor Agent CLI', shortLabel: 'Cursor Agent' },
+  opencode: { providerId: 'opencode', label: 'OpenCode CLI', shortLabel: 'OpenCode' },
+  'opencode-cli': { providerId: 'opencode', label: 'OpenCode CLI', shortLabel: 'OpenCode CLI' },
+  ollama: { providerId: 'ollama', label: 'Ollama CLI', shortLabel: 'Ollama' },
+  lms: { providerId: 'lm-studio', label: 'LM Studio CLI', shortLabel: 'LM Studio' },
+  // Antigravity CLI is never executed during discovery (version execution skipped, file lookup only).
+  agy: { providerId: 'google', label: 'Antigravity CLI', shortLabel: 'Antigravity', skipVersionExec: true },
 };
 
 export function defaultCliSearchDirs(env: NodeJS.ProcessEnv = process.env): string[] {
@@ -64,8 +77,7 @@ export function defaultCliSearchDirs(env: NodeJS.ProcessEnv = process.env): stri
     '/sbin',
   ];
   const fromEnv = (env.PATH || '').split(':').filter(Boolean);
-  const all = [...fromEnv, ...extras];
-  return [...new Set(all)];
+  return [...new Set([...fromEnv, ...extras])];
 }
 
 function cleanVersionLine(raw: string): string | null {
@@ -76,87 +88,45 @@ function cleanVersionLine(raw: string): string | null {
   return null;
 }
 
-async function execQuiet(file: string, args: string[], timeoutMs: number, envPath?: string): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-  const env: NodeJS.ProcessEnv = {
+function buildProbeEnv(envPath: string): NodeJS.ProcessEnv {
+  return {
     HOME: os.homedir(),
     USER: process.env.USER || os.userInfo().username,
     LOGNAME: process.env.LOGNAME || process.env.USER || '',
     SHELL: '/bin/zsh',
-    PATH: envPath || defaultCliSearchDirs().join(':'),
+    PATH: envPath,
     LANG: 'en_US.UTF-8',
     LC_ALL: 'en_US.UTF-8',
     TERM: 'dumb',
     TMPDIR: os.tmpdir(),
   };
-  try {
-    const res = await execFileAsync(file, args, { timeout: timeoutMs, maxBuffer: 256 * 1024, env, shell: false });
-    return { ok: true, stdout: String(res.stdout || ''), stderr: String(res.stderr || '') };
-  } catch (err) {
-    const e = err as { stdout?: string | Buffer; stderr?: string | Buffer; killed?: boolean; signal?: string; message?: string };
-    return { ok: false, stdout: String(e.stdout || ''), stderr: String(e.stderr || e.message || '') };
-  }
+}
+
+function execWithCode(file: string, args: string[], timeoutMs: number, envPath: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(file, args, { timeout: timeoutMs, maxBuffer: 256 * 1024, env: buildProbeEnv(envPath), shell: false }, (err, stdout, stderr) => {
+      let code: number | null = 0;
+      if (err) {
+        const ec = (err as { code?: number | string | null; killed?: boolean }).code;
+        if ((err as { killed?: boolean }).killed) code = null;
+        else code = typeof ec === 'number' ? ec : 1;
+      }
+      resolve({ code, stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
 }
 
 function readPlistField(plistPath: string, key: string): string | null {
   try {
-    const out = execFileSyncPlist(plistPath, key);
-    return out ? out.trim().slice(0, 200) : null;
+    const out = execFileSync('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plistPath], {
+      timeout: 1500,
+      maxBuffer: 32 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return String(out).trim().slice(0, 200) || null;
   } catch {
     return null;
   }
-}
-
-function execFileSyncPlist(plistPath: string, key: string): string | null {
-  const out = execFileSync('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plistPath], { timeout: 1500, maxBuffer: 32 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
-  return String(out).trim() || null;
-}
-
-function redactEmails(s: string): string {
-  return s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[account]').slice(0, 400);
-}
-
-async function probeCliAuthState(binaryName: string, binaryPath: string, envPath: string): Promise<{ status: ProviderConnectionState; detail: string | null } | null> {
-  if (binaryName === 'codex') {
-    const r = await execQuiet(binaryPath, ['login', 'status'], 4500, envPath);
-    const combined = `${r.stdout}\n${r.stderr}`;
-    if (/not logged in/i.test(combined)) return { status: 'auth_required', detail: 'Codex CLI installed; official `codex login status` reports not signed in.' };
-    if (r.ok && /logged in/i.test(combined)) {
-      const viaChatGpt = /chatgpt/i.test(combined);
-      return { status: 'available', detail: viaChatGpt ? 'Codex CLI ready with an authorized ChatGPT account session (reported by official CLI).' : 'Codex CLI ready with authorized API credentials (reported by official CLI).' };
-    }
-    return null;
-  }
-  if (binaryName === 'claude') {
-    const r = await execQuiet(binaryPath, ['auth', 'status'], 5000, envPath);
-    if (r.stdout.trim()) {
-      try {
-        const j = JSON.parse(r.stdout) as { loggedIn?: boolean; authMethod?: string };
-        if (typeof j.loggedIn === 'boolean') {
-          return j.loggedIn
-            ? { status: 'available', detail: `Claude Code signed in (auth method: ${String(j.authMethod || 'account')}, verified via official 'claude auth status').` }
-            : { status: 'auth_required', detail: 'Claude Code installed; claude auth status reports not signed in.' };
-        }
-      } catch { /* fall through */ }
-    }
-    return null;
-  }
-  if (binaryName === 'cursor-agent') {
-    const r = await execQuiet(binaryPath, ['status', '--format', 'json'], 5000, envPath);
-    const combined = `${r.stdout}\n${r.stderr}`;
-    try {
-      const j = JSON.parse(r.stdout) as Record<string, unknown>;
-      const boolField = typeof j.authenticated === 'boolean' ? j.authenticated : typeof j.isAuthenticated === 'boolean' ? j.isAuthenticated : typeof j.loggedIn === 'boolean' ? j.loggedIn : null;
-      if (boolField !== null) {
-        return boolField
-          ? { status: 'available', detail: 'Cursor Agent authenticated (reported by official cursor-agent status).' }
-          : { status: 'auth_required', detail: 'Cursor Agent installed; cursor-agent status reports authentication required.' };
-      }
-    } catch { /* text output */ }
-    if (/logged out|not logged in|unauthenticated/i.test(combined)) return { status: 'auth_required', detail: 'Cursor Agent installed; sign-in required.' };
-    if (r.ok && /logged in|authenticated|@/i.test(combined)) return { status: 'available', detail: `Cursor Agent session active (${redactEmails(r.stdout).trim().split('\n')[0] || 'authenticated'})` };
-    return null;
-  }
-  return null;
 }
 
 async function probeHttpJson(url: string, timeoutMs: number): Promise<{ ok: boolean; data?: unknown }> {
@@ -184,6 +154,30 @@ export function resolveCliOnDisk(binaryName: string, searchDirs: string[]): stri
   return null;
 }
 
+export function findBundledOpenCodeCli(appDirectories: string[]): string | null {
+  for (const dir of appDirectories) {
+    const p = path.join(dir, 'OpenCode.app', 'Contents', 'Resources', 'opencode-cli');
+    try { fs.accessSync(p, fs.constants.X_OK); return p; } catch { /* continue */ }
+  }
+  return null;
+}
+
+function suggestedOptionIdsForDetected(providerId: string, kind: DetectedTool['kind']): string[] {
+  switch (providerId) {
+    case 'openai':
+      return kind === 'cli' ? ['openai-codex-session', 'openai-codex-oauth', 'openai-api-key'] : ['openai-codex-oauth', 'openai-api-key'];
+    case 'anthropic':
+      return kind === 'cli' ? ['anthropic-claude-session', 'anthropic-claude-oauth', 'anthropic-api-key'] : ['anthropic-claude-oauth', 'anthropic-api-key'];
+    case 'moonshot': return ['moonshot-kimi-builtin', 'moonshot-api-key'];
+    case 'google': return ['google-gemini-api-key', 'google-gemini-cli-acp'];
+    case 'cursor': return kind === 'cli' ? ['cursor-session', 'cursor-oauth', 'cursor-api-key'] : ['cursor-oauth', 'cursor-api-key'];
+    case 'opencode': return ['opencode-acp'];
+    case 'ollama': return ['ollama-detected'];
+    case 'lm-studio': return ['lm-studio-detected'];
+    default: return [];
+  }
+}
+
 export async function scanLocalAiTools(opts: DiscoveryScanOptions = {}): Promise<DetectedTool[]> {
   const appDirs = opts.appDirectories ?? ['/Applications', path.join(os.homedir(), 'Applications')];
   const cliDirs = opts.cliSearchDirs ?? defaultCliSearchDirs();
@@ -194,7 +188,7 @@ export async function scanLocalAiTools(opts: DiscoveryScanOptions = {}): Promise
   const envPath = [...new Set([...cliDirs, ...defaultCliSearchDirs()])].join(':');
   const results: DetectedTool[] = [];
   const seenKeys = new Set<string>();
-  const desktopBundleByProvider = new Map<string, string[]>();
+  const desktopAppsByProvider = new Map<string, string[]>();
 
   const push = (t: DetectedTool) => {
     const key = `${t.kind}:${t.providerId}:${t.path || t.name}`;
@@ -203,7 +197,7 @@ export async function scanLocalAiTools(opts: DiscoveryScanOptions = {}): Promise
     results.push(t);
   };
 
-  // 1. Desktop apps: read only non-personal Info.plist metadata (bundle id + version). Never launch apps or read user files.
+  // 1. Desktop apps: Info.plist bundle metadata only. Never launched, never read user data.
   for (const dir of appDirs) {
     let entries: fs.Dirent[] = [];
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
@@ -217,133 +211,121 @@ export async function scanLocalAiTools(opts: DiscoveryScanOptions = {}): Promise
       const bundleId = readPlistField(plist, 'CFBundleIdentifier');
       if (bundleId && skipBundleIds.has(bundleId)) continue;
       const version = readPlistField(plist, 'CFBundleShortVersionString');
-      const providerId = (bundleId && findProviderForBundle(bundleId)) || KNOWN_DESKTOP_NAME_TO_PROVIDER[appBase] || null;
-      if (!providerId) continue;
-      const arr = desktopBundleByProvider.get(providerId) || [];
-      arr.push(appPath);
-      desktopBundleByProvider.set(providerId, arr);
+      const byBundle = bundleId ? BUNDLE_TO_DESKTOP_INFO[bundleId] : undefined;
+      const byName = KNOWN_DESKTOP_NAME_TO_PROVIDER[appBase];
+      const info = byBundle || byName || null;
+      if (!info) continue;
+      const shortLabel = bundleId === 'com.openai.codex' && appBase === 'ChatGPT' ? 'ChatGPT' : info.shortLabel;
+      const providerId = info.providerId;
 
-      const name = appBase;
-      let detail = `${name} desktop app installed${version ? ` (v${version})` : ''}.`;
-      let suggestedMethods: DetectedTool['suggestedMethods'] = [];
-      if (providerId === 'openai-codex') {
-        detail = 'ChatGPT / Codex desktop app installed. Connect with an OpenAI API key or Codex OAuth/local session.';
-        suggestedMethods = ['api-key', 'oauth-cli', 'cli-session'];
-      } else if (providerId === 'anthropic-claude') {
-        detail = 'Claude desktop app installed. Connect via Anthropic API key or official Claude Code session.';
-        suggestedMethods = ['api-key', 'oauth-cli', 'cli-session'];
-      } else if (providerId === 'kimi-code') {
-        detail = `${name} installed. Use built-in Kimi Code (ACP) or Moonshot AI API key.`;
-        suggestedMethods = ['builtin-kimi', 'api-key'];
-      } else if (providerId === 'cursor') {
-        detail = 'Cursor IDE installed. Official programmatic connection uses Cursor Agent CLI or a Cursor API key.';
-        suggestedMethods = ['oauth-cli', 'api-key', 'cli-session'];
-      } else if (providerId === 'opencode') {
-        detail = 'OpenCode Desktop installed. Official agent integration uses OpenCode ACP.';
-        suggestedMethods = ['acp'];
-      } else if (providerId === 'google-antigravity') {
-        detail = 'Antigravity app detected (metadata only; never launched by scanner). Programmatic connection uses Antigravity CLI (agy acp).';
-        suggestedMethods = ['acp'];
-      } else if (providerId === 'ollama') {
-        detail = 'Ollama app installed. Open Ollama or connect to a running local Ollama server.';
-        suggestedMethods = ['local-endpoint'];
-      } else if (providerId === 'lm-studio') {
-        detail = 'LM Studio installed. Start the LM Studio local server and connect on port 1234 (or custom URL).';
-        suggestedMethods = ['local-endpoint'];
-      }
+      const list = desktopAppsByProvider.get(providerId) || [];
+      list.push(appPath);
+      desktopAppsByProvider.set(providerId, list);
 
       push({
         id: `desktop:${providerId}:${appPath}`,
         providerId,
         kind: 'desktop',
-        name,
+        name: appBase,
+        shortLabel,
         installed: true,
         path: appPath,
         bundleId,
         version,
         running: false,
-        status: 'installed',
-        detail,
-        suggestedMethods: suggestedMethods.length ? suggestedMethods : getDefaultSuggestedMethods(providerId),
+        status: 'detected',
+        detail: `${shortLabel} app installed. Detected apps are not automatically connected.`,
+        suggestedMethods: providerId === 'moonshot' ? ['builtin-kimi', 'api-key'] : providerId === 'ollama' || providerId === 'lm-studio' ? ['local-endpoint'] : ['api-key', 'oauth-cli'],
+        suggestedOptionIds: suggestedOptionIdsForDetected(providerId, 'desktop'),
         linkedConnectionId: null,
       });
     }
   }
 
-  // 2. CLI binaries: executable lookup on augmented PATH + `--version` + official read-only status commands (never credential files).
-  const seenCliProvider = new Set<string>();
-  for (const [cliName, meta] of Object.entries(CLI_TO_PROVIDER)) {
-    if (skipCliNames.has(cliName)) continue;
-    if (cliName === 'opencode-cli' && seenCliProvider.has('opencode')) continue;
-    const found = resolveCliOnDisk(cliName, cliDirs);
-    if (!found) continue;
-    if (cliName === 'opencode') seenCliProvider.add('opencode');
+  // 2. CLI tools: executable lookup + --version (never agy) + official status command with strict JSON/exit parsing.
+  const cliResults = await Promise.all(
+    Object.entries(CLI_TO_PROVIDER)
+      .filter(([cliName]) => !skipCliNames.has(cliName) && !(cliName === 'opencode-cli' && Object.keys(CLI_TO_PROVIDER).includes('opencode') && resolveCliOnDisk('opencode', cliDirs)))
+      .map(async ([cliName, meta]): Promise<DetectedTool | null> => {
+        const found = resolveCliOnDisk(cliName, cliDirs);
+        if (!found) return null;
+        let version: string | null = null;
+        if (!meta.skipVersionExec) {
+          const vr = await execWithCode(found, ['--version'], 8000, envPath);
+          version = cleanVersionLine(`${vr.stdout}\n${vr.stderr}`);
+        }
 
-    let version: string | null = null;
-    if (!meta.skipVersionExec) {
-      const vr = await execQuiet(found, ['--version'], 3000, envPath);
-      version = cleanVersionLine(`${vr.stdout}\n${vr.stderr}`);
-    }
+        let status: ProviderConnectionState = version ? 'installed' : 'detected';
+        let detail = `${meta.shortLabel} installed. Authentication not verified.`;
+        if (checkAuth && !meta.skipVersionExec) {
+          if (cliName === 'codex') {
+            const r = await execWithCode(found, ['login', 'status'], 8000, envPath);
+            const p = parseCliAuthStatus('codex', r.code, r.stdout, r.stderr);
+            status = p.status; detail = p.detail;
+          } else if (cliName === 'claude') {
+            const r = await execWithCode(found, ['auth', 'status'], 8000, envPath);
+            const p = parseCliAuthStatus('claude', r.code, r.stdout, r.stderr);
+            status = p.status; detail = p.detail;
+          } else if (cliName === 'cursor-agent') {
+            const r = await execWithCode(found, ['status', '--format', 'json'], 8000, envPath);
+            const p = parseCliAuthStatus('cursor', r.code, r.stdout, r.stderr);
+            status = p.status; detail = p.detail;
+          } else if (version) {
+            status = 'installed';
+            detail = `${meta.shortLabel} installed (version detected; sign-in not verified).`;
+          }
+        }
 
-    let status: ProviderConnectionState = 'installed';
-    let detail = `${meta.label} found at ${found}${version ? ` (${version})` : ''}.`;
-    const running = false;
-    if (checkAuth && !meta.skipVersionExec) {
-      const authProbe = await probeCliAuthState(cliName, found, envPath).catch(() => null);
-      if (authProbe) {
-        status = authProbe.status;
-        detail = authProbe.detail || detail;
-      } else if (version) {
-        status = 'available';
-        detail = `${meta.label} v${version} installed and executable.`;
-      }
-    }
+        return {
+          id: `cli:${meta.providerId}:${found}`,
+          providerId: meta.providerId,
+          kind: 'cli',
+          name: meta.label,
+          shortLabel: meta.shortLabel,
+          installed: true,
+          path: found,
+          bundleId: null,
+          version,
+          running: false,
+          status,
+          detail,
+          suggestedMethods: providerIdToMethods(meta.providerId),
+          suggestedOptionIds: suggestedOptionIdsForDetected(meta.providerId, 'cli'),
+          linkedConnectionId: null,
+        };
+      }),
+  );
+  for (const item of cliResults) if (item) push(item);
 
-    push({
-      id: `cli:${meta.providerId}:${found}`,
-      providerId: meta.providerId,
-      kind: 'cli',
-      name: meta.label,
-      installed: true,
-      path: found,
-      bundleId: null,
-      version,
-      running,
-      status,
-      detail,
-      suggestedMethods: getCliSuggestedMethods(meta.providerId),
-      linkedConnectionId: null,
-    });
-  }
-
-  // Bundled OpenCode CLI inside OpenCode.app (official binary shipped by OpenCode Desktop).
+  // Bundled OpenCode CLI inside OpenCode.app (if not already on PATH).
   if (!skipCliNames.has('opencode') && !results.some((r) => r.kind === 'cli' && r.providerId === 'opencode')) {
-    for (const openCodeAppDir of desktopBundleByProvider.get('opencode') || []) {
+    for (const openCodeAppDir of desktopAppsByProvider.get('opencode') || []) {
       const bundled = path.join(openCodeAppDir, 'Contents', 'Resources', 'opencode-cli');
       if (!fs.existsSync(bundled)) continue;
       try { fs.accessSync(bundled, fs.constants.X_OK); } catch { continue; }
-      const vr = await execQuiet(bundled, ['--version'], 3000, envPath).catch(() => ({ ok: false, stdout: '', stderr: '' }));
-      const version = cleanVersionLine(`${vr.stdout}\n${vr.stderr}`);
+      const vr = await execWithCode(bundled, ['--version'], 3000, envPath);
       push({
         id: `cli:opencode:${bundled}`,
         providerId: 'opencode',
         kind: 'cli',
-        name: 'OpenCode CLI (bundled in OpenCode.app)',
+        name: 'OpenCode CLI',
+        shortLabel: 'OpenCode',
         installed: true,
         path: bundled,
         bundleId: null,
-        version,
+        version: cleanVersionLine(`${vr.stdout}\n${vr.stderr}`),
         running: false,
-        status: 'available',
-        detail: `Official OpenCode CLI found inside OpenCode.app${version ? ` (${version})` : ''}; usable for OpenCode ACP.`,
+        status: 'installed',
+        detail: 'Official OpenCode CLI available inside OpenCode.app.',
         suggestedMethods: ['acp'],
+        suggestedOptionIds: ['opencode-acp'],
         linkedConnectionId: null,
       });
       break;
     }
   }
 
-  // 3. Known local inference servers (loopback HTTP only, read-only model/version queries).
+  // 3. Local inference servers (loopback read-only queries).
   if (opts.probeLocalServers !== false) {
     const ollamaBase = (opts.ollamaProbeUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
     const oTags = await probeHttpJson(`${ollamaBase}/api/tags`, 1500);
@@ -356,14 +338,16 @@ export async function scanLocalAiTools(opts: DiscoveryScanOptions = {}): Promise
         providerId: 'ollama',
         kind: 'local-server',
         name: 'Ollama local server',
+        shortLabel: 'Ollama',
         installed: true,
         path: ollamaBase,
         bundleId: null,
         version: ver,
         running: true,
         status: 'ready',
-        detail: `Reachable on loopback at ${ollamaBase} with ${models} installed model(s). No account or API key required.`,
+        detail: `Local server running with ${models} model(s) installed. Ready to use without an account.`,
         suggestedMethods: ['local-endpoint'],
+        suggestedOptionIds: ['ollama-detected'],
         linkedConnectionId: null,
       });
     }
@@ -378,14 +362,16 @@ export async function scanLocalAiTools(opts: DiscoveryScanOptions = {}): Promise
         providerId: 'lm-studio',
         kind: 'local-server',
         name: 'LM Studio local server',
+        shortLabel: 'LM Studio',
         installed: true,
         path: lmsBase,
         bundleId: null,
         version: null,
         running: true,
         status: 'ready',
-        detail: `LM Studio local server reachable at ${lmsBase} serving ${count} model(s). No account required.`,
+        detail: `Local server serving ${count} model(s). Ready to use without an account.`,
         suggestedMethods: ['local-endpoint'],
+        suggestedOptionIds: ['lm-studio-detected'],
         linkedConnectionId: null,
       });
     }
@@ -394,37 +380,16 @@ export async function scanLocalAiTools(opts: DiscoveryScanOptions = {}): Promise
   return results.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function findProviderForBundle(bundleId: string): string | null {
-  for (const entry of UNIVERSAL_PROVIDER_CATALOG) {
-    if (entry.desktopBundleIds.includes(bundleId)) return entry.id;
-  }
-  return null;
-}
-
-function getDefaultSuggestedMethods(providerId: string): DetectedTool['suggestedMethods'] {
-  const entry = UNIVERSAL_PROVIDER_CATALOG.find((p) => p.id === providerId);
-  return entry ? entry.methods.slice(0, 3).map((m) => m.method) : [];
-}
-
-function getCliSuggestedMethods(providerId: string): DetectedTool['suggestedMethods'] {
+function providerIdToMethods(providerId: string): DetectedTool['suggestedMethods'] {
   switch (providerId) {
-    case 'openai-codex': return ['oauth-cli', 'cli-session', 'api-key'];
-    case 'anthropic-claude': return ['oauth-cli', 'cli-session', 'api-key'];
-    case 'kimi-code': return ['builtin-kimi', 'api-key'];
-    case 'google-gemini': return ['acp', 'api-key'];
-    case 'google-antigravity': return ['acp'];
-    case 'cursor': return ['oauth-cli', 'cli-session', 'api-key'];
+    case 'openai': return ['oauth-cli', 'api-key', 'cli-session'];
+    case 'anthropic': return ['oauth-cli', 'api-key', 'cli-session'];
+    case 'moonshot': return ['builtin-kimi', 'api-key'];
+    case 'google': return ['api-key', 'acp'];
+    case 'cursor': return ['oauth-cli', 'api-key', 'cli-session'];
     case 'opencode': return ['acp'];
-    case 'ollama': return ['local-endpoint'];
+    case 'ollama':
     case 'lm-studio': return ['local-endpoint'];
     default: return [];
   }
-}
-
-export function findBundledOpenCodeCli(appDirectories: string[]): string | null {
-  for (const dir of appDirectories) {
-    const p = path.join(dir, 'OpenCode.app', 'Contents', 'Resources', 'opencode-cli');
-    try { fs.accessSync(p, fs.constants.X_OK); return p; } catch { /* continue */ }
-  }
-  return null;
 }

@@ -89,7 +89,7 @@ async function fetchJsonOrThrow(url: string, init: RequestInit, secrets: string[
   }
 }
 
-async function httpErrorFromResponse(res: Response, secrets: string[], url: string): Promise<AppError> {
+export async function httpErrorFromResponse(res: Response, secrets: string[], url: string): Promise<AppError> {
   const body = redactSecretsInText(await readBoundedText(res, 2500), secrets);
   let msg = body || `HTTP ${res.status}`;
   try {
@@ -168,7 +168,7 @@ export async function readSseStream(res: Response, onEvent: (ev: SseEventBlock) 
   }
 }
 
-async function openSsePost(url: string, headers: Record<string, string>, body: unknown, secrets: string[], signal: AbortSignal | undefined, timeoutMs: number): Promise<Response> {
+export async function openSsePost(url: string, headers: Record<string, string>, body: unknown, secrets: string[], signal: AbortSignal | undefined, timeoutMs: number): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onAbort = () => controller.abort();
@@ -237,6 +237,7 @@ export async function listOpenAiModels(baseUrlRaw: string, apiKey: string | null
       }
       const contextLength = typeof m.context_length === 'number' ? m.context_length : typeof m.max_context_length === 'number' ? m.max_context_length : null;
       const out: ProviderModelInfo = { id, label: typeof m.name === 'string' && m.name.trim() ? m.name.trim() : id, pricingNote, contextLength };
+      if (Array.isArray(m.supported_parameters)) out.supportsTools = m.supported_parameters.includes('tools');
       if (free !== undefined) out.free = free;
       return out;
     })
