@@ -7,12 +7,12 @@ export interface PopoverRect {
   height: number;
 }
 
-export const TRAY_POPOVER_WIDTH = 388;
-export const TRAY_POPOVER_HEIGHT = 560;
+export const TRAY_POPOVER_WIDTH = 276;
+export const TRAY_POPOVER_HEIGHT = 336;
 
 /**
- * Computes screen-clamped coordinates anchoring the Control Center popover directly beneath
- * (or beside) the macOS Menu Bar Tray icon across single/multi-monitor setups.
+ * Computes screen-clamped coordinates anchoring the compact macOS menu popover directly beneath
+ * (or beside) the Menu Bar Tray icon across single/multi-monitor setups.
  */
 export function computeTrayPopoverBounds(
   trayBounds: Rectangle,
@@ -20,11 +20,11 @@ export function computeTrayPopoverBounds(
   width = TRAY_POPOVER_WIDTH,
   height = TRAY_POPOVER_HEIGHT,
 ): PopoverRect {
-  const clampedW = Math.min(width, Math.max(320, workArea.width - 16));
-  const clampedH = Math.min(height, Math.max(360, workArea.height - 16));
+  const clampedW = Math.min(width, Math.max(248, workArea.width - 16));
+  const clampedH = Math.min(height, Math.max(180, workArea.height - 16));
   const idealX = Math.round(trayBounds.x + trayBounds.width / 2 - clampedW / 2);
   const x = Math.max(workArea.x + 8, Math.min(idealX, workArea.x + workArea.width - clampedW - 8));
-  const belowTrayY = Math.round(trayBounds.y + trayBounds.height + 6);
+  const belowTrayY = Math.round(trayBounds.y + trayBounds.height + 5);
   const y = Math.max(workArea.y + 4, Math.min(belowTrayY, workArea.y + workArea.height - clampedH - 8));
   return { x, y, width: clampedW, height: clampedH };
 }
@@ -32,6 +32,7 @@ export function computeTrayPopoverBounds(
 export class TrayPopoverController {
   private win: BrowserWindow | null = null;
   private lastBlurAt = 0;
+  private currentHeight = TRAY_POPOVER_HEIGHT;
 
   constructor(
     private preloadPath: string,
@@ -46,7 +47,7 @@ export class TrayPopoverController {
     if (this.win && !this.win.isDestroyed()) return this.win;
     const win = new BrowserWindow({
       width: TRAY_POPOVER_WIDTH,
-      height: TRAY_POPOVER_HEIGHT,
+      height: this.currentHeight,
       show: false,
       frame: false,
       resizable: false,
@@ -84,12 +85,23 @@ export class TrayPopoverController {
     return win;
   }
 
+  setContentHeight(rawHeight: number, tray: Tray | null): void {
+    const h = Math.max(160, Math.min(480, Math.round(rawHeight)));
+    if (Math.abs(h - this.currentHeight) < 2) return;
+    this.currentHeight = h;
+    if (!this.win || this.win.isDestroyed()) return;
+    const cur = this.win.getBounds();
+    const display = screen.getDisplayNearestPoint({ x: Math.round(cur.x + cur.width / 2), y: Math.round(cur.y + 10) });
+    const trayBounds = tray && !tray.isDestroyed() ? tray.getBounds() : { x: cur.x, y: display.bounds.y, width: cur.width, height: 24 };
+    const next = computeTrayPopoverBounds(trayBounds.width > 0 ? trayBounds : cur, display.workArea, TRAY_POPOVER_WIDTH, h);
+    this.win.setBounds(next, false);
+  }
+
   toggle(tray: Tray | null): boolean {
     if (this.win && !this.win.isDestroyed() && this.win.isVisible()) {
       this.hide();
       return false;
     }
-    // Avoid immediate re-open when clicking the tray icon itself caused blur right before click.
     if (Date.now() - this.lastBlurAt < 180) return false;
     this.show(tray);
     return true;
@@ -105,6 +117,8 @@ export class TrayPopoverController {
     const bounds = computeTrayPopoverBounds(
       trayBounds.width > 0 ? trayBounds : { x: display.workArea.x + display.workArea.width - 140, y: display.bounds.y, width: 28, height: 24 },
       display.workArea,
+      TRAY_POPOVER_WIDTH,
+      this.currentHeight,
     );
     win.setBounds(bounds, false);
     win.show();

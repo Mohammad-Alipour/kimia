@@ -40,34 +40,34 @@ describe('computeTrayPopoverBounds', () => {
     const r = computeTrayPopoverBounds(
       { x: 1100, y: 0, width: 28, height: 24 },
       { x: 0, y: 24, width: 1440, height: 876 },
-      388,
-      560,
+      276,
+      320,
     );
-    expect(r.width).toBe(388);
-    expect(r.height).toBe(560);
-    expect(r.x).toBe(920);
-    expect(r.y).toBe(30);
+    expect(r.width).toBe(276);
+    expect(r.height).toBe(320);
+    expect(r.x).toBe(976);
+    expect(r.y).toBe(29);
   });
 
   it('clamps to right edge on narrow/edge tray position', () => {
     const r = computeTrayPopoverBounds(
       { x: 1410, y: 0, width: 28, height: 24 },
       { x: 0, y: 24, width: 1440, height: 876 },
-      388,
-      560,
+      276,
+      320,
     );
-    expect(r.x).toBe(1440 - 388 - 8);
+    expect(r.x).toBe(1440 - 276 - 8);
   });
 
   it('supports negative multi-monitor coordinates and clamps height on short screens', () => {
     const r = computeTrayPopoverBounds(
       { x: -300, y: 0, width: 28, height: 24 },
-      { x: -1440, y: 24, width: 1440, height: 480 },
-      388,
-      560,
+      { x: -1440, y: 24, width: 1440, height: 260 },
+      276,
+      320,
     );
-    expect(r.x).toBe(-480);
-    expect(r.height).toBe(464);
-    expect(r.y).toBe(30);
+    expect(r.x).toBe(-424);
+    expect(r.height).toBe(244);
+    expect(r.y).toBe(29);
   });
 });

@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
+  Activity,
   Bot,
   Check,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   ListChecks,
   MessageSquarePlus,
@@ -13,11 +15,8 @@ import {
   ShieldAlert,
   Square,
   X,
-  Cpu,
 } from 'lucide-react';
 import { api } from './api.js';
-import { BotAvatar } from './components/BotAvatar.js';
-import { ProviderIcon } from './components/provider-ui.js';
 
 interface TrayAgentItem {
   agentId: string;
@@ -68,27 +67,28 @@ export interface TrayDashboardSnapshot {
   updateAvailableVersion: string | null;
 }
 
-function fmtElapsed(sec: number): string {
-  if (sec < 60) return `${sec}s`;
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${m}m ${s}s`;
-}
+type SubView = null | 'agents' | 'tasks' | 'approvals';
 
-function statusPillLabel(s: TrayDashboardSnapshot['overallState'], emergency: boolean): { text: string; tone: string } {
-  if (emergency) return { text: 'Emergency Stop', tone: 'danger' };
+function statusLabel(s: TrayDashboardSnapshot['overallState'], emergency: boolean): { text: string; tone: string } {
+  if (emergency) return { text: 'Stopped', tone: 'danger' };
   if (s === 'pending') return { text: 'Needs Approval', tone: 'warn' };
   if (s === 'running') return { text: 'Running', tone: 'ok' };
   if (s === 'error') return { text: 'Attention', tone: 'danger' };
   return { text: 'Idle', tone: 'muted' };
 }
 
+function fmtElapsed(sec: number): string {
+  if (sec < 60) return `${sec}s`;
+  return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+}
+
 export function TrayPopover(): React.ReactElement {
   const [snap, setSnap] = useState<TrayDashboardSnapshot | null>(null);
-  const [tab, setTab] = useState<'overview' | 'tasks' | 'approvals'>('overview');
+  const [subView, setSubView] = useState<SubView>(null);
   const [confirmStop, setConfirmStop] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -112,11 +112,13 @@ export function TrayPopover(): React.ReactElement {
     const unsub = window.kimiBot.onStream(() => { void load(); });
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void load();
-    }, 2500);
+    }, 3000);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        void api('trayAction', { action: 'hide-popover' }).catch(() => undefined);
+        if (subView) setSubView(null);
+        else if (confirmStop) setConfirmStop(false);
+        else void api('trayAction', { action: 'hide-popover' }).catch(() => undefined);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -126,7 +128,21 @@ export function TrayPopover(): React.ReactElement {
       window.clearInterval(timer);
       window.removeEventListener('keydown', onKey);
     };
-  }, [load]);
+  }, [load, subView, confirmStop]);
+
+  // Dynamically fit native BrowserWindow height to exact content height (no dead space).
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const sync = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height) + 12;
+      if (h > 80) void api('trayAction', { action: 'resize-popover', height: h }).catch(() => undefined);
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [snap, subView, confirmStop, errorMsg]);
 
   const act = async (action: string, extra?: Record<string, unknown>) => {
     try {
@@ -152,243 +168,159 @@ export function TrayPopover(): React.ReactElement {
     }
   };
 
-  const pill = statusPillLabel(snap?.overallState ?? 'idle', Boolean(snap?.emergencyStopped));
-  const pendingCount = snap?.pendingApprovals.length ?? 0;
+  const st = statusLabel(snap?.overallState ?? 'idle', Boolean(snap?.emergencyStopped));
+  const activeCount = snap?.activeAgents.length ?? 0;
+  const taskCount = snap?.runningTasksCount ?? 0;
+  const approvalCount = snap?.pendingApprovals.length ?? 0;
 
   return (
-    <div className="tp-root" data-testid="tray-popover-root">
-      <div className="tp-card">
-        <header className="tp-header">
-          <div className="tp-brand">
-            <img src="./icons/icon-dark.png" alt="" className="tp-logo" />
-            <div className="col">
-              <strong className="tp-title">Kimia</strong>
-              <span className="tp-sub">Agent Control Center</span>
+    <div className="tm-root" data-testid="tray-popover-root">
+      <div className="tm-menu" ref={cardRef} role="menu" aria-label="Kimia Menu">
+        {subView === null ? (
+          <>
+            <div className="tm-status-head">
+              <span className={`tm-dot tm-dot-${st.tone}`} aria-hidden="true" />
+              <span className="tm-status-text">Kimia — {st.text}</span>
             </div>
-          </div>
-          <div className="tp-header-right">
-            <span className={`tp-pill tp-pill-${pill.tone}`}>
-              <span className="tp-pill-dot" />
-              {pill.text}
-            </span>
-            <button type="button" className="tp-icon-btn" title="Open Kimia" aria-label="Open Kimia" onClick={() => void act('open-main')}>
-              <ExternalLink size={14} />
+
+            {errorMsg && (
+              <div className="tm-inline-err" role="alert">{errorMsg}</div>
+            )}
+
+            <button type="button" role="menuitem" className="tm-item" onClick={() => void act('open-main')}>
+              <ExternalLink size={14} className="tm-ico" />
+              <span className="tm-label">Open Kimia</span>
             </button>
-          </div>
-        </header>
+            <button type="button" role="menuitem" className="tm-item" onClick={() => void act('new-agent')}>
+              <Bot size={14} className="tm-ico" />
+              <span className="tm-label">New Agent</span>
+            </button>
+            <button type="button" role="menuitem" className="tm-item" onClick={() => void act('new-chat')}>
+              <MessageSquarePlus size={14} className="tm-ico" />
+              <span className="tm-label">New Chat</span>
+            </button>
 
-        <div className="tp-stats">
-          <button type="button" className={`tp-stat ${tab === 'overview' ? 'active' : ''}`} onClick={() => setTab('overview')}>
-            <span className="tp-stat-val">{snap?.activeAgents.length ?? 0}</span>
-            <span className="tp-stat-lbl">Active Agents</span>
-          </button>
-          <button type="button" className={`tp-stat ${tab === 'tasks' ? 'active' : ''}`} onClick={() => setTab('tasks')}>
-            <span className="tp-stat-val">{snap?.runningTasksCount ?? 0}</span>
-            <span className="tp-stat-lbl">Running Tasks</span>
-          </button>
-          <button type="button" className={`tp-stat ${tab === 'approvals' ? 'active' : ''} ${pendingCount > 0 ? 'warn' : ''}`} onClick={() => setTab('approvals')}>
-            <span className="tp-stat-val">{pendingCount}</span>
-            <span className="tp-stat-lbl">Approvals</span>
-          </button>
-        </div>
+            <div className="tm-sep" role="separator" />
 
-        <div className="tp-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === 'overview'} className={`tp-tab ${tab === 'overview' ? 'active' : ''}`} onClick={() => setTab('overview')}>Overview</button>
-          <button type="button" role="tab" aria-selected={tab === 'tasks'} className={`tp-tab ${tab === 'tasks' ? 'active' : ''}`} onClick={() => setTab('tasks')}>Tasks</button>
-          <button type="button" role="tab" aria-selected={tab === 'approvals'} className={`tp-tab ${tab === 'approvals' ? 'active' : ''}`} onClick={() => setTab('approvals')}>
-            Approvals{pendingCount > 0 ? ` (${pendingCount})` : ''}
-          </button>
-        </div>
+            <button
+              type="button"
+              role="menuitem"
+              className="tm-item"
+              disabled={activeCount === 0}
+              onClick={() => activeCount > 0 && setSubView('agents')}
+            >
+              <Activity size={14} className="tm-ico" />
+              <span className="tm-label">Active Agents</span>
+              <span className="tm-count">{activeCount}</span>
+              {activeCount > 0 && <ChevronRight size={13} className="tm-chev" />}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="tm-item"
+              disabled={taskCount === 0 && (snap?.tasks.length ?? 0) === 0}
+              onClick={() => (snap?.tasks.length ?? 0) > 0 && setSubView('tasks')}
+            >
+              <ListChecks size={14} className="tm-ico" />
+              <span className="tm-label">Running Tasks</span>
+              <span className="tm-count">{taskCount}</span>
+              {(snap?.tasks.length ?? 0) > 0 && <ChevronRight size={13} className="tm-chev" />}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={`tm-item ${approvalCount > 0 ? 'tm-item-warn' : ''}`}
+              disabled={approvalCount === 0}
+              onClick={() => approvalCount > 0 && setSubView('approvals')}
+            >
+              <ShieldAlert size={14} className="tm-ico" />
+              <span className="tm-label">Pending Approvals</span>
+              <span className={`tm-count ${approvalCount > 0 ? 'tm-count-warn' : ''}`}>{approvalCount}</span>
+              {approvalCount > 0 && <ChevronRight size={13} className="tm-chev" />}
+            </button>
 
-        {errorMsg && (
-          <div className="tp-error" role="alert">
-            <AlertTriangle size={13} />
-            <span className="fill">{errorMsg}</span>
-          </div>
-        )}
+            <div className="tm-sep" role="separator" />
 
-        <main className="tp-body">
-          {tab === 'overview' && (
-            <>
-              {snap?.emergencyStopped && (
-                <div className="tp-banner-danger">
-                  <OctagonX size={14} />
-                  <span className="fill">Emergency Stop is active.</span>
-                  <button type="button" className="btn btn-sm btn-primary" onClick={() => void act('resume-after-stop')}>Resume</button>
-                </div>
-              )}
+            <button type="button" role="menuitem" className="tm-item" onClick={() => void act('open-settings')}>
+              <Settings size={14} className="tm-ico" />
+              <span className="tm-label">Settings</span>
+            </button>
+            <button type="button" role="menuitem" className="tm-item" onClick={() => void act('open-updates')}>
+              <RefreshCw size={14} className="tm-ico" />
+              <span className="tm-label">Check for Updates</span>
+              {snap?.updateAvailableVersion && <span className="tm-badge-upd">{snap.updateAvailableVersion}</span>}
+            </button>
 
-              {pendingCount > 0 && (
-                <div className="tp-section">
-                  <div className="tp-section-title">Pending approval</div>
-                  {snap!.pendingApprovals.slice(0, 1).map((ap) => (
-                    <div key={ap.id} className="tp-approval-mini">
-                      <div className="tp-row-head">
-                        <ShieldAlert size={13} className="tp-warn-ico" />
-                        <strong className="ellipsis fill">{ap.toolTitle}</strong>
-                        <small>{ap.agentName}</small>
-                      </div>
-                      <p className="tp-muted-line ellipsis" dir="auto">{ap.description}</p>
-                      <div className="tp-btn-row">
-                        <button type="button" className="btn btn-sm" onClick={() => setTab('approvals')}>Details</button>
-                        <button type="button" className="btn btn-sm btn-primary" onClick={() => void act('open-approvals')}>Review</button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <div className="tm-sep" role="separator" />
 
-              <div className="tp-section">
-                <div className="tp-section-title">Active agents</div>
-                {snap && snap.activeAgents.length > 0 ? (
-                  <div className="tp-list">
-                    {snap.activeAgents.map((ag) => (
-                      <div key={`${ag.agentId}-${ag.conversationId}`} className="tp-agent-row">
-                        <BotAvatar seed={ag.avatarSeed} size={30} workingOverride />
-                        <div className="col fill min-w-0">
-                          <div className="tp-row-head">
-                            <strong className="ellipsis">{ag.name}</strong>
-                            <span className="tp-time">{fmtElapsed(ag.elapsedSeconds)}</span>
-                          </div>
-                          <small className="tp-sub-line ellipsis">
-                            <ProviderIcon brandKey={ag.providerId} size={12} iconSize={9} />
-                            <span>{ag.projectName} · {ag.providerLabel}{ag.model ? ` · ${ag.model}` : ''}</span>
-                          </small>
-                        </div>
-                        <div className="tp-row-actions">
-                          <button type="button" className="tp-mini-btn" title="Open chat" onClick={() => void act('open-conv', { conversationId: ag.conversationId })}>
-                            <ExternalLink size={12} />
-                          </button>
-                          <button type="button" className="tp-mini-btn danger" title="Stop turn" onClick={() => void act('cancel-turn', { conversationId: ag.conversationId, agentId: ag.agentId })}>
-                            <Square size={11} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="tp-empty">
-                    <Bot size={16} />
-                    <span>All agents are idle right now.</span>
-                  </div>
-                )}
-              </div>
-
-              {snap?.updateAvailableVersion && (
-                <button type="button" className="tp-update-banner" onClick={() => void act('open-updates')}>
-                  <RefreshCw size={13} />
-                  <span className="fill">Kimia {snap.updateAvailableVersion} is available</span>
-                  <span>View ›</span>
-                </button>
-              )}
-            </>
-          )}
-
-          {tab === 'tasks' && (
-            <div className="tp-section">
-              <div className="tp-section-title">Recent & active tasks</div>
-              {snap && snap.tasks.length > 0 ? (
-                <div className="tp-list">
-                  {snap.tasks.map((t) => (
-                    <button key={t.id} type="button" className="tp-task-row" onClick={() => void act('open-task', { taskId: t.id, conversationId: t.conversationId })}>
-                      <ListChecks size={14} className="tp-task-ico" />
-                      <span className="col fill min-w-0">
-                        <strong className="ellipsis" dir="auto">{t.title}</strong>
-                        <small className="tp-sub-line ellipsis">{t.agentName}</small>
-                      </span>
-                      <span className={`tp-badge tp-badge-${t.status.toLowerCase()}`}>{t.status.replace('_', ' ')}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="tp-empty">
-                  <ListChecks size={16} />
-                  <span>No active or recent tasks.</span>
-                </div>
-              )}
-            </div>
-          )}
-
-          {tab === 'approvals' && (
-            <div className="tp-section">
-              <div className="tp-section-title">Pending approvals</div>
-              {snap && snap.pendingApprovals.length > 0 ? (
-                <div className="tp-list">
-                  {snap.pendingApprovals.map((ap) => {
-                    const allowOpt = ap.options.find((o) => o.kind.includes('allow'))?.optionId;
-                    const rejectOpt = ap.options.find((o) => o.kind.includes('reject'))?.optionId;
-                    return (
-                      <div key={ap.id} className="tp-approval-card">
-                        <div className="tp-row-head">
-                          <ShieldAlert size={14} className="tp-warn-ico" />
-                          <strong className="ellipsis fill">{ap.toolTitle}</strong>
-                          <small>{ap.agentName}</small>
-                        </div>
-                        <p className="tp-muted-line" dir="auto">{ap.description}</p>
-                        {ap.command && <code className="tp-cmd" dir="ltr">{ap.command}</code>}
-                        <div className="tp-btn-row">
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={busyId === ap.id}
-                            onClick={() => void decideApproval(ap, rejectOpt || 'reject_once')}
-                          >
-                            <X size={12} /> Reject
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-primary"
-                            disabled={busyId === ap.id}
-                            onClick={() => void decideApproval(ap, allowOpt || 'allow_once')}
-                          >
-                            <Check size={12} /> Allow once
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="tp-empty">
-                  <Check size={16} />
-                  <span>No approvals waiting right now.</span>
-                </div>
-              )}
-            </div>
-          )}
-        </main>
-
-        <footer className="tp-footer">
-          <div className="tp-actions-grid">
-            <button type="button" className="tp-action" onClick={() => void act('new-agent')}><Bot size={13} /> New Agent</button>
-            <button type="button" className="tp-action" onClick={() => void act('new-chat')}><MessageSquarePlus size={13} /> New Chat</button>
-            <button type="button" className="tp-action" onClick={() => void act('open-providers')}><Cpu size={13} /> Providers</button>
-            <button type="button" className="tp-action" onClick={() => void act('open-settings')}><Settings size={13} /> Settings</button>
-          </div>
-          <div className="tp-footer-bar">
-            {confirmStop ? (
-              <div className="tp-confirm-stop">
-                <span>Stop all active work?</span>
-                <button type="button" className="btn btn-sm" onClick={() => setConfirmStop(false)}>Cancel</button>
-                <button type="button" className="btn btn-sm btn-danger" onClick={() => void act('emergency-stop')}>Confirm</button>
+            {snap?.emergencyStopped ? (
+              <button type="button" role="menuitem" className="tm-item" onClick={() => void act('resume-after-stop')}>
+                <Activity size={14} className="tm-ico" />
+                <span className="tm-label">Resume Agents</span>
+              </button>
+            ) : confirmStop ? (
+              <div className="tm-confirm-row">
+                <span className="tm-label">Stop all agents?</span>
+                <button type="button" className="tm-chip-btn" onClick={() => setConfirmStop(false)}>Cancel</button>
+                <button type="button" className="tm-chip-btn danger" onClick={() => void act('emergency-stop')}>Stop</button>
               </div>
             ) : (
-              <>
-                <button type="button" className="tp-link-btn danger" onClick={() => setConfirmStop(true)}>
-                  <OctagonX size={13} /> Emergency Stop
-                </button>
-                <div className="tp-footer-right">
-                  <button type="button" className="tp-link-btn" onClick={() => void act('open-updates')} title="Check for Updates">
-                    <RefreshCw size={12} />
-                  </button>
-                  <button type="button" className="tp-link-btn" onClick={() => void act('quit')} title="Quit Kimia">
-                    <Power size={12} /> Quit
+              <button type="button" role="menuitem" className="tm-item tm-item-danger" onClick={() => setConfirmStop(true)}>
+                <OctagonX size={14} className="tm-ico" />
+                <span className="tm-label">Stop All Agents</span>
+              </button>
+            )}
+
+            <button type="button" role="menuitem" className="tm-item" onClick={() => void act('quit')}>
+              <Power size={14} className="tm-ico" />
+              <span className="tm-label">Quit Kimia</span>
+            </button>
+          </>
+        ) : (
+          <div className="tm-sub">
+            <button type="button" className="tm-back" onClick={() => setSubView(null)}>
+              <ChevronLeft size={14} />
+              <span>{subView === 'agents' ? 'Active Agents' : subView === 'tasks' ? 'Tasks' : 'Pending Approvals'}</span>
+            </button>
+            <div className="tm-sep" role="separator" />
+            <div className="tm-sub-scroll">
+              {subView === 'agents' && snap?.activeAgents.map((ag) => (
+                <div key={`${ag.agentId}-${ag.conversationId}`} className="tm-detail-row">
+                  <div className="tm-detail-main" onClick={() => void act('open-conv', { conversationId: ag.conversationId })}>
+                    <strong className="ellipsis">{ag.name}</strong>
+                    <small className="ellipsis">{ag.projectName} · {fmtElapsed(ag.elapsedSeconds)}</small>
+                  </div>
+                  <button type="button" className="tm-mini-x" title="Stop" onClick={() => void act('cancel-turn', { conversationId: ag.conversationId, agentId: ag.agentId })}>
+                    <Square size={10} />
                   </button>
                 </div>
-              </>
-            )}
+              ))}
+              {subView === 'tasks' && snap?.tasks.slice(0, 12).map((t) => (
+                <button key={t.id} type="button" className="tm-detail-row clickable" onClick={() => void act('open-task', { taskId: t.id, conversationId: t.conversationId })}>
+                  <div className="tm-detail-main">
+                    <strong className="ellipsis" dir="auto">{t.title}</strong>
+                    <small className="ellipsis">{t.agentName} · {t.status.replace('_', ' ')}</small>
+                  </div>
+                </button>
+              ))}
+              {subView === 'approvals' && snap?.pendingApprovals.map((ap) => {
+                const allowOpt = ap.options.find((o) => o.kind.includes('allow'))?.optionId;
+                const rejectOpt = ap.options.find((o) => o.kind.includes('reject'))?.optionId;
+                return (
+                  <div key={ap.id} className="tm-ap-row">
+                    <div className="tm-ap-title ellipsis">{ap.toolTitle} · <small>{ap.agentName}</small></div>
+                    <p className="tm-ap-desc" dir="auto">{ap.description}</p>
+                    {ap.command && <code className="tm-ap-cmd" dir="ltr">{ap.command}</code>}
+                    <div className="tm-ap-btns">
+                      <button type="button" className="tm-chip-btn" disabled={busyId === ap.id} onClick={() => void decideApproval(ap, rejectOpt || 'reject_once')}><X size={11} /> Reject</button>
+                      <button type="button" className="tm-chip-btn primary" disabled={busyId === ap.id} onClick={() => void decideApproval(ap, allowOpt || 'allow_once')}><Check size={11} /> Allow</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </footer>
+        )}
       </div>
     </div>
   );

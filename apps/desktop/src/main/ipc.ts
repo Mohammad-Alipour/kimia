@@ -24,7 +24,7 @@ export interface MainContext {
   getTrayStatus?: () => { visible: boolean; itemLabels: string[] };
   getTrayPopoverWindow?: () => BrowserWindow | null;
   getTrayDashboard?: () => unknown;
-  handleTrayAction?: (payload: { action: string; conversationId?: string | null; agentId?: string | null; taskId?: string | null }) => Promise<unknown> | unknown;
+  handleTrayAction?: (payload: { action: string; conversationId?: string | null; agentId?: string | null; taskId?: string | null; height?: number }) => Promise<unknown> | unknown;
   refreshMenu?: (lang: string) => void;
 }
 
@@ -87,7 +87,7 @@ async function dispatch(
     case 'trayDashboard':
       return ctx.getTrayDashboard ? ctx.getTrayDashboard() : null;
     case 'trayAction':
-      return ctx.handleTrayAction ? ctx.handleTrayAction(p as { action: string; conversationId?: string | null; agentId?: string | null; taskId?: string | null }) : { ok: false };
+      return ctx.handleTrayAction ? ctx.handleTrayAction(p as { action: string; conversationId?: string | null; agentId?: string | null; taskId?: string | null; height?: number }) : { ok: false };
     case 'voiceGetStatus':
       return ctx.voice.getStatus(p.locale ? String(p.locale) : undefined);
     case 'voiceStart':

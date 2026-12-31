@@ -602,6 +602,9 @@ if (!gotLock) {
       handleTrayAction: async (p) => {
         switch (p.action) {
           case 'hide-popover': trayPopover?.hide(); return { ok: true };
+          case 'resize-popover':
+            if (typeof p.height === 'number') trayPopover?.setContentHeight(p.height, tray);
+            return { ok: true };
           case 'open-main': trayPopover?.hide(); showMainWindow(); return { ok: true };
           case 'new-agent': trayPopover?.hide(); dispatchMenuAction('new-bot'); return { ok: true };
           case 'new-chat': trayPopover?.hide(); dispatchMenuAction('new-chat'); return { ok: true };
