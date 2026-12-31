@@ -8,7 +8,7 @@ import { parseCliAuthStatus } from '../../packages/core/src/providers/auth-statu
 import { describeRunCommandSandboxPolicy, executeWorkspaceTool } from '../../packages/core/src/providers/tool-loop.js';
 import { DEFAULT_KIMI_CONNECTION_ID } from '../../packages/protocol/src/providers.js';
 import { AppDatabase, RepositoryStore } from '../../packages/storage/src/index.js';
-import { CONNECTIONS_KV_KEY, UniversalProviderManager } from '../../packages/core/src/providers/manager.js';
+import { CONNECTIONS_KV_KEY, readGapCodeModelsCache, UniversalProviderManager } from '../../packages/core/src/providers/manager.js';
 import type { SecretCipher } from '../../packages/core/src/secrets.js';
 import type { EngineStatus } from '@kimi-bot/protocol';
 import type { TerminalManager } from '@kimi-bot/tools';
@@ -48,6 +48,36 @@ describe('GapCode auth status parsing (secret-free)', () => {
     const to = parseCliAuthStatus('gapcode', null, '', '');
     expect(to.status).toBe('unavailable');
     expect(to.authenticated).toBe(false);
+  });
+
+  it('parses per-connection models_cache.json safely (dedupes, hides hidden/unsupported, flags stale & corrupt)', () => {
+    const missingDir = makeTmp('kb-gap-cache-miss-');
+    expect(readGapCodeModelsCache(missingDir)).toEqual({ models: [], fetchedAt: null, stale: false, corrupted: false });
+
+    const corruptDir = makeTmp('kb-gap-cache-bad-');
+    fs.writeFileSync(path.join(corruptDir, 'models_cache.json'), '{not-json', 'utf8');
+    const badRes = readGapCodeModelsCache(corruptDir);
+    expect(badRes.corrupted).toBe(true);
+    expect(badRes.models).toEqual([]);
+
+    const validDir = makeTmp('kb-gap-cache-ok-');
+    const oldIso = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
+    fs.writeFileSync(path.join(validDir, 'models_cache.json'), JSON.stringify({
+      fetched_at: oldIso,
+      models: [
+        { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2 Sol', visibility: 'list', context_window: 272000, supported_in_api: true },
+        { slug: 'gpt-6.2-sol', display_name: 'Duplicate', visibility: 'list', supported_in_api: true },
+        { slug: 'internal-hidden', display_name: 'Hidden', visibility: 'hide', supported_in_api: true },
+        { slug: 'disabled-api', display_name: 'No API', visibility: 'list', supported_in_api: false },
+        { slug: 'kimi-3', display_name: 'Kimi-3', visibility: 'list', context_window: 1048576 },
+      ],
+    }), 'utf8');
+    const okRes = readGapCodeModelsCache(validDir);
+    expect(okRes.corrupted).toBe(false);
+    expect(okRes.stale).toBe(true);
+    expect(okRes.models.map((m) => m.id)).toEqual(['gpt-6.2-sol', 'kimi-3']);
+    expect(okRes.models[0].label).toBe('GPT-6.2 Sol');
+    expect(okRes.models[0].contextLength).toBe(272000);
   });
 });
 

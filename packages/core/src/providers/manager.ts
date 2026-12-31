@@ -233,28 +233,42 @@ function execFileQuiet(file: string, args: string[], timeoutMs: number, env: Nod
   });
 }
 
-function readGapCodeModelsCache(homeDir: string): ProviderModelInfo[] {
+export interface GapCodeModelsCacheResult {
+  models: ProviderModelInfo[];
+  fetchedAt: string | null;
+  stale: boolean;
+  corrupted: boolean;
+}
+
+const GAPCODE_CACHE_STALE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function readGapCodeModelsCache(homeDir: string, nowMs = Date.now()): GapCodeModelsCacheResult {
   const file = path.join(homeDir, 'models_cache.json');
-  if (!fs.existsSync(file)) return [];
+  if (!fs.existsSync(file)) return { models: [], fetchedAt: null, stale: false, corrupted: false };
   try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { models?: unknown };
-    const list = Array.isArray(raw?.models) ? raw.models : Array.isArray(raw) ? raw : [];
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { models?: unknown; fetched_at?: unknown };
+    if (!raw || typeof raw !== 'object') return { models: [], fetchedAt: null, stale: false, corrupted: true };
+    const fetchedAt = typeof raw.fetched_at === 'string' && raw.fetched_at.trim() ? raw.fetched_at.trim() : null;
+    const fetchedTs = fetchedAt ? Date.parse(fetchedAt) : NaN;
+    const stale = Number.isFinite(fetchedTs) ? nowMs - fetchedTs > GAPCODE_CACHE_STALE_MS : false;
+    const list = Array.isArray(raw.models) ? raw.models : Array.isArray(raw) ? raw : null;
+    if (!list) return { models: [], fetchedAt, stale, corrupted: true };
     const seen = new Set<string>();
     const out: ProviderModelInfo[] = [];
     for (const item of list) {
       if (!item || typeof item !== 'object') continue;
       const m = item as Record<string, unknown>;
-      if (m.visibility === 'hide') continue;
+      if (m.visibility === 'hide' || m.supported_in_api === false) continue;
       const id = typeof m.slug === 'string' ? m.slug.trim() : typeof m.id === 'string' ? m.id.trim() : '';
       if (!id || seen.has(id)) continue;
       seen.add(id);
       const label = typeof m.display_name === 'string' && m.display_name.trim() ? m.display_name.trim() : id;
-      const contextWindow = typeof m.context_window === 'number' && Number.isFinite(m.context_window) && m.context_window > 0 ? m.context_window : undefined;
-      out.push({ id, label, ...(contextWindow ? { contextWindow } : {}) });
+      const contextLength = typeof m.context_window === 'number' && Number.isFinite(m.context_window) && m.context_window > 0 ? m.context_window : undefined;
+      out.push({ id, label, ...(contextLength ? { contextLength } : {}) });
     }
-    return out;
+    return { models: out, fetchedAt, stale, corrupted: false };
   } catch {
-    return [];
+    return { models: [], fetchedAt: null, stale: false, corrupted: true };
   }
 }
 
@@ -802,17 +816,19 @@ export class UniversalProviderManager {
             return this.verifyCursorListModels(record, binary, key, env, applyResult);
           }
           if (cliKind === 'gapcode') {
+            // Strictly scope models_cache.json to this connection's own GAPCODE_HOME (never leak another account's cache).
             const ownHome = extraEnv.GAPCODE_HOME || path.join(os.homedir(), '.gapcode');
-            let models = readGapCodeModelsCache(ownHome);
-            let sourceNote = '';
-            if (models.length === 0 && ownHome !== path.join(os.homedir(), '.gapcode')) {
-              models = readGapCodeModelsCache(path.join(os.homedir(), '.gapcode'));
-              if (models.length > 0) sourceNote = ' (from local GapCode model cache)';
+            const cache = readGapCodeModelsCache(ownHome);
+            let detail: string;
+            if (cache.corrupted) {
+              detail = `${parsed.detail} · GapCode model cache is unreadable; enter a custom model ID or run a GapCode refresh.`;
+            } else if (cache.models.length > 0) {
+              detail = `${parsed.detail} · ${cache.models.length} models from this connection's GapCode cache${cache.stale ? ' (cache older than 7 days — may be stale)' : ''}.`;
+            } else {
+              detail = `${parsed.detail} · No models_cache.json found for this connection's GAPCODE_HOME yet; enter a custom model ID.`;
             }
-            const detail = models.length > 0
-              ? `${parsed.detail} · ${models.length} models loaded${sourceNote}.`
-              : `${parsed.detail} · No local model cache yet; you can enter a custom model ID.`;
-            return applyResult('connected', detail, 'authenticated', models.length > 0 ? models : undefined, 'freeform');
+            // Always pass cache.models (even when []) so removed/inaccessible models are cleared on Refresh.
+            return applyResult('connected', detail, 'authenticated', cache.models, 'freeform');
           }
           return applyResult('connected', parsed.detail, 'authenticated');
         }
