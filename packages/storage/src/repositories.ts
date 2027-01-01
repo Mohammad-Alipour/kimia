@@ -564,16 +564,25 @@ export class RepositoryStore {
     return r ? this.rowToMessage(r) : null;
   }
 
-  listMessages(conversationId: string, opts?: { beforeCreatedAt?: string; limit?: number }): Message[] {
+  listMessages(conversationId: string, opts?: { beforeCreatedAt?: string; beforeId?: string; limit?: number }): Message[] {
     const limit = opts?.limit ?? 120;
-    const rows = opts?.beforeCreatedAt
-      ? this.db.all(
-          'SELECT * FROM (SELECT *, rowid AS rid FROM messages WHERE conversation_id = ? AND created_at < ? ORDER BY rowid DESC LIMIT ?) ORDER BY rid ASC',
-          conversationId,
-          opts.beforeCreatedAt,
-          limit,
-        )
-      : this.db.all('SELECT * FROM (SELECT *, rowid AS rid FROM messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT ?) ORDER BY rid ASC', conversationId, limit);
+    const cursorTs = opts?.beforeCreatedAt ?? null;
+    const cursorId = opts?.beforeId ?? '';
+    // Stable cursor with rowid tie-breaker (resolved from unique message id) for equal timestamps.
+    const rows = this.db.all(
+      `SELECT * FROM (
+         SELECT *, rowid AS rid FROM messages
+         WHERE conversation_id = ?
+           AND (? IS NULL OR created_at < ? OR (created_at = ? AND rowid < (SELECT rowid FROM messages WHERE id = ?)))
+         ORDER BY created_at DESC, rid DESC LIMIT ?
+       ) ORDER BY created_at ASC, rid ASC`,
+      conversationId,
+      cursorTs,
+      cursorTs,
+      cursorTs,
+      cursorId,
+      limit,
+    );
     return rows.map((r) => this.rowToMessage(r));
   }
 

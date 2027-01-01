@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, ArrowUp, Square, Paperclip, AtSign, Monitor, MoreHorizontal, ChevronRight,
   ListChecks, FolderPlus, ShieldAlert, Pin, Pencil, Users, GitBranch, Download, Archive, Trash2, PanelRightClose, PanelLeft, Copy, Mic, ArrowDown, FileText,
@@ -27,7 +27,7 @@ type BaseItem =
 
 export function ChatView(): React.ReactElement {
   const {
-    project, projectId, agents, conversations, activeConversationId, messages, activities, pendingApprovals,
+    project, projectId, agents, conversations, activeConversationId, messages, activities, hasOlderMessages, loadingOlderMessages, loadOlderMessages, pendingApprovals,
     engineStatus, settings, activeJobs, sessionConfigRevision, setAgentModal, setLoginModalOpen, openConversation,
     openDirectWithAgent, refreshProjects, refreshProjectData, refreshEngine, selectProject, showToast,
     panel, togglePanel, setPanel, setProfileTab, navigate, setSelectedTaskId, refreshAppState, securityState, artifacts, refreshArtifacts, t, sidebarCollapsed, toggleSidebar,
@@ -67,6 +67,14 @@ export function ChatView(): React.ReactElement {
   const [mentionSkills, setMentionSkills] = useState<SkillInfo[]>([]);
   const [mentionPlugins, setMentionPlugins] = useState<Array<{ id: string; displayName: string; enabled: boolean }>>([]);
   const [stickToBottom, setStickToBottom] = useState(true);
+  const prependAnchorRef = useRef<{ height: number; top: number } | null>(null);
+  const handleOpenArtifact = useCallback((id: string) => { setPreviewId(id); }, []);
+  const handleOpenTask = useCallback((taskId: string) => { setSelectedTaskId(taskId); navigate('tasks'); }, [setSelectedTaskId, navigate]);
+  const handleLoadOlderClick = useCallback(() => {
+    const el = scrollRef.current;
+    if (el) prependAnchorRef.current = { height: el.scrollHeight, top: el.scrollTop };
+    void loadOlderMessages();
+  }, [loadOlderMessages]);
 
   const composingRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -182,9 +190,19 @@ export function ChatView(): React.ReactElement {
     return () => cancelAnimationFrame(raf);
   }, [text, attachments.length, contextFile, previewMode]);
 
+  useLayoutEffect(() => {
+    const anchor = prependAnchorRef.current;
+    if (!anchor) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight - anchor.height + anchor.top;
+    prependAnchorRef.current = null;
+  }, [messages]);
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    if (prependAnchorRef.current) return;
     if (stickToBottom) el.scrollTop = el.scrollHeight;
   }, [messages, activities, convApprovals.length, stickToBottom, isBusy]);
 
@@ -623,6 +641,13 @@ export function ChatView(): React.ReactElement {
           >
             <div className="kb-transcript">
               <div className="kb-date">{timelineDateLabel(messages, t)}</div>
+              {hasOlderMessages && (
+                <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0 8px' }}>
+                  <button type="button" className="btn btn-soft btn-sm" disabled={loadingOlderMessages} onClick={handleLoadOlderClick} data-testid="load-older-messages-btn">
+                    {loadingOlderMessages ? 'Loading…' : t('loadOlderMessages')}
+                  </button>
+                </div>
+              )}
               {messages.length === 0 && (
                 <div className="kb-day-intro">
                   <BotAvatar agent={primaryBot} seed={isGroup ? conversation.id : undefined} group={isGroup} size={40} />
@@ -630,9 +655,9 @@ export function ChatView(): React.ReactElement {
                 </div>
               )}
               {timeline.map((item) => {
-                if (item.type === 'msg') return <MessageBubble key={`m-${item.m.id}`} m={item.m} isGroup={Boolean(isGroup)} agents={agents} artifacts={artifacts} onOpenArtifact={(id) => setPreviewId(id)} onOpenTask={(taskId) => { setSelectedTaskId(taskId); navigate('tasks'); }} />;
-                if (item.type === 'act') return <ActivityInline key={`a-${item.a.id}`} a={item.a} />;
-                return <HandoffLine key={`h-${item.items[0].id}`} items={item.items} agents={agents} />;
+                if (item.type === 'msg') return <MessageBubble key={`m-${item.m.id}`} m={item.m} isGroup={Boolean(isGroup)} agents={agents} artifacts={artifacts} onOpenArtifact={handleOpenArtifact} onOpenTask={handleOpenTask} t={t} showToast={showToast} />;
+                if (item.type === 'act') return <ActivityInline key={`a-${item.a.id}`} a={item.a} t={t} />;
+                return <HandoffLine key={`h-${item.items[0].id}`} items={item.items} agents={agents} t={t} />;
               })}
 
               {convApprovals.length > 0 && (
@@ -919,12 +944,15 @@ function ModelSelect({ cfgId, label, snapshot, engineModels, engineThinking, con
   );
 }
 
-function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTask }: {
+const MessageBubble = memo(function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTask, t, showToast }: {
   m: Message; isGroup: boolean; agents: Agent[]; artifacts: Artifact[];
   onOpenArtifact: (id: string) => void | Promise<void>;
   onOpenTask: (taskId: string) => void;
+  t: TranslateFn;
+  showToast: (msg: string) => void;
 }): React.ReactElement {
-  const { t, showToast } = useApp();
+  const prof = (globalThis as unknown as { __chatProfiler?: { msgRow: number } }).__chatProfiler;
+  if (prof) prof.msgRow += 1;
   if (m.kind === 'notice') {
     const runErr = presentRunError(m.content, m.metadata);
     if (runErr) return <RunErrorBanner err={runErr} conversationId={m.conversationId} />;
@@ -996,11 +1024,12 @@ function MessageBubble({ m, isGroup, agents, artifacts, onOpenArtifact, onOpenTa
       </div>
     </article>
   );
-}
+});
 
-function ActivityInline({ a }: { a: Activity }): React.ReactElement {
+const ActivityInline = memo(function ActivityInline({ a, t }: { a: Activity; t: TranslateFn }): React.ReactElement {
+  const prof = (globalThis as unknown as { __chatProfiler?: { actRow: number } }).__chatProfiler;
+  if (prof) prof.actRow += 1;
   const [open, setOpen] = useState(false);
-  const { t } = useApp();
   if (a.kind === 'plan') {
     const entries = (a.payload.entries ?? []) as Array<{ content: string; status: string }>;
     const done = entries.filter((e) => e.status === 'completed').length;
@@ -1034,11 +1063,10 @@ function ActivityInline({ a }: { a: Activity }): React.ReactElement {
   }
   if (a.kind !== 'tool') return <></>;
   return <ToolRunCard a={a} />;
-}
+});
 
-function HandoffLine({ items, agents }: { items: Message[]; agents: Agent[] }): React.ReactElement {
+const HandoffLine = memo(function HandoffLine({ items, agents, t }: { items: Message[]; agents: Agent[]; t: TranslateFn }): React.ReactElement {
   const [open, setOpen] = useState(false);
-  const { t } = useApp();
   const [detail, setDetail] = useState<{ title: string; taskId: string; messages: Message[]; status: string } | null>(null);
 
   const botIds: string[] = [];
@@ -1097,7 +1125,7 @@ function HandoffLine({ items, agents }: { items: Message[]; agents: Agent[] }): 
       )}
     </>
   );
-}
+});
 
 function DelegateModal({ conversation, agents, onClose }: { conversation: { id: string; agentIds: string[] }; agents: Agent[]; onClose: () => void }): React.ReactElement {
   const { showToast, refreshProjectData, t } = useApp();

@@ -173,66 +173,70 @@ function CodeBlock({ children }: { children?: React.ReactNode }): React.ReactEle
   );
 }
 
-export function Markdown({ content }: { content: string }): React.ReactElement {
-  return (
-    <div className="md msg-content">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          pre({ children }: { children?: React.ReactNode }) {
-            return <CodeBlock>{children}</CodeBlock>;
-          },
-          table({ children }: { children?: React.ReactNode }) {
-            return (
-              <div className="md-table-wrap">
-                <table dir="auto">{children}</table>
-              </div>
-            );
-          },
-          code({ children }) {
-            return <code dir="ltr">{children}</code>;
-          },
-          p({ children }) {
-            return <p dir="auto">{children}</p>;
-          },
-          h1({ children }) {
-            return <h1 dir="auto">{children}</h1>;
-          },
-          h2({ children }) {
-            return <h2 dir="auto">{children}</h2>;
-          },
-          h3({ children }) {
-            return <h3 dir="auto">{children}</h3>;
-          },
-          h4({ children }) {
-            return <h4 dir="auto">{children}</h4>;
-          },
-          li({ children }) {
-            return <li dir="auto">{children}</li>;
-          },
-          a({ href, children }) {
-            return (
-              <a
-                href={href}
-                onClick={(e) => {
-                  e.preventDefault();
-                  if (href && /^https?:\/\//i.test(href)) void api('openExternalUrl', { url: href });
-                }}
-              >
-                {children}
-              </a>
-            );
-          },
-          img({ alt }) {
-            return <span className="small muted">[image: {alt ?? 'image'}]</span>;
-          },
+const MARKDOWN_REMARK_PLUGINS = [remarkGfm];
+const MARKDOWN_COMPONENTS: React.ComponentProps<typeof ReactMarkdown>['components'] = {
+  pre({ children }: { children?: React.ReactNode }) {
+    return <CodeBlock>{children}</CodeBlock>;
+  },
+  table({ children }: { children?: React.ReactNode }) {
+    return (
+      <div className="md-table-wrap">
+        <table dir="auto">{children}</table>
+      </div>
+    );
+  },
+  code({ children }) {
+    return <code dir="ltr">{children}</code>;
+  },
+  p({ children }) {
+    return <p dir="auto">{children}</p>;
+  },
+  h1({ children }) {
+    return <h1 dir="auto">{children}</h1>;
+  },
+  h2({ children }) {
+    return <h2 dir="auto">{children}</h2>;
+  },
+  h3({ children }) {
+    return <h3 dir="auto">{children}</h3>;
+  },
+  h4({ children }) {
+    return <h4 dir="auto">{children}</h4>;
+  },
+  li({ children }) {
+    return <li dir="auto">{children}</li>;
+  },
+  a({ href, children }) {
+    return (
+      <a
+        href={href}
+        onClick={(e) => {
+          e.preventDefault();
+          if (href && /^https?:\/\//i.test(href)) void api('openExternalUrl', { url: href });
         }}
       >
+        {children}
+      </a>
+    );
+  },
+  img({ alt }) {
+    return <span className="small muted">[image: {alt ?? 'image'}]</span>;
+  },
+};
+
+function MarkdownInner({ content }: { content: string }): React.ReactElement {
+  const prof = (globalThis as unknown as { __chatProfiler?: { md: number } }).__chatProfiler;
+  if (prof) prof.md += 1;
+  return (
+    <div className="md msg-content">
+      <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
         {content}
       </ReactMarkdown>
     </div>
   );
 }
+
+export const Markdown = React.memo(MarkdownInner);
 
 export function EmptyState({ title, body, action }: { title: string; body?: string; action?: React.ReactNode }): React.ReactElement {
   return (
