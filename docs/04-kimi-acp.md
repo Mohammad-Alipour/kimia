@@ -25,6 +25,11 @@ Validate using actual SDK types and current official spec. Names here are docume
 - Current docs state unsolicited/background session updates can arrive after a prompt completes. Route by session ID and current event/activity, persist without automatically marking new user task done. Explicitly test spontaneous updates and prevent cross-task leakage.
 - Error handling: schema/unknown method, auth, network/transport, provider throttling, exhausted quota, cancellation, process exit, missing model and permission blocked. Record actual stop reason (including output limit or refusal); distinguish final completion from output truncation. Unknown provider failure remains unknown, not fabricated rate-limit status.
 
+## Streaming persistence and IPC coalescing
+- `TurnEngine` coalesces `text_delta` and `thought_delta` writes and stream notifications: the first chunk flushes immediately (low first-token latency), subsequent chunks within the same window (default 80 ms, `configureStreamBatching` for tests/diagnostics) accumulate in memory and flush once, and pending text flushes early past 32 KB.
+- Forced flush happens before any non-delta event handling (`tool_call`, `tool_update`, `plan`, `turn_finished`, etc.), on matched turn settlement, session close, process exit, `TurnEngine.close()`, and on read-through (`Orchestrator.messagesGet` / `activitiesGet` call `flushPendingStreams()`). No `message_upsert` is fabricated for unflushed empty text.
+- Each flush still emits a standard full-snapshot `message_upsert` (renderer replaces by `id`) inserted into `events` normally, so event ordering and `seq` rowid sequence stay intact without schema changes. Background text (`turnId: 'background'`, stored under `bg-<sessionKey>`) and active-turn text use separate pending entries. Hard power-loss/OS SIGKILL of Kimia itself can lose at most one unflushed window (≤ interval) of text in memory.
+
 ## Adapter boundary
 Define an internal provider interface (names can change with implementation):
 ```ts
