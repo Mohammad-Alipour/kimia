@@ -220,9 +220,9 @@ export const IPC_CONTRACT = {
   // Files & artifacts
   attachmentsPick: { req: z.object({ projectId: id, conversationId: optId }) },
   artifactList: { req: z.object({ projectId: optId, conversationId: optId, taskId: optId }).optional() },
-  artifactPreview: { req: z.object({ artifactId: id }) },
-  artifactExport: { req: z.object({ artifactId: id }) },
-  artifactDelete: { req: z.object({ artifactId: id }) },
+  artifactPreview: { req: z.object({ artifactId: id, projectId: id.optional() }) },
+  artifactExport: { req: z.object({ artifactId: id, projectId: id.optional() }) },
+  artifactDelete: { req: z.object({ artifactId: id, projectId: id.optional() }) },
   workspaceFilesList: { req: z.object({ projectId: id, relativePath: z.string().default('.') }) },
   workspaceFileRead: { req: z.object({ projectId: id, relativePath: z.string().min(1) }) },
 

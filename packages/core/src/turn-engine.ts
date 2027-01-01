@@ -32,7 +32,7 @@ import {
   type McpStdioGatewaySpec,
 } from '@kimi-bot/kimi-adapter';
 import { newId, nowIso, type RepositoryStore } from '@kimi-bot/storage';
-import { TerminalManager, canonicalTarget, isPathInside } from '@kimi-bot/tools';
+import { TerminalManager, canonicalTarget, isPathInside, MAX_ACP_WRITE_INPUT_BYTES, snapshotFileVersionSync, writeFileStagedAtomic } from '@kimi-bot/tools';
 import { assertTaskTransition, computeApprovalDigest } from './policy.js';
 import { buildAgentContextPreamble, contextFingerprint, formatGroupTranscript } from './context.js';
 import type { ExternalTurnExecutor, ExternalTurnInput } from './providers/executors.js';
@@ -133,8 +133,8 @@ export class TurnEngine {
   private openingBySession = new Map<string, OpeningTurnJob>();
   private openingByJobId = new Map<string, OpeningTurnJob>();
   private sessionTokens = new Map<string, () => void>();
-  private preApprovedWrites = new Map<string, Map<string, { uses: number; contentHash: string | null; turnJobId: string | null }>>();
-  private permissionWriteHints = new Map<string, { sessionKey: string; turnJobId: string | null; paths: Array<{ path: string; contentHash: string | null }> }>();
+  private preApprovedWrites = new Map<string, Map<string, { uses: number; contentHash: string | null; turnJobId: string | null; expectedTargetExists: boolean; expectedTargetSha256: string | null }>>();
+  private permissionWriteHints = new Map<string, { sessionKey: string; turnJobId: string | null; paths: Array<{ path: string; contentHash: string | null; expectedTargetExists: boolean; expectedTargetSha256: string | null }> }>();
   private recoveryRequiredSessions = new Set<string>();
   private promptTimeoutOverrides: { promptTimeoutMs?: number; cancelGraceMs?: number } = {};
   private contextHashes = new Map<string, string>();
@@ -1592,18 +1592,20 @@ export class TurnEngine {
 
     const rowCwd = row ? String(row.cwd) : '';
     const writeContentHash = input && typeof input.content === 'string' ? crypto.createHash('sha256').update(input.content).digest('hex') : null;
-    const writePaths: Array<{ path: string; contentHash: string | null }> =
+    type WriteHintPath = { path: string; contentHash: string | null; expectedTargetExists: boolean; expectedTargetSha256: string | null };
+    const writePaths: WriteHintPath[] =
       cls.actionClass === 'file_write'
         ? (info.locations.length ? info.locations : input && typeof input.path === 'string' ? [input.path] : [])
-            .map((p: string) => {
+            .map((p: string): WriteHintPath | null => {
               try {
                 const canonical = canonicalTarget(path.isAbsolute(p) ? p : rowCwd ? path.join(rowCwd, p) : p);
-                return canonical ? { path: canonical, contentHash: writeContentHash } : null;
+                const snap = snapshotFileVersionSync(canonical); // rejects symlinks/non-regular targets from silent pre-approval
+                return { path: canonical, contentHash: writeContentHash, expectedTargetExists: snap.exists, expectedTargetSha256: snap.sha256 };
               } catch {
                 return null;
               }
             })
-            .filter((x): x is { path: string; contentHash: string | null } => Boolean(x))
+            .filter((x): x is WriteHintPath => Boolean(x))
         : [];
     if (writePaths.length) this.permissionWriteHints.set(info.externalKey, { sessionKey: info.sessionKey, turnJobId: active.jobId, paths: writePaths });
 
@@ -1834,7 +1836,7 @@ export class TurnEngine {
         if (activeNow && !activeNow.cancelRequested && !this.recoveryRequiredSessions.has(hint.sessionKey) && (hint.turnJobId === null || activeNow.jobId === hint.turnJobId)) {
           let m = this.preApprovedWrites.get(hint.sessionKey);
           if (!m) { m = new Map(); this.preApprovedWrites.set(hint.sessionKey, m); }
-          for (const item of hint.paths) m.set(item.path, { uses: 1, contentHash: item.contentHash, turnJobId: activeNow.jobId });
+          for (const item of hint.paths) m.set(item.path, { uses: 1, contentHash: item.contentHash, turnJobId: activeNow.jobId, expectedTargetExists: item.expectedTargetExists, expectedTargetSha256: item.expectedTargetSha256 });
         }
       }
     } else if (current.kind === 'elicitation') {
@@ -2203,7 +2205,29 @@ export class TurnEngine {
   }
 
   private async handleClientFsWrite(sessionKey: string, filePath: string, content: string): Promise<void> {
-    const canonical = canonicalTarget(filePath);
+    try {
+      const rawLst = fs.lstatSync(path.resolve(filePath));
+      if (rawLst.isSymbolicLink()) throw new RequestError(-32603, 'File write denied: symbolic link target paths are unsupported', { path: filePath });
+    } catch (err) {
+      if (err instanceof RequestError) throw err;
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new RequestError(-32603, 'File write denied: cannot inspect target path', { path: filePath });
+    }
+    let canonical: string;
+    try {
+      canonical = canonicalTarget(filePath);
+    } catch (err) {
+      throw new RequestError(-32603, `File write denied: invalid target path (${(err as Error).message})`, { path: filePath });
+    }
+    const bytes = Buffer.byteLength(content, 'utf8');
+    if (bytes > MAX_ACP_WRITE_INPUT_BYTES) {
+      throw new RequestError(-32603, `File write exceeds ${MAX_ACP_WRITE_INPUT_BYTES} byte bounded limit`, { path: canonical });
+    }
+    // Reject symbolic link or non-regular existing targets immediately (fail safely on link cases).
+    const snapStart = (() => {
+      try { return snapshotFileVersionSync(canonical); }
+      catch (err) { throw new RequestError(-32603, `File write denied: ${(err as Error).message}`, { path: canonical }); }
+    })();
+
     const roots = this.allowedRootsForSession(sessionKey);
     const inWorkspace = roots.some((r) => isPathInside(canonical, r));
     const activeBefore = this.activeBySession.get(sessionKey);
@@ -2211,13 +2235,44 @@ export class TurnEngine {
       throw new RequestError(-32603, 'File write denied: session turn is inactive or cancelled', { path: canonical });
     }
 
+    const writeAtomicBound = (expected: { expectedExists: boolean; expectedSha256: string | null }) => {
+      try {
+        writeFileStagedAtomic(canonical, content, {
+          expectedExists: expected.expectedExists,
+          expectedSha256: expected.expectedSha256,
+        });
+      } catch (err) {
+        const msg = (err as Error).message || String(err);
+        this.callbacks.onAudit({ projectId: this.store.getEngineSessionById(sessionKey)?.project_id as string ?? null, actionClass: 'fs_write_aborted', target: canonical, outcome: 'version_or_scope_conflict' });
+        throw new RequestError(-32603, `File write aborted: ${msg}`, { path: canonical });
+      }
+    };
+
     const contentHash = crypto.createHash('sha256').update(content).digest('hex');
     const approvedMap = this.preApprovedWrites.get(sessionKey);
     const pre = approvedMap?.get(canonical);
     if (pre && pre.uses > 0 && pre.contentHash !== null && pre.contentHash === contentHash && activeBefore && pre.turnJobId === activeBefore.jobId) {
+      // Revalidate target identity and content version right before consuming the grant.
+      let canonicalNow = '';
+      let versionOk = false;
+      try {
+        canonicalNow = canonicalTarget(filePath);
+        const snapNow = snapshotFileVersionSync(canonicalNow);
+        versionOk = canonicalNow === canonical
+          && snapNow.exists === pre.expectedTargetExists
+          && (!pre.expectedTargetExists || snapNow.sha256 === pre.expectedTargetSha256);
+      } catch {
+        versionOk = false;
+      }
+      if (!versionOk) {
+        // Invalidate grant so changed context can never silently write on retry either.
+        approvedMap!.delete(canonical);
+        this.callbacks.onAudit({ projectId: this.store.getEngineSessionById(sessionKey)?.project_id as string ?? null, actionClass: 'fs_write_denied', target: canonical, outcome: 'target_version_changed_after_approval' });
+        throw new RequestError(-32603, 'File write aborted: target file changed or path/link identity changed after approval', { path: canonical });
+      }
       if (pre.uses === 1) approvedMap!.delete(canonical);
       else approvedMap!.set(canonical, { ...pre, uses: pre.uses - 1 });
-      this.writeFileAtomic(canonical, content);
+      writeAtomicBound({ expectedExists: pre.expectedTargetExists, expectedSha256: pre.expectedTargetSha256 });
       this.callbacks.onAudit({ projectId: this.store.getEngineSessionById(sessionKey)?.project_id as string ?? null, actionClass: 'fs_write_via_acp_permission', target: canonical, outcome: 'written' });
       return;
     }
@@ -2225,7 +2280,6 @@ export class TurnEngine {
     // Kimi git-cwd-write-approve auto-approves git writes without prompting; enforce real Always Ask via client fs boundary.
     const row = this.store.getEngineSessionById(sessionKey);
     const projectId = row ? String(row.project_id) : '';
-    const bytes = Buffer.byteLength(content, 'utf8');
     const preview = content.length > 3000 ? content.slice(0, 3000) + `\n…[${content.length - 3000} more chars]` : content;
     const res = await this.requestAppActionApproval({
       projectId,
@@ -2238,7 +2292,7 @@ export class TurnEngine {
       description: `${inWorkspace ? 'Write' : 'OUTSIDE AUTHORIZED WORKSPACE — write'} ${bytes} bytes to ${canonical}`,
       actionClass: inWorkspace ? 'file_write' : 'file_write_outside_scope',
       scope: canonical,
-      argumentsSummary: JSON.stringify({ path: canonical, bytes, contentSha256: contentHash, contentPreview: preview }, null, 2),
+      argumentsSummary: JSON.stringify({ path: canonical, bytes, contentSha256: contentHash, existingTargetSha256: snapStart.sha256, contentPreview: preview }, null, 2),
       options: [
         { optionId: 'allow_once', name: 'Allow write once', kind: 'allow_once' },
         { optionId: 'reject_once', name: 'Deny write', kind: 'reject_once' },
@@ -2259,7 +2313,7 @@ export class TurnEngine {
       throw new RequestError(-32603, 'File write aborted: approval record is invalid, mismatched or expired', { path: canonical });
     }
 
-    // Post-approval re-verification: turn must still be active and not cancelled; path must not have swapped via symlink.
+    // Post-approval re-verification: turn active, no symlink swap, and target content version unchanged since request.
     const activeNow = this.activeBySession.get(sessionKey);
     if (this.closed || this.callbacks.isEmergencyStopped()) {
       throw new RequestError(-32603, 'File write aborted: emergency stop or shutdown after approval', { path: canonical });
@@ -2275,16 +2329,13 @@ export class TurnEngine {
     if (canonicalNow !== canonical) {
       throw new RequestError(-32603, 'File write aborted: target path changed during approval', { path: canonicalNow });
     }
-    this.writeFileAtomic(canonical, content);
+    // Also re-check active scope roots at write time (scope revocation during approval must fail safely).
+    const rootsNow = this.allowedRootsForSession(sessionKey);
+    if (rootsNow.some((r) => isPathInside(canonical, r)) !== inWorkspace) {
+      throw new RequestError(-32603, 'File write aborted: target scope changed during approval', { path: canonical });
+    }
+    writeAtomicBound({ expectedExists: snapStart.exists, expectedSha256: snapStart.sha256 });
     this.callbacks.onAudit({ projectId, actionClass: 'fs_write_client_approved', target: canonical, outcome: 'written' });
-  }
-
-  private writeFileAtomic(target: string, content: string): void {
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    const mode = fs.existsSync(target) ? fs.statSync(target).mode & 0o777 : 0o644;
-    const tmp = path.join(path.dirname(target), `.kb-write-${process.pid}-${Date.now().toString(36)}.tmp`);
-    fs.writeFileSync(tmp, content, { encoding: 'utf8', mode });
-    fs.renameSync(tmp, target);
   }
 
   addNoticeMessage(conversationId: string, content: string, metadata?: Record<string, unknown>): void {

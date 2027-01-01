@@ -30,6 +30,9 @@ import {
   createGitWorktree,
   findProjectRoot,
   getRepoDiff,
+  canonicalTarget,
+  hashFileSha256Sync,
+  isPathInside,
   inspectGitRepo,
   listBranches,
   listRegisteredWorktreePaths,
@@ -1246,7 +1249,7 @@ ${input.description}`;
           agentId: task.agentId,
           projectId: task.projectId,
           text: this.taskBriefWithAttachments(task),
-          attachmentBlocks: this.attachmentBlocksForTask(task.id),
+          attachmentBlocks: this.attachmentBlocksForTask(task.id, task.projectId),
           taskId: task.id,
           priority: task.priority,
           groupMode: false,
@@ -1305,7 +1308,7 @@ ${input.description}`;
       agentId: updated.agentId,
       projectId: updated.projectId,
       text: this.taskBriefWithAttachments(updated),
-      attachmentBlocks: this.attachmentBlocksForTask(updated.id),
+      attachmentBlocks: this.attachmentBlocksForTask(updated.id, updated.projectId),
       taskId: updated.id,
       priority: updated.priority,
       groupMode: false,
@@ -1371,7 +1374,7 @@ ${input.description}`;
             agentId: upd.agentId,
             projectId: upd.projectId,
             text: this.taskBriefWithAttachments(upd),
-            attachmentBlocks: this.attachmentBlocksForTask(upd.id),
+            attachmentBlocks: this.attachmentBlocksForTask(upd.id, upd.projectId),
             taskId: upd.id,
             priority: upd.priority,
             groupMode: false,
@@ -2061,6 +2064,7 @@ ${input.description}`;
   }
 
   private resolveValidatedAttachments(projectId: string, attachmentIds: string[]) {
+    if (attachmentIds.length > 20) throw new AppError('TOO_MANY_ATTACHMENTS', 'Select up to 20 attachments at a time');
     const artifacts: Artifact[] = [];
     const blocks: ContentBlock[] = [];
     const allowedRoot = path.join(canonicalExisting(this.appDataDir), 'attachments', projectId);
@@ -2082,16 +2086,29 @@ ${input.description}`;
     return { artifacts, blocks, contextText };
   }
 
-  private taskBriefWithAttachments(task: Task): string {
-    const arts = this.store.listArtifacts({ taskId: task.id }).filter((a) => a.provenance === 'user-attachment' && fs.existsSync(a.canonicalPath));
-    if (!arts.length) return task.brief;
-    return `${task.brief}\n\nAttached files (readable via workspace/attachment file tools):\n${arts.map((a) => `- ${a.canonicalPath} (${a.contentType}, ${a.sizeBytes} bytes)`).join('\n')}`;
+  private isOwnedAttachmentInProject(art: Artifact, projectId: string): boolean {
+    try {
+      if (art.provenance !== 'user-attachment' || art.projectId !== projectId || !art.canonicalPath) return false;
+      if (!fs.existsSync(art.canonicalPath)) return false;
+      const root = path.join(canonicalExisting(this.appDataDir), 'attachments', projectId);
+      const canonical = canonicalExisting(art.canonicalPath);
+      assertWithinScope(canonical, [root]);
+      return fs.statSync(canonical).isFile();
+    } catch {
+      return false;
+    }
   }
 
-  private attachmentBlocksForTask(taskId: string): ContentBlock[] | undefined {
-    const arts = this.store.listArtifacts({ taskId }).filter((a) => a.provenance === 'user-attachment' && fs.existsSync(a.canonicalPath));
+  private taskBriefWithAttachments(task: Task): string {
+    const arts = this.store.listArtifacts({ taskId: task.id }).filter((a) => this.isOwnedAttachmentInProject(a, task.projectId));
+    if (!arts.length) return task.brief;
+    return `${task.brief}\n\nAttached files (readable via workspace/attachment file tools):\n${arts.map((a) => `- ${canonicalExisting(a.canonicalPath)} (${a.contentType}, ${a.sizeBytes} bytes)`).join('\n')}`;
+  }
+
+  private attachmentBlocksForTask(taskId: string, projectId: string): ContentBlock[] | undefined {
+    const arts = this.store.listArtifacts({ taskId }).filter((a) => this.isOwnedAttachmentInProject(a, projectId));
     if (!arts.length) return undefined;
-    return arts.map((a) => ({ type: 'resource_link', uri: pathToFileURL(a.canonicalPath).href, name: a.name, mimeType: a.contentType }));
+    return arts.map((a) => ({ type: 'resource_link', uri: pathToFileURL(canonicalExisting(a.canonicalPath)).href, name: a.name, mimeType: a.contentType }));
   }
 
   importAttachments(input: { projectId: string; conversationId?: string; paths: string[] }): Artifact[] {
@@ -2113,7 +2130,7 @@ ${input.description}`;
       const dest = path.join(root, destName);
       fs.copyFileSync(src, dest);
       fs.chmodSync(dest, 0o600);
-      const sha256 = crypto.createHash('sha256').update(fs.readFileSync(dest)).digest('hex');
+      const sha256 = hashFileSha256Sync(dest);
       out.push(this.store.insertArtifact({
         projectId: project.id,
         conversationId: input.conversationId ?? null,
@@ -2163,42 +2180,96 @@ ${input.description}`;
     return this.store.listArtifacts(opts);
   }
 
-  artifactPreview(input: { artifactId: string }) {
-    const art = this.store.getArtifact(input.artifactId);
+  private assertArtifactAccess(artifactId: string, opts?: { projectId?: string; requireFile?: boolean }) {
+    const art = this.store.getArtifact(artifactId);
     if (!art) throw new AppError('NOT_FOUND', 'Artifact not found');
-    if (!fs.existsSync(art.canonicalPath)) throw new AppError('FILE_MISSING', 'Artifact file was moved or deleted');
-    // Only preview files stored inside app-owned attachment/screenshot/artifact dirs.
+    if (opts?.projectId && art.projectId !== opts.projectId) {
+      throw new AppError('SCOPE_VIOLATION', 'Artifact belongs to a different project');
+    }
     const appRoot = canonicalExisting(this.appDataDir);
+    // Validate app-owned path containment on both stored path and resolved realpath so symlinks cannot escape.
     assertWithinScope(art.canonicalPath, [appRoot]);
-    const st = fs.statSync(art.canonicalPath);
-    if (st.size > 8 * 1024 * 1024) return { type: 'too_large', sizeBytes: st.size, path: art.canonicalPath };
-    const buf = fs.readFileSync(art.canonicalPath);
-    if (art.contentType.startsWith('image/')) {
-      return { type: 'image', dataUrl: `data:${art.contentType};base64,${buf.toString('base64')}`, name: art.name };
+    const requireFile = opts?.requireFile !== false;
+    if (!fs.existsSync(art.canonicalPath)) {
+      if (!requireFile) return { art, canonical: art.canonicalPath, st: null as fs.Stats | null };
+      throw new AppError('FILE_MISSING', 'Artifact file was moved or deleted');
     }
-    if (!buf.includes(0)) {
-      return { type: 'text', text: buf.toString('utf8').slice(0, 200_000), name: art.name };
-    }
-    return { type: 'binary', sizeBytes: st.size, path: art.canonicalPath, name: art.name };
+    const canonical = canonicalExisting(art.canonicalPath);
+    assertWithinScope(canonical, [appRoot]);
+    const st = fs.statSync(canonical);
+    if (requireFile && !st.isFile()) throw new AppError('ATTACHMENT_INVALID', 'Artifact target is not a regular file');
+    return { art, canonical, st };
   }
 
-  artifactExport(input: { artifactId: string; destPath: string }) {
-    const art = this.store.getArtifact(input.artifactId);
-    if (!art || !fs.existsSync(art.canonicalPath)) throw new AppError('NOT_FOUND', 'Artifact file missing');
+  validateArtifactForAction(artifactId: string, op: 'preview' | 'export' | 'delete', projectId?: string): Artifact {
+    return this.assertArtifactAccess(artifactId, { projectId, requireFile: op !== 'delete' }).art;
+  }
+
+  artifactPreview(input: { artifactId: string; projectId?: string }) {
+    const { art, canonical, st } = this.assertArtifactAccess(input.artifactId, { projectId: input.projectId, requireFile: true });
+    const size = st!.size;
+    if (size > 8 * 1024 * 1024) return { type: 'too_large' as const, sizeBytes: size, path: canonical, name: art.name };
+    if (art.contentType.startsWith('image/')) {
+      const buf = fs.readFileSync(canonical);
+      return { type: 'image' as const, dataUrl: `data:${art.contentType};base64,${buf.toString('base64')}`, name: art.name };
+    }
+    // Text/binary preview reads a bounded prefix (1MB covers 200k UTF-8 chars) rather than a full multi-MB file.
+    const readCap = Math.min(size, 1024 * 1024);
+    const fd = fs.openSync(canonical, 'r');
+    let prefix: Buffer;
+    try {
+      const tmp = Buffer.allocUnsafe(readCap);
+      let pos = 0;
+      while (pos < readCap) {
+        const n = fs.readSync(fd, tmp, pos, readCap - pos, pos);
+        if (n <= 0) break;
+        pos += n;
+      }
+      prefix = tmp.subarray(0, pos);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (!prefix.includes(0)) {
+      return { type: 'text' as const, text: prefix.toString('utf8').slice(0, 200_000), name: art.name };
+    }
+    return { type: 'binary' as const, sizeBytes: size, path: canonical, name: art.name };
+  }
+
+  artifactExport(input: { artifactId: string; destPath: string; overwriteConfirmed?: boolean; projectId?: string }) {
+    const { art, canonical } = this.assertArtifactAccess(input.artifactId, { projectId: input.projectId, requireFile: true });
+    if (typeof input.destPath !== 'string' || !input.destPath.trim()) {
+      throw new AppError('DESTINATION_REQUIRED', 'An explicit destination path is required to export an artifact');
+    }
     const dest = path.resolve(input.destPath);
-    fs.copyFileSync(art.canonicalPath, dest);
+    // Never allow exporting over app-owned attachment storage or overwriting an existing target without consent.
+    const attachmentsRoot = path.join(canonicalExisting(this.appDataDir), 'attachments');
+    if (isPathInside(canonicalTarget(dest), canonicalExisting(attachmentsRoot))) {
+      throw new AppError('SCOPE_VIOLATION', 'Export destination must not be inside app-owned attachment storage');
+    }
+    const destExists = fs.existsSync(dest);
+    if (destExists && !input.overwriteConfirmed) {
+      throw new AppError('OVERWRITE_CONFIRMATION_REQUIRED', 'Destination file already exists; explicit overwrite confirmation is required');
+    }
+    const tmp = `${dest}.partial-${crypto.randomUUID()}`;
+    try {
+      fs.copyFileSync(canonical, tmp);
+      fs.renameSync(tmp, dest);
+    } catch (err) {
+      try { fs.rmSync(tmp, { force: true }); } catch { /* ignore temp cleanup */ }
+      throw err;
+    }
     this.store.addAudit({ projectId: art.projectId, actionClass: 'artifact_export', target: art.name, outcome: 'ok' });
     return { exportedTo: dest };
   }
 
-  artifactDelete(input: { artifactId: string }) {
-    const art = this.store.getArtifact(input.artifactId);
-    if (!art) return { deleted: false };
-    if (fs.existsSync(art.canonicalPath)) {
-      const rel = path.relative(canonicalExisting(this.appDataDir), canonicalExisting(art.canonicalPath));
-      if (!rel.startsWith('..')) fs.rmSync(art.canonicalPath, { force: true });
+  artifactDelete(input: { artifactId: string; projectId?: string }) {
+    const { art, canonical } = this.assertArtifactAccess(input.artifactId, { projectId: input.projectId, requireFile: false });
+    if (fs.existsSync(canonical)) {
+      const st = fs.lstatSync(canonical);
+      if (st.isFile() && !st.isSymbolicLink()) fs.rmSync(canonical, { force: true });
     }
     this.store.deleteArtifact(art.id);
+    this.store.addAudit({ projectId: art.projectId, actionClass: 'artifact_delete', target: art.name, outcome: 'ok' });
     return { deleted: true };
   }
 
