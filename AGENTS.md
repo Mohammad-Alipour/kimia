@@ -5,6 +5,7 @@ Build Kimia / Kimi Bot (private repository `Mohammad-Alipour/kimia`, originally 
 
 ## Read first
 Read MASTER_PROMPT.md, README.md, all docs/01–08, IMPLEMENTATION_STATUS.md. Before using an upstream interface, verify the current installed CLI version, versioned official docs and negotiated capabilities. Specs win over convenience; if upstream evidence contradicts a spec, record and resolve the discrepancy, rather than silently inventing an API.
+- **Engineering-review phase briefs (local, git-excluded):** when asked to run an engineering-review phase (`PR NN` / Phase NN from the review bundle), first read its phase file from `.review-briefs/` in the checkout root (if absent in a newly created worktree, read from canonical `/Users/hossein/Documents/Kimia-review/` or copy `.review-briefs/` into the worktree). The bundle contains `REVIEW.md`, `START-HERE.fa.md`, `01-*.md` through `17-*.md`, and `probes/probe.ts` + `probes/usage.ts`. Never commit `.review-briefs/` into product PRs; it is listed in `.git/info/exclude`.
 
 ## Execution
 - Act as implementation lead. Work in large coherent vertical slices; finish functionality, tests, UI, and rolling documentation together. Avoid a proliferation of agents or micro-PRs. Use parallel work only when genuinely independent and allowed by the owner; independent Git worktrees for overlapping repositories.

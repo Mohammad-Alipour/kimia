@@ -60,8 +60,10 @@ import {
 import {
   createBackupFile,
   dryRunRestore,
+  BACKUP_COVERAGE_NOTE,
   exportSanitizedDiagnostics,
   listBackupFiles,
+  recoverInterruptedRestore,
   restoreBackupFile,
 } from './diagnostics.js';
 
@@ -100,6 +102,13 @@ export class Orchestrator {
   private routineDeadlines = new Map<string, { timer: NodeJS.Timeout; routineId: string; startedAtMs: number; maxRunMinutes: number }>();
   private emergencyStopInFlight: Promise<ReturnType<Orchestrator['securityGetState']> & { cleanupErrors: string[] }> | null = null;
   private closed = false;
+  private restoreInProgress = false;
+  private restoreClosedForRelaunch = false;
+  private preRestoreAppState: {
+    version: string; appDataDir: string; backgroundModeEnabled: boolean; launchAtLogin: boolean;
+    activeRuns: number; activeJobSummaries: ReturnType<TurnEngine['activeJobSummaries']>; queuedJobs: number; openingJobs: number;
+    pendingApprovals: number; emergencyStopped: boolean; latestSeq: number; schemaVersion: number; sleepDisclosure: string;
+  } | null = null;
 
   constructor(opts: {
     appDataDir: string;
@@ -114,7 +123,9 @@ export class Orchestrator {
     this.secretCipher = opts.secretCipher;
     this.appVersion = opts.appVersion;
     fs.mkdirSync(this.appDataDir, { recursive: true, mode: 0o700 });
-    this.db = new AppDatabase(opts.dbFilePath ?? path.join(this.appDataDir, 'kimi-bot.sqlite'));
+    const resolvedDbFile = opts.dbFilePath ?? path.join(this.appDataDir, 'kimi-bot.sqlite');
+    if (resolvedDbFile !== ':memory:') recoverInterruptedRestore(this.appDataDir, resolvedDbFile);
+    this.db = new AppDatabase(resolvedDbFile);
     this.store = new RepositoryStore(this.db);
 
     // Reconcile crash state before accepting new runs: never silently re-run uncertain side-effecting tasks.
@@ -1449,6 +1460,7 @@ ${input.description}`;
 
   async routineRunNow(input: { routineId: string }) {
     if (this.isEmergencyStopped()) throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop is active. Resume before running routines.');
+    if (this.isUpdateMaintenanceMode()) throw new AppError('UPDATE_INSTALL_IN_PROGRESS', 'Maintenance or restore is in progress; routines cannot start right now.');
     const r = this.store.getRoutine(input.routineId);
     if (!r) throw new AppError('NOT_FOUND', 'Routine not found');
     const scheduledAt = new Date().toISOString();
@@ -2099,6 +2111,9 @@ ${input.description}`;
   // ---------------------------------------------------------------- Diagnostics, backup, lifecycle
 
   appGetState() {
+    if (this.restoreClosedForRelaunch && this.preRestoreAppState) {
+      return { ...this.preRestoreAppState, activeRuns: 0, activeJobSummaries: [], queuedJobs: 0, openingJobs: 0, pendingApprovals: 0 };
+    }
     const settings = this.store.getSettings();
     return {
       version: this.appVersion,
@@ -2128,9 +2143,16 @@ ${input.description}`;
     });
   }
 
-  appCreateBackup(input?: { customDir?: string }) {
-    const custom = input?.customDir ? path.join(canonicalExisting(input.customDir), `kimi-bot-backup-${Date.now()}.sqlite`) : undefined;
-    return createBackupFile(this.db, this.appDataDir, custom);
+  async appCreateBackup(input?: { customDir?: string; useDefaultLocation?: boolean; canceled?: boolean }): Promise<{ path: string; sha256: string; sizeBytes: number; outcome: 'completed' | 'cancelled'; canceled: boolean; coverageNote: string }> {
+    if (input?.canceled) return { path: '', sha256: '', sizeBytes: 0, outcome: 'cancelled', canceled: true, coverageNote: BACKUP_COVERAGE_NOTE };
+    let custom: string | undefined;
+    if (input?.customDir && input.useDefaultLocation !== true) {
+      const dir = canonicalExisting(input.customDir);
+      if (!fs.statSync(dir).isDirectory()) throw new AppError('INVALID_BACKUP_DIR', 'Backup destination must be an existing folder');
+      custom = path.join(dir, `kimi-bot-backup-${Date.now()}.sqlite`);
+    }
+    const b = await createBackupFile(this.db, this.appDataDir, custom);
+    return { ...b, outcome: 'completed', canceled: false, coverageNote: BACKUP_COVERAGE_NOTE };
   }
 
   appListBackups() {
@@ -2143,9 +2165,32 @@ ${input.description}`;
 
   async appRestoreBackup(input: { backupPath: string; confirmed: true }) {
     if (input.confirmed !== true) throw new AppError('CONFIRMATION_REQUIRED', 'Restore requires explicit confirmation');
-    await this.turnEngine.close();
-    const res = await restoreBackupFile(this.db, this.appDataDir, input.backupPath);
-    return { ...res, relaunchRequired: true };
+    if (this.restoreInProgress || this.restoreClosedForRelaunch) throw new AppError('RESTORE_IN_PROGRESS', 'A database restore is already in progress or awaiting restart');
+    this.restoreInProgress = true;
+    try {
+      const res = await restoreBackupFile(this.db, this.appDataDir, input.backupPath, {
+        prepareQuiesce: async () => {
+          this.preRestoreAppState = this.appGetState();
+          this.setUpdateMaintenanceMode(true);
+          this.routines.stop();
+          await this.turnEngine.close();
+        },
+      });
+      this.restoreClosedForRelaunch = true;
+      return { ...res, restored: true as const, relaunchRequired: true };
+    } catch (err) {
+      const relaunchNeeded = Boolean((err as { details?: { relaunchRequired?: boolean } })?.details?.relaunchRequired);
+      if (relaunchNeeded) {
+        this.restoreClosedForRelaunch = true;
+      } else {
+        // Preflight failure before close: live DB is still open and usable; release maintenance gate and restore scheduler if allowed.
+        this.setUpdateMaintenanceMode(false);
+        if (!this.store.getKv('security.emergencyStopped', false)) this.routines.start();
+      }
+      throw err;
+    } finally {
+      this.restoreInProgress = false;
+    }
   }
 
   // ---------------------------------------------------------------- MCP gateway tool dispatcher
@@ -2399,9 +2444,11 @@ ${input.description}`;
     for (const dl of this.routineDeadlines.values()) clearTimeout(dl.timer);
     this.routineDeadlines.clear();
     this.cu.stopLease();
-    await this.turnEngine.close();
+    if (!this.restoreClosedForRelaunch) {
+      try { await this.turnEngine.close(); } catch { /* ignore close errors */ }
+    }
     await this.gateway.close();
-    this.db.close();
+    if (!this.restoreClosedForRelaunch) this.db.close();
   }
 }
 

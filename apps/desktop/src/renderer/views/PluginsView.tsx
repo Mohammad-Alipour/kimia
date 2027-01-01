@@ -138,6 +138,7 @@ export function PluginsView(): React.ReactElement {
       showToast('Plugin installed');
     } catch (e) {
       setInstallErr((e as Error).message);
+      await loadAll(false).catch(() => undefined);
     } finally {
       setInstallBusy(false);
     }
@@ -152,6 +153,7 @@ export function PluginsView(): React.ReactElement {
       if (detailsState?.id === p.id) await openDetails(p.id, true, detailsState.iconUrl);
     } catch (e) {
       setRowErr((m) => ({ ...m, [p.id]: (e as Error).message }));
+      await loadAll(false).catch(() => undefined);
     } finally {
       setRowBusy((m) => ({ ...m, [p.id]: false }));
     }
@@ -170,6 +172,7 @@ export function PluginsView(): React.ReactElement {
       showToast('Plugin removed');
     } catch (e) {
       setRemoveErr((e as Error).message);
+      await loadAll(false).catch(() => undefined);
     } finally {
       setRemoveBusy(false);
     }
