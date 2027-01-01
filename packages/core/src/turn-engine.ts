@@ -109,7 +109,9 @@ export class TurnEngine {
   private openingByJobId = new Map<string, OpeningTurnJob>();
   private sessionTokens = new Map<string, () => void>();
   private preApprovedWrites = new Map<string, Map<string, { uses: number; contentHash: string | null; turnJobId: string | null }>>();
-  private permissionWriteHints = new Map<string, { sessionKey: string; paths: Array<{ path: string; contentHash: string | null }> }>();
+  private permissionWriteHints = new Map<string, { sessionKey: string; turnJobId: string | null; paths: Array<{ path: string; contentHash: string | null }> }>();
+  private recoveryRequiredSessions = new Set<string>();
+  private promptTimeoutOverrides: { promptTimeoutMs?: number; cancelGraceMs?: number } = {};
   private contextHashes = new Map<string, string>();
   private pendingAppActionResolvers = new Map<string, (result: { approved: boolean; optionId?: string | null; data?: Record<string, unknown> | null }) => void>();
   private appActionTurnJobIds = new Map<string, string>();
@@ -148,6 +150,24 @@ export class TurnEngine {
 
   setExternalTurnExecutor(executor: ExternalTurnExecutor | null): void {
     this.externalTurnExecutor = executor;
+  }
+
+  setPromptTimeoutOverrides(opts: { promptTimeoutMs?: number; cancelGraceMs?: number }): void {
+    this.promptTimeoutOverrides = { ...opts };
+  }
+
+  private clearSessionThoughtBuffers(sessionKey: string, turnJobId?: string): void {
+    const prefix = turnJobId !== undefined ? `${sessionKey}:${turnJobId}:` : `${sessionKey}:`;
+    for (const k of [...this.thoughtBuffers.keys()]) {
+      if (k.startsWith(prefix)) this.thoughtBuffers.delete(k);
+    }
+  }
+
+  private clearTurnGrantsAndHints(sessionKey: string): void {
+    this.preApprovedWrites.delete(sessionKey);
+    for (const [id, hint] of this.permissionWriteHints) {
+      if (hint.sessionKey === sessionKey) this.permissionWriteHints.delete(id);
+    }
   }
 
   constructor(
@@ -487,6 +507,7 @@ export class TurnEngine {
         const conv = this.store.getConversation(j.conversationId);
         if (!conv) continue;
         const sessionKey = String(this.ensureEngineSessionRow(conv, j.agentId));
+        if (this.recoveryRequiredSessions.has(sessionKey)) continue;
         if (this.activeBySession.has(sessionKey) || this.openingBySession.has(sessionKey)) continue;
         idx = i;
         break;
@@ -702,6 +723,8 @@ export class TurnEngine {
         emitEvent: (ev) => this.handleRuntimeEvent(sessionKey, ev),
         requestApproval: (req) => this.requestToolLoopApproval(sessionKey, req, controller.signal),
         emitNotice: (text) => this.addNoticeMessage(conversation.id, text),
+        promptTimeoutMs: this.promptTimeoutOverrides.promptTimeoutMs,
+        cancelGraceMs: this.promptTimeoutOverrides.cancelGraceMs,
       };
 
       const result = await executor.execute(sessionKey, input);
@@ -731,6 +754,9 @@ export class TurnEngine {
   private async startJob(slot: OpeningTurnJob): Promise<void> {
     const job = slot.job;
     const sessionKey = slot.sessionKey;
+    if (this.recoveryRequiredSessions.has(sessionKey)) {
+      throw new AppError('SESSION_RECOVERY_REQUIRED', 'Session timed out and requires explicit recovery before new work');
+    }
     this.assertSlotCanRun(slot);
     const conversation = this.store.getConversation(job.conversationId);
     const agent = this.store.getAgent(job.agentId);
@@ -827,6 +853,8 @@ export class TurnEngine {
           fsCapable: true,
           elicitationCapable: true,
           initializeTimeoutMs: 30000,
+          promptTimeoutMs: this.promptTimeoutOverrides.promptTimeoutMs,
+          cancelGraceMs: this.promptTimeoutOverrides.cancelGraceMs,
         });
       } catch (err) {
         const code = (err as { code?: string }).code;
@@ -1041,7 +1069,11 @@ export class TurnEngine {
       }
       case 'thought_delta': {
         if (meta?.replay) break;
-        const key = `${sessionKey}:${event.messageId ?? event.turnId}`;
+        const key = `${sessionKey}:${event.turnId}:${event.messageId ?? 'turn'}`;
+        if (!this.thoughtBuffers.has(key) && this.thoughtBuffers.size >= 512) {
+          const oldest = this.thoughtBuffers.keys().next().value;
+          if (oldest !== undefined) this.thoughtBuffers.delete(oldest);
+        }
         const prev = this.thoughtBuffers.get(key) ?? '';
         const next = (prev + event.text).slice(-16000);
         this.thoughtBuffers.set(key, next);
@@ -1367,7 +1399,7 @@ export class TurnEngine {
   }): void {
     const row = this.store.getEngineSessionById(info.sessionKey);
     const active = this.activeBySession.get(info.sessionKey);
-    if (this.closed || this.callbacks.isEmergencyStopped() || active?.cancelRequested || !active) {
+    if (this.closed || this.callbacks.isEmergencyStopped() || this.recoveryRequiredSessions.has(info.sessionKey) || active?.cancelRequested || !active) {
       this.respondPermissionAny(info.sessionKey, info.externalKey, null);
       this.callbacks.onAudit({ projectId: row ? String(row.project_id) : null, actionClass: 'permission_auto_denied', target: info.toolTitle, outcome: active ? 'turn_inactive_or_cancelled' : 'no_active_turn' });
       return;
@@ -1399,7 +1431,7 @@ export class TurnEngine {
             })
             .filter((x): x is { path: string; contentHash: string | null } => Boolean(x))
         : [];
-    if (writePaths.length) this.permissionWriteHints.set(info.externalKey, { sessionKey: info.sessionKey, paths: writePaths });
+    if (writePaths.length) this.permissionWriteHints.set(info.externalKey, { sessionKey: info.sessionKey, turnJobId: active.jobId, paths: writePaths });
 
     const approval = this.store.insertApproval({
       id: info.externalKey,
@@ -1577,7 +1609,9 @@ export class TurnEngine {
       const activeJob = this.activeBySession.get(current.engineSessionKey);
       const boundTurnJobId = this.appActionTurnJobIds.get(current.id);
       const liveOk = activeJob?.external ? true : Boolean(live?.alive);
-      if (!liveOk || !activeJob || activeJob.cancelRequested || (boundTurnJobId && activeJob.jobId !== boundTurnJobId)) {
+      const permissionHint = current.kind === 'permission' ? this.permissionWriteHints.get(current.id) : undefined;
+      const recoveryBlocked = this.recoveryRequiredSessions.has(current.engineSessionKey) || Boolean(live?.recoveryRequired);
+      if (!liveOk || !activeJob || activeJob.cancelRequested || recoveryBlocked || (boundTurnJobId && activeJob.jobId !== boundTurnJobId) || (permissionHint?.turnJobId && activeJob.jobId !== permissionHint.turnJobId)) {
         const cancelled = this.store.expireApproval(current.id, 'cancelled');
         this.pendingAppActionResolvers.get(current.id)?.({ approved: false });
         this.pendingAppActionResolvers.delete(current.id);
@@ -1621,11 +1655,13 @@ export class TurnEngine {
       delivered = this.respondPermissionAny(current.engineSessionKey, current.id, optionIdToSend, status);
       const hint = this.permissionWriteHints.get(current.id);
       this.permissionWriteHints.delete(current.id);
-      if (hint && status === 'approved') {
+      if (delivered && hint && status === 'approved' && hint.sessionKey === current.engineSessionKey) {
         const activeNow = this.activeBySession.get(hint.sessionKey);
-        let m = this.preApprovedWrites.get(hint.sessionKey);
-        if (!m) { m = new Map(); this.preApprovedWrites.set(hint.sessionKey, m); }
-        for (const item of hint.paths) m.set(item.path, { uses: 1, contentHash: item.contentHash, turnJobId: activeNow?.jobId ?? null });
+        if (activeNow && !activeNow.cancelRequested && !this.recoveryRequiredSessions.has(hint.sessionKey) && (hint.turnJobId === null || activeNow.jobId === hint.turnJobId)) {
+          let m = this.preApprovedWrites.get(hint.sessionKey);
+          if (!m) { m = new Map(); this.preApprovedWrites.set(hint.sessionKey, m); }
+          for (const item of hint.paths) m.set(item.path, { uses: 1, contentHash: item.contentHash, turnJobId: activeNow.jobId });
+        }
       }
     } else if (current.kind === 'elicitation') {
       if (optionIdToSend === 'decline') delivered = this.runtime.respondElicitation(current.id, { action: 'decline' });
@@ -1681,7 +1717,6 @@ export class TurnEngine {
 
   private handleTurnFinished(sessionKey: string, event: Extract<ProviderEvent, { type: 'turn_finished' }>): void {
     if (this.closed) return;
-    this.store.setEngineSessionState(sessionKey, 'idle');
     const row = this.store.getEngineSessionById(sessionKey);
     const conversationId = row ? String(row.conversation_id) : null;
 
@@ -1691,8 +1726,21 @@ export class TurnEngine {
       return;
     }
 
+    const isTimeout = event.error?.dataCode === 'TURN_TIMEOUT';
     this.activeBySession.delete(sessionKey);
     this.activeJobsById.delete(active.jobId);
+    if (isTimeout) {
+      this.recoveryRequiredSessions.add(sessionKey);
+      this.sessionTokens.get(sessionKey)?.();
+      this.sessionTokens.delete(sessionKey);
+      this.contextHashes.delete(sessionKey);
+      this.store.setEngineSessionState(sessionKey, 'needs_recovery');
+    } else {
+      this.store.setEngineSessionState(sessionKey, 'idle');
+    }
+    this.clearSessionThoughtBuffers(sessionKey, active.jobId);
+    this.clearTurnGrantsAndHints(sessionKey);
+    this.cancelPendingApprovalsForSession(sessionKey);
 
     // Mark thought activities of this turn completed
     for (const act of this.store.listActivities(conversationId!, 100).filter((a) => a.kind === 'thought' && a.status === 'streaming')) {
@@ -1700,7 +1748,7 @@ export class TurnEngine {
     }
 
     const hadSideEffects = active.hadSideEffects;
-    const sideState = hadSideEffects ? ('confirmed' as const) : ('none' as const);
+    const sideState = isTimeout ? (hadSideEffects ? ('confirmed' as const) : ('possible' as const)) : (hadSideEffects ? ('confirmed' as const) : ('none' as const));
 
     const errorInfo = event.error;
     if (!active.external && (errorInfo?.code === -32000 || /auth_required|authentication/i.test(errorInfo?.message ?? ''))) {
@@ -1729,8 +1777,13 @@ export class TurnEngine {
             error: msg,
           });
         } else if (event.stopReason === 'interrupted') {
-          this.transitionTask(task, 'INTERRUPTED', { error: 'Turn interrupted before completion; side effects uncertain' });
-          this.callbacks.onTaskSettled(task.id, { status: 'interrupted', stopReason: event.stopReason, resultSummary: null, error: 'interrupted' });
+          const interruptMsg = isTimeout
+            ? (event.error?.message ?? 'Turn timed out; outcome and side effects uncertain')
+            : 'Turn interrupted before completion; side effects uncertain';
+          if (task.status !== 'INTERRUPTED') {
+            this.transitionTask(task, 'INTERRUPTED', { error: interruptMsg });
+            this.callbacks.onTaskSettled(task.id, { status: 'interrupted', stopReason: event.stopReason, resultSummary: null, error: interruptMsg });
+          }
         } else {
           // end_turn / max_tokens / refusal -> reviewable result
           const msgs = this.store.listMessages(active.conversationId, { limit: 100 }).filter((m) => m.senderType === 'agent' && m.turnId === active.jobId);
@@ -1766,7 +1819,13 @@ export class TurnEngine {
     if (active.taskId && active.runId) {
       const r = this.store.getRun(active.runId);
       if (r && ['running', 'waiting_approval'].includes(r.status)) {
-        const rs = event.stopReason === 'cancelled' ? 'cancelled' : event.stopReason === 'error' ? 'failed' : 'completed';
+        const rs = event.stopReason === 'cancelled'
+          ? 'cancelled'
+          : event.stopReason === 'error'
+            ? 'failed'
+            : event.stopReason === 'interrupted'
+              ? 'interrupted'
+              : 'completed';
         this.store.finishRun(r.id, rs, event.stopReason, sideState);
       }
     }
@@ -1793,6 +1852,8 @@ export class TurnEngine {
       this.sessionTokens.delete(key);
       this.preApprovedWrites.delete(key);
       this.contextHashes.delete(key);
+      this.clearSessionThoughtBuffers(key);
+      for (const [id, hint] of this.permissionWriteHints) if (hint.sessionKey === key) this.permissionWriteHints.delete(id);
       if (active) {
         // runtime already emitted turn_finished interrupted if activeTurn tracked; ensure cleanup if not
         if (active.taskId) {
@@ -1809,7 +1870,8 @@ export class TurnEngine {
       this.activeBySession.delete(key);
       for (const [jobId, a] of this.activeJobsById) if (a.engineSessionKey === key) this.activeJobsById.delete(jobId);
       this.cancelPendingApprovalsForSession(key);
-      try { this.store.db.run("UPDATE engine_sessions SET state = 'disconnected', updated_at = ? WHERE id = ?", nowIso(), key); } catch { /* db closing */ }
+      const exitState = this.recoveryRequiredSessions.has(key) ? 'needs_recovery' : 'disconnected';
+      try { this.store.db.run('UPDATE engine_sessions SET state = ?, updated_at = ? WHERE id = ?', exitState, nowIso(), key); } catch { /* db closing */ }
     }
     this.emitConversationAgentStatuses();
     this.emitActiveJobs();
@@ -1821,7 +1883,9 @@ export class TurnEngine {
     this.sessionTokens.delete(sessionKey);
     this.preApprovedWrites.delete(sessionKey);
     this.contextHashes.delete(sessionKey);
-    for (const k of [...this.thoughtBuffers.keys()]) if (k.startsWith(`${sessionKey}:`)) this.thoughtBuffers.delete(k);
+    this.replayBuffers.delete(sessionKey);
+    this.clearSessionThoughtBuffers(sessionKey);
+    for (const [id, hint] of this.permissionWriteHints) if (hint.sessionKey === sessionKey) this.permissionWriteHints.delete(id);
     if (this.closed) return;
     for (const a of this.store.listApprovals({ status: 'pending', limit: 300 })) {
       if (a.engineSessionKey !== sessionKey) continue;
@@ -2192,6 +2256,12 @@ export class TurnEngine {
           resolver({ approved: false, optionId: null });
         }
       }
+      const tlResolver = this.toolLoopApprovalResolvers.get(a.id);
+      if (tlResolver) {
+        this.toolLoopApprovalResolvers.delete(a.id);
+        tlResolver({ approved: false, optionId: null });
+      }
+      this.appActionTurnJobIds.delete(a.id);
       this.permissionWriteHints.delete(a.id);
       const upd = this.store.expireApproval(a.id, 'cancelled');
       if (upd) this.emitStream({ kind: 'approval_upsert', conversationId: upd.conversationId, projectId: upd.projectId || null, data: upd });
@@ -2352,19 +2422,32 @@ export class TurnEngine {
         await this.runtime.closeSession(String(row.id)).catch(() => undefined);
         this.store.db.run('UPDATE engine_sessions SET external_session_id = NULL, context_initialized = 0, state = ? WHERE id = ?', 'idle', row.id);
       }
+      this.recoveryRequiredSessions.delete(String(row?.id ?? ''));
       this.contextHashes.delete(String(row?.id ?? ''));
       this.addNoticeMessage(conv.id, 'A fresh engine session will start on your next message. Local chat history is preserved; previous engine context is not carried over.', { type: 'session_recovery', mode: 'new' });
+      this.emitConversationAgentStatuses();
+      this.pumpQueue();
       return { ok: true, mode: 'new', clearedExternalSession: true };
     }
     if (!row || !row.external_session_id) {
+      if (row) {
+        await this.runtime.closeSession(String(row.id)).catch(() => undefined);
+        this.store.setEngineSessionState(String(row.id), 'idle');
+        this.recoveryRequiredSessions.delete(String(row.id));
+      }
       this.addNoticeMessage(conv.id, 'No saved engine session ID to resume; next message will create one.', { type: 'session_recovery', mode: 'resume' });
+      this.emitConversationAgentStatuses();
+      this.pumpQueue();
       return { ok: true, mode: 'resume', clearedExternalSession: false };
     }
     await this.runtime.closeSession(String(row.id)).catch(() => undefined);
-    this.runtime.getSessionInfo(String(row.id)); // no-op
     // Force open via prompt-time resume by leaving external_session_id set and clearing live record.
+    this.store.setEngineSessionState(String(row.id), 'idle');
+    this.recoveryRequiredSessions.delete(String(row.id));
     this.contextHashes.delete(String(row.id));
     this.addNoticeMessage(conv.id, 'Session marked for resume on your next message. Local chat history is preserved.', { type: 'session_recovery', mode: 'resume' });
+    this.emitConversationAgentStatuses();
+    this.pumpQueue();
     return { ok: true, mode: 'resume', clearedExternalSession: false };
   }
 
@@ -2494,6 +2577,11 @@ export class TurnEngine {
     this.terminals.disposeAll();
     for (const revoke of this.sessionTokens.values()) revoke();
     this.sessionTokens.clear();
+    this.thoughtBuffers.clear();
+    this.replayBuffers.clear();
+    this.preApprovedWrites.clear();
+    this.permissionWriteHints.clear();
+    this.recoveryRequiredSessions.clear();
   }
 }
 
