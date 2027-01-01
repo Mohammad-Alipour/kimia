@@ -527,6 +527,7 @@ export async function streamOllamaChat(opts: {
   signal?: AbortSignal;
   timeoutMs?: number;
   streamTimeoutMs?: number;
+  maxTokens?: number;
 } & StreamCallbacks): Promise<StreamResult> {
   if (opts.signal?.aborted) {
     throw new AppError('TURN_CANCELLED', 'Ollama request cancelled');
@@ -546,7 +547,12 @@ export async function streamOllamaChat(opts: {
     res = await fetch(`${base}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: opts.model, messages: opts.messages, stream: true }),
+      body: JSON.stringify({
+      model: opts.model,
+      messages: opts.messages,
+      stream: true,
+      ...(opts.maxTokens && opts.maxTokens > 0 ? { options: { num_predict: Math.floor(opts.maxTokens) } } : {}),
+    }),
       signal: controller.signal,
     });
   } catch {

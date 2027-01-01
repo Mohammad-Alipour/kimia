@@ -274,6 +274,26 @@ describe('Real HTTP streaming API clients against loopback server', () => {
     });
     expect(out).toBe('Local Ollama');
     expect(r.text).toBe('Local Ollama');
+
+    const before = requests.length;
+    await streamOllamaChat({
+      baseUrl,
+      model: 'llama3.2:latest',
+      messages: [{ role: 'user', content: 'bounded output' }],
+      maxTokens: 64,
+      onText: () => {},
+    });
+    const boundedBody = JSON.parse(requests[requests.length - 1]!.body) as { options?: { num_predict?: number } };
+    expect(boundedBody.options?.num_predict).toBe(64);
+    expect(requests[before]!.path).toBe('/api/chat');
+    await streamOllamaChat({
+      baseUrl,
+      model: 'llama3.2:latest',
+      messages: [{ role: 'user', content: 'unbounded default' }],
+      onText: () => {},
+    });
+    const defaultBody = JSON.parse(requests[requests.length - 1]!.body) as { options?: unknown };
+    expect(defaultBody.options).toBeUndefined();
   });
 });
 
