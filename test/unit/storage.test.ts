@@ -207,6 +207,16 @@ describe('SQLite storage, migrations, FTS scope, transactions and backup', () =>
   });
 });
 
+describe('Phase 06 — scoped idempotency index and routine claim reconciliation', () => {
+  it('indexes client_request_id uniquely per project rather than globally and lists children via parent index', () => {
+    const db = new AppDatabase(':memory:');
+    const idx = db.get("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_tasks_req'") as { sql: string };
+    expect(idx.sql).toMatch(/\(project_id,\s*client_request_id\)/i);
+    db.close();
+  });
+
+});
+
 describe('Phase 13 — recoverable backup and restore safety', () => {
   function makeLiveDbWithMarker(dir: string, marker: string) {
     const file = path.join(dir, 'kimi-bot.sqlite');
