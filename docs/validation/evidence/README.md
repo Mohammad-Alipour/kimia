@@ -2,6 +2,10 @@
 
 All PNG files in this directory are real captures from the Electron app (`page.screenshot` for renderer surfaces and `webContents`/CDP page capture for sandboxed browser pages) on this Apple Silicon Mac (Apple M4 Pro, macOS 27.2.1). They use disposable temporary workspaces and disposable test bots — no real user repositories or credentials appear in them. They are **not** screenshots of the HTML design reference.
 
+## What's new after an upgrade
+
+The [dark dialog](whats-new-dark.png) and [light dialog](whats-new-light.png) were captured in Electron 45.8.2 on macOS 26.6 arm64 with a disposable profile. The normal window was 1440×900 and the minimum window was 1024×720.
+
 ## Redesigned messenger UI with fixture ACP engine (`scripts/run-e2e.mjs`, 23 PASS)
 
 | File | What it shows |

@@ -1,3 +1,11 @@
+# Implementation Status — Post-update release notes
+
+**2027-01-01 · `feat/whats-new-dialog` · based on Kimia 0.6.0**
+
+- A native HTML dialog presents the installed version's highlights and full changelog offline. Settings → Updates also offers a separate preview for verified incoming releases. The existing SQLite settings store tracks the last version and pending dismissal. Version-scoped IPC prevents a stale dismissal from clearing a newer notice.
+- On macOS 26.6 arm64, Node 26.15.1, npm 11.21.3 and Electron 45.8.2, `npm run build`, `npm run lint`, `npm run typecheck` and `npm test -- --reporter=dot --maxWorkers=3` passed (204 tests in 33 files). The first upgrade test caught a reversed SemVer comparison. After correction, the complete suite passed with local fixture sockets enabled.
+- The release-notes scenario from `scripts/run-e2e.mjs` passed in Electron with an isolated database seeded with an older version. Verified fresh launch, upgrade, stale dismissal, full notes, Escape, restart and reopening from Settings. Captured [dark](docs/validation/evidence/whats-new-dark.png) and [light](docs/validation/evidence/whats-new-light.png) at normal and minimum sizes. Updated the [release guide](docs/guides/release-update.md).
+- The full `scripts/run-e2e.mjs` suite passed with 52 checks and zero failures. The test runner redirected generated evidence and results to a temporary directory. A first manual or Homebrew launch without a stored version establishes the baseline. The guided installer can also supply a matching success result. Validation used a fixture ACP process and a simulated version change. A packaged upgrade and live provider calls were outside this UI check.
 # Implementation Status — Phase 07: Reduce SQLite and IPC amplification during streaming
 
 **2027-01-01 · `fix/stream-persistence` · based on fresh `origin/main` `8fbd9d88e53d426af72a43b19bf80497c27387ac` (v0.7.0, merge commit of Phase 03 PR #27; prerequisite 03 satisfied)** · Branch `fix/stream-persistence` with one PR against `main`, opened for review (NOT merged by implementer).

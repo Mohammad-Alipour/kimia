@@ -44,6 +44,7 @@ export const IPC_CONTRACT = {
   updatesSnooze: { req: z.object({}).optional() },
   updatesCopyHomebrewCommand: { req: z.object({}).optional() },
   updatesDismissNotice: { req: z.object({}).optional() },
+  updatesDismissWhatsNew: { req: z.object({ version: id }).strict() },
 
   // Native macOS speech-to-text (dictation & voice mode)
   trayStatus: { req: z.object({}).optional() },

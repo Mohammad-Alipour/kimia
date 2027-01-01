@@ -15,6 +15,47 @@ import {
 import { validateReleaseTag } from '../../scripts/verify-release-tag.mjs';
 import { buildReleaseNotes } from '../../scripts/build-release-notes.mjs';
 import { renderCask } from '../../scripts/update-homebrew-cask.mjs';
+import { recordRelease, trackRelease } from '../../apps/desktop/src/main/whats-new.js';
+
+describe('Post-update release notes', () => {
+  function fixture() {
+    const values = new Map<string, unknown>();
+    return {
+      getKv: <T>(key: string, fallback: T) => (values.get(key) ?? fallback) as T,
+      setKv: (key: string, value: unknown) => { values.set(key, value); },
+    };
+  }
+
+  it('shows only upgrades, retaining a pending release until dismissal', () => {
+    const store = fixture();
+    expect(trackRelease(store, '0.5.0', null)).toBe(false);
+    expect(trackRelease(store, '0.6.0-beta.1', null)).toBe(true);
+    expect(trackRelease(store, '0.6.0-beta.1', null)).toBe(true);
+    recordRelease(store, '0.6.0-beta.1', false);
+    expect(trackRelease(store, '0.6.0-beta.1', null)).toBe(false);
+    expect(trackRelease(store, '0.6.0', null)).toBe(true);
+    expect(trackRelease(store, '0.5.0', null)).toBe(false);
+  });
+
+  it('accepts a matching guided install on a legacy profile and ignores a late duplicate', () => {
+    const store = fixture();
+    const result = { version: '0.6.0', status: 'success', code: 'INSTALLED' } as const;
+    expect(trackRelease(store, '0.6.0', result)).toBe(true);
+    recordRelease(store, '0.6.0', false);
+    expect(trackRelease(store, '0.6.0', result)).toBe(false);
+    expect(trackRelease(fixture(), '0.5.0', result)).toBe(false);
+  });
+
+  it('suppresses failed installs and requires a version-only dismissal payload', () => {
+    const store = fixture();
+    trackRelease(store, '0.5.0', null);
+    expect(trackRelease(store, '0.6.0', { version: '0.6.0', status: 'rollback_blocked', code: 'SCHEMA_NEWER' })).toBe(false);
+    const request = IPC_CONTRACT.updatesDismissWhatsNew.req;
+    expect(request.safeParse({ version: '0.6.0' }).success).toBe(true);
+    expect(request.safeParse({}).success).toBe(false);
+    expect(request.safeParse({ version: '0.6.0', pending: true }).success).toBe(false);
+  });
+});
 
 describe('Kimia rebrand, App Icon and Auto Update pure policy', () => {
   it('Homebrew Cask template emits brew style-clean stanza order and aligned sha256 block', () => {

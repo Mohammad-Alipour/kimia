@@ -320,7 +320,9 @@ try {
   await h.page.click('[data-testid="updates-check-btn"]');
   await h.page.waitForSelector('[data-testid="updates-download-btn"]', { timeout: 15000 });
   let st = await h.invoke('updatesGetState');
-  const notes = await h.page.locator('[data-testid="updates-release-notes"]').innerText();
+  await h.page.click('[data-testid="updates-release-notes"]');
+  const notes = await h.page.locator('[data-testid="release-notes-dialog"]').innerText();
+  await h.page.keyboard.press('Escape');
   const metaText = await h.page.locator('[data-testid="update-metadata-line"]').innerText();
   record('Detect new version from signed manifest: shows version, date, size and plain-text release notes (script stripped)', st.status === 'available' && st.latestVersion === '0.3.1' && st.downloadSizeBytes === zip031.length && !!st.releaseDate && !notes.includes('<b>') && !notes.includes('<script>') && metaText.includes('MB'), `version=${st.latestVersion}, size=${st.downloadSizeBytes}, meta="${metaText}"`, { feedKind: 'loopback GitHub API simulator + real Ed25519 prod signature + real artifact metadata' });
 

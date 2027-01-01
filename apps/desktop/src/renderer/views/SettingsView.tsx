@@ -13,6 +13,7 @@ import { UniversalProvidersPanel } from '../components/ProvidersHub.js';
 import { InsightsView } from './InsightsView.js';
 import type { Agent, AppIconMode } from '../types.js';
 import { AppSelect } from '../components/app-select.js';
+import { ReleaseNotesButton } from '../components/ReleaseNotesDialog.js';
 
 type PatchFn = (patch: Record<string, unknown>) => Promise<void>;
 
@@ -474,9 +475,12 @@ function UpdatesCard(): React.ReactElement {
           <Badge tone={update?.canGuidedInstall ? 'ok' : 'warn'} data-testid="updates-mode-badge">{installModeLabel}</Badge>
         </div>
       </div>
-      <div className="small muted mt-8" dir="auto">
-        {t('currentVersionLabel')}: <strong className="mono" data-testid="updates-current-version">{update?.currentVersion ?? appState?.version ?? '—'}</strong>
-        {' · '}{t('lastCheckedLabel')}: {update?.lastCheckedAt ? fmtDateTime(update.lastCheckedAt) : t('notCheckedYet')}
+      <div className="row space-between small muted mt-8">
+        <div>
+          {t('currentVersionLabel')}: <strong className="mono" data-testid="updates-current-version">{update?.currentVersion ?? appState?.version ?? '—'}</strong>
+          {' · '}{t('lastCheckedLabel')}: {update?.lastCheckedAt ? fmtDateTime(update.lastCheckedAt) : t('notCheckedYet')}
+        </div>
+        <ReleaseNotesButton />
       </div>
 
       <label className="check-row mt-12">
@@ -518,11 +522,8 @@ function UpdatesCard(): React.ReactElement {
             <div className="small muted mt-4 mono" dir="ltr" data-testid="updates-percent">{progress ?? 0}% · {fmtBytes(update?.transferredBytes)} / {fmtBytes(update?.totalBytes ?? update?.downloadSizeBytes)}</div>
           </div>
         )}
-        {update?.releaseNotes && (status === 'available' || status === 'downloading' || status === 'preparing' || status === 'downloaded') && (
-          <>
-            <div className="small muted mt-8" style={{ fontWeight: 600 }}>{t('releaseNotesLabel')}</div>
-            <div className="pre-box small mt-4" style={{ whiteSpace: 'pre-wrap', maxHeight: 180, overflowY: 'auto' }} dir="ltr" data-testid="updates-release-notes">{update.releaseNotes}</div>
-          </>
+        {update?.releaseNotes && update.latestVersion && (status === 'available' || status === 'downloading' || status === 'preparing' || status === 'downloaded') && (
+          <ReleaseNotesButton version={update.latestVersion} notes={update.releaseNotes} />
         )}
         {feedback && <p className="small mt-8" data-testid="updates-install-feedback" dir="auto">{feedback}</p>}
       </div>

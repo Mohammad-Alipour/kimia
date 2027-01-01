@@ -31,6 +31,7 @@ import {
 import { sha256HexOfFile, verifyAndParseReleaseManifest, type Orchestrator } from '@kimi-bot/core';
 import { extractZipSafely, validateMacAppBundle } from './update-zip.js';
 import { finalizeHealthyInstallIfPending, readAndConsumeInstallResult, writeInstallHelperScript } from './update-installer.js';
+import { recordRelease, trackRelease } from './whats-new.js';
 
 export interface InstallResponse {
   ok: boolean;
@@ -319,6 +320,7 @@ export class AppUpdateManager {
       isHomebrewInstall: isHomebrew,
       snoozedVersion: typeof snoozed === 'string' ? snoozed : null,
       postInstallNotice: null,
+      showWhatsNew: false,
     };
 
     if (isHomebrew) {
@@ -330,6 +332,7 @@ export class AppUpdateManager {
     // Surface one-time result from guided helper after restart/rollback.
     try {
       const prev = readAndConsumeInstallResult(this.userDataDir);
+      this.state.showWhatsNew = trackRelease(this.deps.orch.store, this.deps.currentVersion, prev);
       if (prev) {
         this.state.postInstallNotice = prev.status === 'success'
           ? `Updated to Kimia ${prev.version} successfully.`
@@ -758,6 +761,15 @@ export class AppUpdateManager {
     return this.getState();
   }
 
+  dismissWhatsNew(version: string): UpdateState {
+    if (version === this.state.currentVersion && this.state.showWhatsNew) {
+      recordRelease(this.deps.orch.store, version, false);
+      this.state.showWhatsNew = false;
+      this.push();
+    }
+    return this.getState();
+  }
+
   clearPostInstallNotice(): UpdateState {
     this.state.postInstallNotice = null;
     this.push();
@@ -773,6 +785,10 @@ export class AppUpdateManager {
       currentVersion: this.deps.currentVersion,
     });
     if (!res.completed) return false;
+    try {
+      recordRelease(this.deps.orch.store, this.deps.currentVersion, true);
+      this.state.showWhatsNew = true;
+    } catch { /* Never block the health handshake on presentation state. */ }
     const msg = `Updated to Kimia ${this.deps.currentVersion} successfully.`;
     this.state.postInstallNotice = msg;
     this.state.statusMessage = msg;
