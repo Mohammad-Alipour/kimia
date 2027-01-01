@@ -22,14 +22,27 @@ interface HelperEvent {
   locale?: string;
 }
 
+interface VoiceSessionCtx {
+  proc: ChildProcess;
+  rl: readline.Interface | null;
+  phase: VoiceSnapshot['phase'];
+  sessionText: string;
+  level: number;
+  settled: boolean;
+  cancelRequested: boolean;
+  stopRequested: boolean;
+  stderrTail: string;
+  startingTimer: NodeJS.Timeout | null;
+  stopKillTimer: NodeJS.Timeout | null;
+}
+
 export class VoiceDictationManager {
   private child: ChildProcess | null = null;
+  private session: VoiceSessionCtx | null = null;
   private sessionText = '';
   private mode: VoiceMode = 'dictate';
   private level = 0;
   private phase: VoiceSnapshot['phase'] = 'idle';
-  private startingTimer: NodeJS.Timeout | null = null;
-  private stopKillTimer: NodeJS.Timeout | null = null;
   private disposed = false;
 
   constructor(private readonly opts: VoiceManagerOptions) {}
@@ -92,12 +105,87 @@ export class VoiceDictationManager {
   }
 
   private emitSnap(extra: Partial<VoiceSnapshot> = {}): void {
+    if (this.disposed) return;
     this.opts.emit(this.snapshot(extra));
   }
 
-  private clearTimers(): void {
-    if (this.startingTimer) { clearTimeout(this.startingTimer); this.startingTimer = null; }
-    if (this.stopKillTimer) { clearTimeout(this.stopKillTimer); this.stopKillTimer = null; }
+  private clearSessionTimers(s: VoiceSessionCtx): void {
+    if (s.startingTimer) { clearTimeout(s.startingTimer); s.startingTimer = null; }
+    if (s.stopKillTimer) { clearTimeout(s.stopKillTimer); s.stopKillTimer = null; }
+  }
+
+  private isCurrent(s: VoiceSessionCtx): boolean {
+    return !this.disposed && this.session === s && !s.settled;
+  }
+
+  private killProc(proc: ChildProcess): void {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      try { proc.kill('SIGKILL'); } catch { /* already gone */ }
+    }
+  }
+
+  private schedulePostSettleKill(s: VoiceSessionCtx, delayMs: number): void {
+    const t = setTimeout(() => {
+      if (s.proc.exitCode === null) this.killProc(s.proc);
+    }, delayMs);
+    t.unref?.();
+  }
+
+  private settleSession(s: VoiceSessionCtx, kind: 'done' | 'cancelled' | 'error', opts?: { text?: string; error?: string }): void {
+    if (s.settled) return;
+    s.settled = true;
+    this.clearSessionTimers(s);
+    try { s.rl?.close(); } catch { /* already closed */ }
+    const isCurrent = this.session === s;
+    if (isCurrent) {
+      this.session = null;
+      if (this.child === s.proc) this.child = null;
+    }
+    if (!isCurrent || this.disposed) {
+      this.killProc(s.proc);
+      return;
+    }
+
+    if (kind === 'done') {
+      s.phase = 'idle';
+      s.sessionText = opts?.text ?? s.sessionText;
+      s.level = 0;
+      this.phase = 'idle';
+      this.sessionText = s.sessionText;
+      this.level = 0;
+      this.emitSnap({ phase: 'idle', cancelled: false, error: null, sessionText: s.sessionText });
+      this.schedulePostSettleKill(s, 2500);
+    } else if (kind === 'cancelled') {
+      s.phase = 'idle';
+      s.sessionText = '';
+      s.level = 0;
+      this.phase = 'idle';
+      this.sessionText = '';
+      this.level = 0;
+      this.emitSnap({ phase: 'idle', cancelled: true, error: null, sessionText: '' });
+      this.schedulePostSettleKill(s, 1500);
+    } else {
+      s.phase = 'error';
+      s.level = 0;
+      this.phase = 'error';
+      this.level = 0;
+      this.emitSnap({ phase: 'error', error: opts?.error ?? 'Speech recognition failed' });
+      this.schedulePostSettleKill(s, 1500);
+    }
+  }
+
+  private supersedeSession(s: VoiceSessionCtx): void {
+    if (!s.settled) {
+      s.settled = true;
+      this.clearSessionTimers(s);
+      try { s.rl?.close(); } catch { /* ignore */ }
+    }
+    if (this.session === s) {
+      this.session = null;
+      if (this.child === s.proc) this.child = null;
+    }
+    try { s.proc.stdin?.end(); } catch { /* ignore */ }
+    this.killProc(s.proc);
   }
 
   async start(mode: VoiceMode, locale = 'en-US'): Promise<VoiceSnapshot> {
@@ -105,93 +193,115 @@ export class VoiceDictationManager {
     if (!this.helperExists()) {
       throw new Error('Speech recognition helper (kb-speech) is not built yet. Run npm run cu:build.');
     }
-    if (this.child) await this.cancel();
+    // Synchronous supersession: never leave an async cancel window that can overlap another start.
+    if (this.session) this.supersedeSession(this.session);
+    else if (this.child) {
+      this.killProc(this.child);
+      this.child = null;
+    }
+
     this.mode = mode;
     this.sessionText = '';
     this.level = 0;
     this.phase = 'starting';
     this.emitSnap();
 
-    const proc = spawn(this.opts.helperPath, ['dictate', '--locale', locale, '--continuous', mode === 'voice' ? '1' : '0'], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    let proc: ChildProcess;
+    try {
+      proc = spawn(this.opts.helperPath, ['dictate', '--locale', locale, '--continuous', mode === 'voice' ? '1' : '0'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      this.phase = 'error';
+      const msg = `Failed to launch speech helper: ${(err as Error).message}`;
+      this.emitSnap({ phase: 'error', error: msg });
+      throw new Error(msg);
+    }
+
+    const s: VoiceSessionCtx = {
+      proc,
+      rl: null,
+      phase: 'starting',
+      sessionText: '',
+      level: 0,
+      settled: false,
+      cancelRequested: false,
+      stopRequested: false,
+      stderrTail: '',
+      startingTimer: null,
+      stopKillTimer: null,
+    };
+    this.session = s;
     this.child = proc;
-    let terminalEmitted = false;
-    let stderrTail = '';
+    proc.stdin?.on('error', () => undefined);
 
     const rl = readline.createInterface({ input: proc.stdout! });
+    s.rl = rl;
     rl.on('line', (line) => {
-      if (this.child !== proc || !line.trim()) return;
+      if (!this.isCurrent(s) || !line.trim()) return;
       let ev: HelperEvent;
       try { ev = JSON.parse(line) as HelperEvent; } catch { return; }
       if (ev.event === 'ready') {
-        if (this.startingTimer) { clearTimeout(this.startingTimer); this.startingTimer = null; }
+        if (s.startingTimer) { clearTimeout(s.startingTimer); s.startingTimer = null; }
+        s.phase = 'listening';
         this.phase = 'listening';
         this.emitSnap();
       } else if (ev.event === 'partial') {
-        this.sessionText = String(ev.text ?? '');
-        if (this.phase !== 'stopping') this.phase = 'listening';
+        s.sessionText = String(ev.text ?? '');
+        this.sessionText = s.sessionText;
+        if (s.phase !== 'stopping') {
+          s.phase = 'listening';
+          this.phase = 'listening';
+        }
         this.emitSnap({ level: this.level });
       } else if (ev.event === 'level') {
-        this.level = Math.max(0, Math.min(1, Number(ev.level ?? 0)));
+        s.level = Math.max(0, Math.min(1, Number(ev.level ?? 0)));
+        this.level = s.level;
         this.emitSnap({ level: this.level });
       } else if (ev.event === 'stopping') {
+        s.phase = 'stopping';
         this.phase = 'stopping';
         this.emitSnap();
       } else if (ev.event === 'done') {
-        terminalEmitted = true;
-        this.clearTimers();
-        this.phase = 'idle';
-        this.sessionText = String(ev.text ?? this.sessionText);
-        this.child = null;
-        rl.close();
-        this.emitSnap({ phase: 'idle', cancelled: false, sessionText: this.sessionText });
+        this.settleSession(s, 'done', { text: String(ev.text ?? s.sessionText) });
       } else if (ev.event === 'cancelled') {
-        terminalEmitted = true;
-        this.clearTimers();
-        this.phase = 'idle';
-        this.sessionText = '';
-        this.child = null;
-        rl.close();
-        this.emitSnap({ phase: 'idle', cancelled: true, sessionText: '' });
+        this.settleSession(s, 'cancelled');
       } else if (ev.event === 'error') {
-        terminalEmitted = true;
-        this.clearTimers();
-        this.phase = 'error';
-        this.child = null;
-        rl.close();
-        this.emitSnap({ phase: 'error', error: String(ev.message ?? 'Speech recognition failed') });
+        this.settleSession(s, 'error', { error: String(ev.message ?? 'Speech recognition failed') });
       }
     });
 
-    proc.stderr.on('data', (d) => { stderrTail = (stderrTail + d.toString('utf8')).slice(-600); });
+    proc.stderr?.on('data', (d) => { s.stderrTail = (s.stderrTail + d.toString('utf8')).slice(-600); });
 
     proc.on('error', (err) => {
-      if (terminalEmitted) return;
-      terminalEmitted = true;
-      this.clearTimers();
-      this.child = null;
-      this.phase = 'error';
-      this.emitSnap({ phase: 'error', error: `Failed to run speech helper: ${err.message}` });
+      if (!this.isCurrent(s)) return;
+      this.settleSession(s, 'error', { error: `Failed to run speech helper: ${err.message}` });
     });
 
     proc.on('close', (code) => {
-      if (this.startingTimer) { clearTimeout(this.startingTimer); this.startingTimer = null; }
-      if (this.stopKillTimer) { clearTimeout(this.stopKillTimer); this.stopKillTimer = null; }
-      if (this.child === proc) this.child = null;
-      if (terminalEmitted) return;
-      terminalEmitted = true;
-      // Process exited without a terminal event (e.g. killed, crash or unexpected EOF)
-      if (this.phase === 'idle' && code === 0) return;
-      const msg = stderrTail.trim() || `Speech helper exited unexpectedly (code ${code ?? 'signal'})`;
-      this.phase = 'error';
-      this.emitSnap({ phase: 'error', error: msg });
+      this.clearSessionTimers(s);
+      if (s.settled || this.disposed || this.session !== s) {
+        if (this.session === s) this.session = null;
+        if (this.child === s.proc) this.child = null;
+        return;
+      }
+      if (s.cancelRequested) {
+        this.settleSession(s, 'cancelled');
+        return;
+      }
+      if (s.stopRequested || (s.phase === 'idle' && code === 0)) {
+        this.settleSession(s, 'done', { text: s.sessionText });
+        return;
+      }
+      const msg = s.stderrTail.trim() || `Speech helper exited unexpectedly (code ${code ?? 'signal'})`;
+      this.settleSession(s, 'error', { error: msg });
     });
 
-    this.startingTimer = setTimeout(() => {
-      if (this.child === proc && this.phase === 'starting') {
-        this.cancel().catch(() => undefined);
-        this.emitSnap({ phase: 'error', error: 'Timed out waiting for microphone and speech permission approval.' });
+    s.startingTimer = setTimeout(() => {
+      s.startingTimer = null;
+      if (this.isCurrent(s) && s.phase === 'starting') {
+        this.settleSession(s, 'error', { error: 'Timed out waiting for microphone and speech permission approval.' });
+        this.killProc(s.proc);
       }
     }, 90_000);
 
@@ -199,37 +309,84 @@ export class VoiceDictationManager {
   }
 
   async stop(): Promise<void> {
-    if (!this.child || this.child.exitCode !== null) return;
-    if (this.phase === 'listening') { this.phase = 'stopping'; this.emitSnap(); }
-    try { this.child.stdin?.write(JSON.stringify({ cmd: 'stop' }) + '\n'); } catch { /* ignore */ }
-    this.stopKillTimer = setTimeout(() => {
-      if (this.child && this.child.exitCode === null) this.child.kill('SIGKILL');
+    const s = this.session;
+    if (!s || s.settled || !this.child || this.child.exitCode !== null) return;
+    s.stopRequested = true;
+    if (s.phase === 'listening') {
+      s.phase = 'stopping';
+      this.phase = 'stopping';
+      this.emitSnap();
+    }
+    try { s.proc.stdin?.write(JSON.stringify({ cmd: 'stop' }) + '\n'); } catch { /* ignore */ }
+    if (s.stopKillTimer) clearTimeout(s.stopKillTimer);
+    s.stopKillTimer = setTimeout(() => {
+      s.stopKillTimer = null;
+      // Only ever SIGKILL the session's own captured process, never a newer this.child.
+      if (s.proc.exitCode === null) this.killProc(s.proc);
     }, 6000);
   }
 
   async cancel(): Promise<void> {
-    const proc = this.child;
-    if (!proc || proc.exitCode !== null) {
-      if (this.phase !== 'idle') { this.phase = 'idle'; this.sessionText = ''; this.emitSnap({ cancelled: true }); }
+    const s = this.session;
+    if (!s || s.settled) {
+      if (this.phase !== 'idle') {
+        this.phase = 'idle';
+        this.sessionText = '';
+        this.level = 0;
+        this.emitSnap({ phase: 'idle', cancelled: true, error: null, sessionText: '' });
+      }
       return;
     }
-    try { proc.stdin?.write(JSON.stringify({ cmd: 'cancel' }) + '\n'); } catch { /* ignore */ }
+    s.cancelRequested = true;
+    if (s.startingTimer) { clearTimeout(s.startingTimer); s.startingTimer = null; }
+    if (s.stopKillTimer) { clearTimeout(s.stopKillTimer); s.stopKillTimer = null; }
+    try { s.proc.stdin?.write(JSON.stringify({ cmd: 'cancel' }) + '\n'); } catch { /* ignore */ }
+
+    // Local timer/listener pair owned only by this cancel call: never cancelled by unrelated session cleanup.
     await new Promise<void>((resolve) => {
-      const t = setTimeout(() => {
-        if (proc.exitCode === null) proc.kill('SIGKILL');
+      let done = false;
+      const onClose = () => finish();
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        s.proc.removeListener('close', onClose);
         resolve();
+      };
+      const timer = setTimeout(() => {
+        if (s.proc.exitCode === null) this.killProc(s.proc);
+        finish();
       }, 2000);
-      proc.once('close', () => { clearTimeout(t); resolve(); });
+      s.proc.once('close', onClose);
+      if (s.proc.exitCode !== null) finish();
     });
+
+    if (!s.settled) {
+      // Helper ignored cancel or exited without a cancelled line: settle cancelled once, never overwrite with crash error.
+      this.settleSession(s, 'cancelled');
+      if (s.proc.exitCode === null) this.killProc(s.proc);
+    }
   }
 
   dispose(): void {
     this.disposed = true;
-    this.clearTimers();
-    if (this.child && this.child.exitCode === null) {
-      try { this.child.stdin?.end(); } catch { /* ignore */ }
-      this.child.kill('SIGKILL');
-      this.child = null;
+    const s = this.session;
+    this.session = null;
+    const legacyChild = this.child;
+    this.child = null;
+    if (s) {
+      s.settled = true;
+      this.clearSessionTimers(s);
+      try { s.rl?.close(); } catch { /* ignore */ }
+      try { s.proc.stdin?.end(); } catch { /* ignore */ }
+      this.killProc(s.proc);
     }
+    if (legacyChild && legacyChild.exitCode === null) {
+      try { legacyChild.stdin?.end(); } catch { /* ignore */ }
+      this.killProc(legacyChild);
+    }
+    this.phase = 'idle';
+    this.sessionText = '';
+    this.level = 0;
   }
 }
