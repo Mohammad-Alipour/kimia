@@ -151,25 +151,7 @@
 
 ---
 
-- **Re-verification on fresh   (after owner merged PR #24 v0.7.0 while this slice ran):** slice was rebased cleanly in an isolated git worktree onto  (which added E2E step 52; step 52's  screenshots are also redirected by this PR into isolated output). On this rebased commit: 
-> kimi-bot@0.7.0 lint
-> eslint packages apps scripts PASS, 
-> kimi-bot@0.7.0 typecheck
-> tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit PASS, 
-> kimi-bot@0.7.0 build
-> node scripts/build.mjs PASS, 
-> kimi-bot@0.7.0 secret:scan
-> node scripts/secret-scan.mjs
-
-Secret scan PASS (366 files checked, 0 credential patterns found) PASS (366 files, 0 hits),  4/4 PASS,  PASS (exit 0;  62.7,  69, session labels 1/3/5 verified), scenario subset  PASS=6 FAIL=0 SKIPPED=46 (exit 0, step 52 screenshot isolation confirmed), full 
-> kimi-bot@0.7.0 test:e2e
-> npm run build && node scripts/run-e2e.mjs
-
-
-> kimi-bot@0.7.0 build
-> node scripts/build.mjs **PASS=52 FAIL=0** (exit 0, zero tracked file modifications). 
-> kimi-bot@0.7.0 test
-> vitest run --maxWorkers=3 on  reported the same pre-existing  app-server stall flake ( on v0.7.0, failing 1/215 under parallel load); targeted  +  +  passed **33/33**.
+- **Re-verification on fresh `origin/main` `a3c1d825aa9a9234315d67a85e4994f04a93b8c8` (after owner merged PR #24 v0.7.0 while this slice ran):** slice was rebased cleanly in an isolated git worktree onto `a3c1d82` (which added E2E step 52; step 52's `docs/validation/v0.7-universal-plugins` screenshots are also redirected by this PR into isolated output). On this rebased state: `npm run lint` PASS, `npm run typecheck` PASS, `npm run build` PASS, `npm run secret:scan` PASS (366 files, 0 hits), `fixture-evidence.test.ts` 4/4 PASS, `node scripts/perf-baseline.mjs` PASS (exit 0; `p50Ms` 62.7, `p95Ms` 69, session labels 1/3/5 verified), scenario subset `node scripts/run-e2e.mjs --scenario=11 --scenario=52` PASS=6 FAIL=0 SKIPPED=46 (exit 0, step 52 screenshot isolation confirmed), full `KIMI_BOT_NO_LIVE_PROVIDER=1 npm run test:e2e` **PASS=52 FAIL=0** (exit 0, zero tracked file modifications). `npm test -- --maxWorkers=3` on `a3c1d82` reported the same pre-existing `ai-insights` app-server stall flake (`timeoutMs: 1500` on v0.7.0, failing 1/215 under parallel load); targeted `ai-insights.test.ts` + `universal-plugins.test.ts` + `fixture-evidence.test.ts` passed **33/33**.
 
 ---
 
