@@ -261,6 +261,8 @@ async function dispatch(
     }
     case 'messagesGet':
       return orch.messagesGet(p as never);
+    case 'conversationPreviewsList':
+      return orch.conversationPreviewsList(p as never);
     case 'activitiesGet':
       return orch.activitiesGet(p as never);
     case 'conversationSend':

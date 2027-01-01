@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { AppDatabase, RepositoryStore, MIGRATIONS } from '@kimi-bot/storage';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppDatabase, RepositoryStore, MIGRATIONS, CONVERSATION_PREVIEWS_SQL } from '@kimi-bot/storage';
 import { AppSettingsSchema, ProjectPolicySchema, ToolSettingsSchema, AgentScopeSchema } from '@kimi-bot/protocol';
 import { createBackupFile, dryRunRestore } from '@kimi-bot/core';
 
@@ -203,5 +203,132 @@ describe('SQLite storage, migrations, FTS scope, transactions and backup', () =>
     expect(res.tasks.length).toBe(1);
     expect(store.getTask(t.id)!.status).toBe('INTERRUPTED');
     db.close();
+  });
+});
+
+describe('Phase 08 — batched membership, project repos and bounded previews', () => {
+  function seedMembersStore(projectAgents: number, convCount: number, membersPerConv: number) {
+    const db = new AppDatabase(':memory:');
+    const store = new RepositoryStore(db);
+    const p = store.createProject({ name: 'PerfP', policy: ProjectPolicySchema.parse({}) });
+    const agents = [];
+    for (let i = 0; i < projectAgents; i++) {
+      agents.push(store.createAgent({
+        projectId: p.id, name: `Agent${i}`, role: 'general', avatarSeed: 'x', instructions: '', modelPref: null, thinkingPref: null, modePref: null,
+        scope: { repoIds: [], allowDelegation: false, allowBrowser: false, allowTerminal: false, allowComputerUse: false, allowMemoryWrite: true, maxDelegationDepth: 2, maxFanOut: 4 },
+        toolSettings: { allowedMcpServerIds: [], enabledSkillIds: [], fsViaClient: false, terminalViaClient: false },
+      }));
+    }
+    for (let c = 0; c < convCount; c++) {
+      const ids = agents.slice(0, membersPerConv).map((a) => a.id);
+      store.createConversation({ projectId: p.id, kind: 'group', title: `Chat ${c}`, agentIds: ids });
+    }
+    return { db, store, pid: p.id, agents };
+  }
+
+  function countSql(fn: () => unknown): number {
+    const allSpy = vi.spyOn(AppDatabase.prototype, 'all');
+    const getSpy = vi.spyOn(AppDatabase.prototype, 'get');
+    const runSpy = vi.spyOn(AppDatabase.prototype, 'run');
+    try {
+      fn();
+      return allSpy.mock.calls.length + getSpy.mock.calls.length + runSpy.mock.calls.length;
+    } finally {
+      allSpy.mockRestore(); getSpy.mockRestore(); runSpy.mockRestore();
+    }
+  }
+
+  it('listConversations issues bounded membership SQL independent of conversation count and preserves member order', () => {
+    const small = seedMembersStore(10, 100, 10);
+    const large = seedMembersStore(100, 500, 10);
+    const s1 = countSql(() => small.store.listConversations(small.pid));
+    const s2 = countSql(() => large.store.listConversations(large.pid));
+
+    const orderedIds = [large.agents[5].id, large.agents[1].id, large.agents[9].id];
+    const custom = large.store.createConversation({ projectId: large.pid, kind: 'group', title: 'OrderCheck', agentIds: orderedIds });
+    const found = large.store.listConversations(large.pid).find((c) => c.id === custom.id)!;
+    expect(found.agentIds).toEqual(orderedIds);
+    small.db.close();
+    large.db.close();
+
+    console.log(`[P08 metric] listConversations SQL statements small(100 convs)=${s1} large(500 convs)=${s2}`);
+    expect(s2).toBeLessThanOrEqual(s1 + 2);
+  });
+
+  it('listProjects batches repository loading instead of N+1 repo queries per project', () => {
+    const db = new AppDatabase(':memory:');
+    const store = new RepositoryStore(db);
+    for (let i = 0; i < 50; i++) {
+      const p = store.createProject({ name: `P${i}`, policy: ProjectPolicySchema.parse({}) });
+      store.addRepo({ projectId: p.id, canonicalPath: `/tmp/repo-a-${i}`, remoteUrl: null, defaultRef: 'main', branch: 'main', isGit: true });
+      store.addRepo({ projectId: p.id, canonicalPath: `/tmp/repo-b-${i}`, remoteUrl: null, defaultRef: 'main', branch: 'main', isGit: true });
+    }
+    let projects: ReturnType<RepositoryStore['listProjects']> = [];
+    const statements = countSql(() => { projects = store.listProjects(false); });
+    expect(projects).toHaveLength(50);
+    expect(projects.every((p) => p.repos.length === 2)).toBe(true);
+    db.close();
+    console.log(`[P08 metric] listProjects SQL statements for 50 projects=${statements}`);
+    expect(statements).toBeLessThanOrEqual(2);
+  });
+
+  it('bounded conversation preview query returns last non-notice fields only and excludes notice-only, archived and other projects', async () => {
+    const { store, pid } = (() => {
+      const db = new AppDatabase(':memory:');
+      const store = new RepositoryStore(db);
+      const p = store.createProject({ name: 'PPrev', policy: ProjectPolicySchema.parse({}) });
+      return { store, pid: p.id };
+    })();
+    const a = store.createAgent({
+      projectId: pid, name: 'A', role: 'general', avatarSeed: 'x', instructions: '', modelPref: null, thinkingPref: null, modePref: null,
+      scope: { repoIds: [], allowDelegation: false, allowBrowser: false, allowTerminal: false, allowComputerUse: false, allowMemoryWrite: true, maxDelegationDepth: 2, maxFanOut: 4 },
+      toolSettings: { allowedMcpServerIds: [], enabledSkillIds: [], fsViaClient: false, terminalViaClient: false },
+    });
+    const c1 = store.createConversation({ projectId: pid, kind: 'direct', title: 'Chat1', agentIds: [a.id] });
+    const mkMsg = (cid: string, content: string, kind: 'text' | 'notice' | 'task_receipt' | 'handoff' = 'text') => store.insertMessage({
+      conversationId: cid, senderType: kind === 'notice' ? 'system' : 'user', senderId: 'u1', agentName: null,
+      content, kind, threadId: null, turnId: null, externalMessageId: null, clientRequestId: null, metadata: null,
+    });
+    mkMsg(c1.id, 'first msg');
+    mkMsg(c1.id, 'دوم 🌟');
+    mkMsg(c1.id, 'system notice at end', 'notice');
+
+    const noticeOnly = store.createConversation({ projectId: pid, kind: 'group', title: 'NoticeOnly', agentIds: [a.id] });
+    mkMsg(noticeOnly.id, 'only notice', 'notice');
+
+    const otherP = store.createProject({ name: 'OtherP', policy: ProjectPolicySchema.parse({}) });
+    const cOther = store.createConversation({ projectId: otherP.id, kind: 'direct', title: 'Other', agentIds: [a.id] });
+    mkMsg(cOther.id, 'other project secret text');
+
+    const longChat = store.createConversation({ projectId: pid, kind: 'direct', title: 'Long', agentIds: [a.id] });
+    mkMsg(longChat.id, 'L'.repeat(1000));
+
+    const previewsFn = (store as unknown as { listConversationPreviews?: (p: string, l?: number) => Array<Record<string, unknown>> }).listConversationPreviews;
+    expect(typeof previewsFn).toBe('function');
+    const previews = previewsFn!.call(store, pid, 100);
+    const map = new Map(previews.map((r) => [r.conversationId as string, r]));
+
+    expect(map.get(c1.id)?.text).toBe('دوم 🌟'); // consistent with stream handler ignoring notice previews
+    expect(map.has(noticeOnly.id)).toBe(false);
+    expect(map.has(cOther.id)).toBe(false);
+    expect(String(map.get(longChat.id)?.text).length).toBeLessThanOrEqual(240);
+    for (const r of previews) expect(Object.keys(r).sort()).toEqual(['conversationId', 'createdAt', 'text']);
+    expect(previewsFn!.call(store, pid, 2).length).toBeLessThanOrEqual(2);
+
+    // Ordinary message retrieval stays intact and full.
+    const fullLast = store.listMessages(c1.id, { limit: 1 });
+    expect(fullLast[0].content).toBe('system notice at end');
+
+    // SQL statement count stays 1 for 100 conversations.
+    for (let i = 0; i < 100; i++) {
+      const cc = store.createConversation({ projectId: pid, kind: 'direct', title: `c${i}`, agentIds: [a.id] });
+      mkMsg(cc.id, `m${i}`);
+    }
+    const n = countSql(() => previewsFn!.call(store, pid, 1000));
+    expect(n).toBe(1);
+    const plan = store.db.all(`EXPLAIN QUERY PLAN ${CONVERSATION_PREVIEWS_SQL}`, pid, 1000).map((r) => String(r.detail)).join(' | ');
+    console.log('[P08 plan] preview:', plan);
+    expect(plan).not.toMatch(/SCAN m\b(?!.*INDEX)/);
+    store.db.close();
   });
 });
