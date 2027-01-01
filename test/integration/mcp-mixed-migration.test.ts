@@ -200,3 +200,56 @@ describe('MCP mixed plaintext + secret-ref migration', () => {
     db.close();
   });
 });
+
+describe('Phase 13 — Orchestrator backup picker cancellation and safe restore integration', () => {
+  it('returns cancelled outcome on canceled backup without writing a file and keeps live orchestrator usable after failed restore preflight', async () => {
+    const dataDir = tmp();
+    const dbPath = path.join(dataDir, 'kimi-bot.sqlite');
+    const gatewayScript = await ensureTestGatewayBuilt();
+    const orch = new Orchestrator({
+      appDataDir: dataDir, appVersion: 'test', gatewayScriptPath: gatewayScript,
+      ptyHelperPath: null, cuHelperPath: '/nonexistent', dbFilePath: dbPath, secretCipher: baseCipher,
+    });
+    await orch.init({ autoProbeEngine: false, startRoutines: false });
+    try {
+      const wsDir = tmp();
+      const p = await orch.projectCreate({ name: 'RestoreFixtureProject', path: wsDir });
+      expect(orch.projectsList()).toHaveLength(1);
+
+      const backupsBefore = orch.appListBackups().map((b) => b.path);
+      const canceled = await orch.appCreateBackup({ canceled: true });
+      expect(canceled.canceled).toBe(true);
+      expect(canceled.outcome).toBe('cancelled');
+      expect(canceled.path).toBe('');
+      expect(orch.appListBackups().map((b) => b.path)).toEqual(backupsBefore);
+
+      const defBackup = await orch.appCreateBackup({});
+      expect(defBackup.canceled).toBe(false);
+      expect(defBackup.outcome).toBe('completed');
+      expect(fs.existsSync(defBackup.path)).toBe(true);
+
+      // Invalid backup preflight must reject without closing live DB, maintenance or relaunch flags.
+      const badFile = path.join(dataDir, 'corrupt-backup.sqlite');
+      fs.writeFileSync(badFile, Buffer.alloc(2048, 0x41));
+      await expect(orch.appRestoreBackup({ backupPath: badFile, confirmed: true })).rejects.toThrow();
+      expect(orch.isUpdateMaintenanceMode()).toBe(false);
+      expect(orch.store.listProjects()).toHaveLength(1);
+      expect(orch.db.integrityCheck()).toBe('ok');
+
+      // Live app can still create tasks/projects after failed preflight.
+      const agent = orch.agentCreate({ projectId: p.id, name: 'PostFailAgent', role: 'general', instructions: '' });
+      const task = await orch.taskCreate({ projectId: p.id, agentId: agent.id, brief: 'works after failed preflight', priority: 10, dependsOnIds: [], useWorktree: false });
+      expect(task.id).toBeTruthy();
+      orch.taskCancel({ taskId: task.id });
+
+      // Successful restore swaps DB and leaves a verified safety backup containing the post-backup task.
+      await expect(orch.appRestoreBackup({ backupPath: defBackup.path, confirmed: true })).resolves.toMatchObject({ restored: true, relaunchRequired: true });
+      // Reopen fresh AppDatabase on same path to verify restored content (app process itself will relaunch in production).
+      const reopened = new AppDatabase(dbPath);
+      expect(new RepositoryStore(reopened).listProjects()).toHaveLength(1);
+      reopened.close();
+    } finally {
+      try { await orch.close(); } catch { /* ignore closed-after-restore */ }
+    }
+  }, 45000);
+});

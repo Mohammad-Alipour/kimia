@@ -178,8 +178,12 @@ export class AppDatabase {
     return row.integrity_check;
   }
 
+  private closed = false;
+
   close(): void {
-    this.checkpoint();
+    if (this.closed) return;
+    this.closed = true;
+    try { this.checkpoint(); } catch { /* checkpoint best-effort on close */ }
     this.db.close();
   }
 }
