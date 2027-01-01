@@ -33,6 +33,7 @@ import {
   inspectGitRepo,
   listBranches,
   listRegisteredWorktreePaths,
+  runGit,
   pushAndCreateDraftPr,
   removeGitWorktree,
   resolveRelativeInRoot,
@@ -80,6 +81,22 @@ export interface BrowserBridge {
 
 const TERMINALISH_STATUSES: readonly TaskStatus[] = ['NEEDS_REVIEW', 'COMPLETED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'RATE_LIMITED'];
 
+interface TaskCreateInternalInput {
+  projectId: string;
+  agentId: string;
+  brief: string;
+  priority: number;
+  repoId?: string | null;
+  dependsOnIds: string[];
+  useWorktree: boolean;
+  parentId?: string | null;
+  conversationId?: string | null;
+  clientRequestId?: string | null;
+  depth?: number;
+  attachmentIds?: string[];
+  routineOccurrence?: { routineId: string; scheduledAt: string };
+}
+
 export class Orchestrator {
   readonly db: AppDatabase;
   readonly store: RepositoryStore;
@@ -102,6 +119,7 @@ export class Orchestrator {
   private routineDeadlines = new Map<string, { timer: NodeJS.Timeout; routineId: string; startedAtMs: number; maxRunMinutes: number }>();
   private readonly mcpTestGenerations = new Map<string, number>();
   private emergencyStopInFlight: Promise<ReturnType<Orchestrator['securityGetState']> & { cleanupErrors: string[] }> | null = null;
+  private readonly taskCreationInFlight = new Map<string, Promise<Task>>();
   private closed = false;
   private restoreInProgress = false;
   private restoreClosedForRelaunch = false;
@@ -131,6 +149,8 @@ export class Orchestrator {
 
     // Reconcile crash state before accepting new runs: never silently re-run uncertain side-effecting tasks.
     this.store.reconcileInterruptedOnStartup();
+    this.store.reconcileInterruptedTaskPreparations();
+    this.store.reconcileInterruptedRoutineClaims();
 
     this.skills = new SkillsManager(this.appDataDir);
     this.cu = new ComputerUseBridge(opts.cuHelperPath);
@@ -574,14 +594,30 @@ export class Orchestrator {
 
   private decorateAgents(projectId?: string, includeArchived = false): Agent[] {
     const agents = this.store.listAgents(projectId, includeArchived);
-    const pending = this.store.listApprovals({ status: 'pending', limit: 500 });
+    const { pendingConversationIds, waitingAgentIds } = this.store.getPendingPresenceSets(projectId);
     const activeJobs = this.turnEngine.activeJobSummaries();
     const runningAgentIds = new Set(activeJobs.map((a) => a.agentId));
     const busyConvIds = new Set(activeJobs.map((a) => a.conversationId));
+
+    // Load conversations once per distinct project (never per agent) and group membership in memory.
+    const convIdsByProjectAgent = new Map<string, Map<string, string[]>>();
+    const pids = projectId ? [projectId] : [...new Set(agents.map((a) => a.projectId))];
+    for (const pid of pids) {
+      const convs = this.store.listConversations(pid, false);
+      const byAgent = new Map<string, string[]>();
+      for (const c of convs) {
+        for (const aid of c.agentIds) {
+          const arr = byAgent.get(aid);
+          if (arr) arr.push(c.id);
+          else byAgent.set(aid, [c.id]);
+        }
+      }
+      convIdsByProjectAgent.set(pid, byAgent);
+    }
+
     return agents.map((a) => {
-      const convs = this.store.listConversations(a.projectId).filter((c) => c.agentIds.includes(a.id)).map((c) => c.id);
-      const needsYou = pending.some((p) => convs.includes(p.conversationId ?? '')) ||
-        this.store.listTasks({ agentId: a.id, statuses: ['WAITING_FOR_USER'], limit: 5 }).length > 0;
+      const convs = convIdsByProjectAgent.get(a.projectId)?.get(a.id) ?? [];
+      const needsYou = convs.some((cid) => pendingConversationIds.has(cid)) || waitingAgentIds.has(a.id);
       const status: Agent['status'] =
         a.archivedAt || this.turnEngine.engineStatus.authState === 'auth_required'
           ? 'unavailable'
@@ -738,6 +774,10 @@ ${input.description}`;
 
   conversationsList(input: { projectId: string; includeArchived?: boolean }) {
     return this.store.listConversations(input.projectId, Boolean(input.includeArchived));
+  }
+
+  conversationPreviewsList(input: { projectId: string; limit?: number }) {
+    return this.store.listConversationPreviews(input.projectId, input.limit ?? 1000);
   }
 
   conversationCreate(input: { projectId: string; kind: 'direct' | 'group'; agentIds: string[]; title?: string }) {
@@ -965,7 +1005,7 @@ ${input.description}`;
   taskDetail(input: { taskId: string }) {
     const task = this.store.getTask(input.taskId);
     if (!task) throw new AppError('NOT_FOUND', 'Task not found');
-    const children = this.store.listTasks({ projectId: task.projectId, limit: 500 }).filter((t) => t.parentId === task.id);
+    const children = this.store.listChildTasks(task.id, task.projectId, 500);
     const parent = task.parentId ? this.store.getTask(task.parentId) : null;
     const worktree = task.worktreeId ? this.store.getWorktree(task.worktreeId) : null;
     const repo = task.repoId ? this.store.getRepo(task.repoId) : null;
@@ -982,22 +1022,23 @@ ${input.description}`;
     };
   }
 
-  async taskCreate(input: {
-    projectId: string;
-    agentId: string;
-    brief: string;
-    priority: number;
-    repoId?: string | null;
-    dependsOnIds: string[];
-    useWorktree: boolean;
-    parentId?: string | null;
-    conversationId?: string | null;
-    clientRequestId?: string | null;
-    depth?: number;
-    attachmentIds?: string[];
-  }): Promise<Task> {
+  async taskCreate(input: TaskCreateInternalInput): Promise<Task> {
+    const key = input.clientRequestId ? `${input.projectId}:${input.clientRequestId}` : null;
+    if (key) {
+      const existingRun = this.taskCreationInFlight.get(key);
+      if (existingRun) return existingRun;
+    }
+    const run = this.performTaskCreate(input).finally(() => {
+      if (key && this.taskCreationInFlight.get(key) === run) this.taskCreationInFlight.delete(key);
+    });
+    if (key) this.taskCreationInFlight.set(key, run);
+    return run;
+  }
+
+  private async performTaskCreate(input: TaskCreateInternalInput): Promise<Task> {
     if (this.isUpdateMaintenanceMode()) throw new AppError('UPDATE_INSTALL_IN_PROGRESS', 'Update installation in progress; please retry after the update completes');
-    if (this.isEmergencyStopped()) throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop is active. Resume before starting new tasks.');
+    if (this.isEmergencyStopped()) throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency stop is active. Resume safety state before starting new runs.');
+
     const project = this.store.getProject(input.projectId);
     if (!project) throw new AppError('NOT_FOUND', 'Project not found');
     const agent = this.store.getAgent(input.agentId);
@@ -1007,10 +1048,11 @@ ${input.description}`;
       if (!r || r.projectId !== input.projectId) throw new AppError('SCOPE_VIOLATION', 'Task repo does not belong to project');
     }
     if (input.clientRequestId) {
-      const dup = this.store.db.get('SELECT id FROM tasks WHERE client_request_id = ?', input.clientRequestId);
-      if (dup) return this.store.getTask(String(dup.id))!;
+      const dup = this.store.getTaskByClientRequestId(input.projectId, input.clientRequestId);
+      if (dup) return dup;
     }
     const parentTask = input.parentId ? this.store.getTask(input.parentId) : null;
+    if (input.parentId && !parentTask) throw new AppError('NOT_FOUND', 'Parent task not found');
     if (parentTask && parentTask.projectId !== input.projectId) throw new AppError('SCOPE_VIOLATION', 'Parent task belongs to a different project');
     const depth = parentTask ? parentTask.depth + 1 : input.depth ?? 0;
     if (depth > 4) throw new AppError('DELEGATION_DEPTH_EXCEEDED', 'Maximum task delegation depth exceeded');
@@ -1024,73 +1066,224 @@ ${input.description}`;
       throw new AppError('DAG_CYCLE', 'Task dependencies would create a cycle');
     }
 
-    const depsMet = input.dependsOnIds.every((d) => this.store.getTask(d)?.status === 'COMPLETED');
-    let convId = input.conversationId ?? null;
-    if (convId) {
-      const c = this.store.getConversation(convId);
+    const providedConvId = input.conversationId ?? null;
+    if (providedConvId) {
+      const c = this.store.getConversation(providedConvId);
       if (!c || c.projectId !== project.id) throw new AppError('SCOPE_VIOLATION', 'Task conversation does not belong to project');
-    } else {
-      const conv = this.store.createConversation({
-        projectId: project.id,
-        kind: 'task',
-        title: input.brief.slice(0, 80) || 'Task thread',
-        agentIds: [input.agentId],
-      });
-      convId = conv.id;
-      this.store.db.run('UPDATE conversations SET task_id = ? WHERE id = ?', taskId, conv.id);
     }
-
-    let worktreeId: string | null = null;
-    const repoId = input.repoId ?? (input.useWorktree ? project.repos.find((r) => r.isGit)?.id ?? null : null);
-    if (input.useWorktree && repoId) {
-      const repo = this.store.getRepo(repoId);
-      if (repo && repo.isGit) {
-        const branch = `kb/task-${crypto.randomBytes(3).toString('hex')}`;
-        const wtObj = await this.worktreeCreate({ repoId: repo.id, taskId, branch });
-        worktreeId = wtObj.id;
-      }
-    }
-
-    if (this.isEmergencyStopped()) throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop is active. Resume before starting new tasks.');
-    const status: TaskStatus = depsMet ? 'QUEUED' : 'WAITING_FOR_DEPENDENCY';
     const attIds = input.attachmentIds ?? [];
     if (attIds.length) this.resolveValidatedAttachments(project.id, attIds);
-    const task = this.store.createTask({
-      id: taskId,
-      projectId: project.id,
+
+    const repoId = input.repoId ?? (input.useWorktree ? project.repos.find((r) => r.isGit)?.id ?? null : null);
+    const repoForWt = repoId ? this.store.getRepo(repoId) : null;
+    const useWt = Boolean(input.useWorktree && repoForWt && repoForWt.isGit);
+    if (input.useWorktree && repoId && (!repoForWt || !repoForWt.isGit)) {
+      throw new AppError('NOT_GIT_REPO', 'Selected repository is not a git repository');
+    }
+
+    if (!useWt) {
+      const { task, convId, depsMet } = this.commitFinalTaskTx({
+        taskId,
+        project,
+        agentId: input.agentId,
+        input,
+        providedConvId,
+        worktreeId: null,
+        attIds,
+        depth,
+        repoId,
+        existingReservation: false,
+      });
+      this.emitTask(task);
+      this.dispatchCommittedTask(task, depsMet, convId);
+      return task;
+    }
+
+    // Durable reservation across the Git await (not enqueued, not pumped, safe against crash replay).
+    const branch = `kb/task-${crypto.randomBytes(6).toString('hex')}`;
+    this.store.db.tx(() => {
+      this.store.createTask({
+        id: taskId,
+        projectId: project.id,
+        agentId: input.agentId,
+        conversationId: providedConvId,
+        parentId: input.parentId ?? null,
+        rootId: parentTask ? parentTask.rootId : taskId,
+        brief: input.brief,
+        priority: input.priority,
+        status: 'WAITING_FOR_USER',
+        attempt: 1,
+        repoId,
+        worktreeId: null,
+        depth,
+        clientRequestId: input.clientRequestId ?? null,
+        dependsOnIds: [],
+      });
+      this.store.db.run('UPDATE tasks SET blocked_reason = ? WHERE id = ?', 'WORKTREE_PREPARING', taskId);
+    });
+
+    let worktreeId: string | null = null;
+    try {
+      const wtObj = await this.worktreeCreate({ repoId: repoForWt!.id, taskId, branch });
+      worktreeId = wtObj.id;
+    } catch (wtErr) {
+      // Determine whether Git already created branch/worktree side effects (uncertain outcome vs clean failure).
+      const porcelain = await runGit(repoForWt!.canonicalPath, ['worktree', 'list', '--porcelain']).then((r) => r.stdout, () => '');
+      let registeredPath: string | null = null;
+      for (const block of porcelain.split('\n\n')) {
+        if (block.includes(`branch refs/heads/${branch}`)) {
+          const line = block.split('\n').find((l) => l.startsWith('worktree '));
+          if (line) registeredPath = line.slice('worktree '.length).trim();
+        }
+      }
+      const branchRef = await runGit(repoForWt!.canonicalPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then((r) => r.stdout.trim(), () => '');
+
+      if (registeredPath || branchRef) {
+        const wtIdRow = registeredPath ? this.store.db.get('SELECT id FROM worktrees WHERE path = ?', registeredPath) : undefined;
+        const linkedWtId = wtIdRow ? String(wtIdRow.id) : worktreeId;
+        const safeDetailPath = registeredPath ?? `branch ${branch}`;
+        const message = `Worktree preparation outcome is uncertain and was preserved for manual recovery (${safeDetailPath}, branch ${branch}). Task was not started and worktree files were not deleted. Cause: ${String((wtErr as Error)?.message || wtErr).slice(0, 160)}`;
+        this.store.updateTask(taskId, { status: 'INTERRUPTED', worktreeId: linkedWtId, blockedReason: null, error: message, finishedAt: nowIso() });
+        try {
+          this.store.addAudit({ projectId: project.id, actionClass: 'worktree_create', target: registeredPath || branch, outcome: 'uncertain_preserved', metadata: { taskId, branch } });
+        } catch { /* audit best-effort */ }
+        this.emitTask(this.store.getTask(taskId)!);
+        throw new AppError('TASK_WORKTREE_UNCERTAIN', message, { taskId, branch, worktreePath: registeredPath });
+      }
+
+      // Clean Git failure with no branch/worktree side effect: remove our reservation row only.
+      this.store.db.tx(() => {
+        this.store.db.run('DELETE FROM task_dependencies WHERE task_id = ?', taskId);
+        this.store.db.run("DELETE FROM tasks WHERE id = ? AND status = 'WAITING_FOR_USER' AND blocked_reason = 'WORKTREE_PREPARING'", taskId);
+      });
+      throw wtErr;
+    }
+
+    if (this.isEmergencyStopped() || this.isUpdateMaintenanceMode()) {
+      const why = this.isEmergencyStopped() ? 'Emergency Stop became active' : 'Maintenance mode became active';
+      this.store.updateTask(taskId, { status: 'CANCELLED', worktreeId, blockedReason: null, error: `${why} during worktree preparation; task was not started (worktree preserved)`, finishedAt: nowIso() });
+      this.emitTask(this.store.getTask(taskId)!);
+      throw new AppError(this.isEmergencyStopped() ? 'EMERGENCY_STOP_ACTIVE' : 'UPDATE_INSTALL_IN_PROGRESS', `Task cancelled after worktree creation: ${why}; worktree preserved`);
+    }
+
+    const { task, convId, depsMet } = this.commitFinalTaskTx({
+      taskId,
+      project,
       agentId: input.agentId,
-      conversationId: convId,
-      parentId: input.parentId ?? null,
-      rootId: parentTask ? parentTask.rootId : taskId,
-      brief: input.brief,
-      priority: input.priority,
-      status,
-      attempt: 1,
-      repoId,
+      input,
+      providedConvId,
       worktreeId,
+      attIds,
       depth,
-      clientRequestId: input.clientRequestId ?? null,
-      dependsOnIds: input.dependsOnIds,
+      repoId,
+      existingReservation: true,
     });
     this.emitTask(task);
-    if (attIds.length) this.store.setArtifactsTaskId(attIds, task.id);
+    this.dispatchCommittedTask(task, depsMet, convId);
+    return task;
+  }
 
-    if (depsMet) {
-      this.turnEngine.enqueueJob({
-        jobId: newId(),
-        conversationId: convId!,
-        agentId: task.agentId,
-        projectId: project.id,
-        text: this.taskBriefWithAttachments(task),
-        attachmentBlocks: this.attachmentBlocksForTask(task.id),
-        taskId: task.id,
-        priority: task.priority,
-        groupMode: false,
-        childLane: task.depth > 0 || Boolean(task.parentId),
-      });
+  private commitFinalTaskTx(args: {
+    taskId: string;
+    project: { id: string };
+    agentId: string;
+    input: TaskCreateInternalInput;
+    providedConvId: string | null;
+    worktreeId: string | null;
+    attIds: string[];
+    depth: number;
+    repoId: string | null;
+    existingReservation: boolean;
+  }): { task: Task; convId: string; depsMet: boolean } {
+    return this.store.db.tx(() => {
+      const { taskId, project, input } = args;
+      let convId = args.providedConvId;
+      if (!convId) {
+        const conv = this.store.createConversation({
+          projectId: project.id,
+          kind: 'task',
+          title: input.brief.slice(0, 80) || 'Task thread',
+          agentIds: [args.agentId],
+        });
+        convId = conv.id;
+        this.store.db.run('UPDATE conversations SET task_id = ? WHERE id = ?', taskId, convId);
+      }
+      const depsMet = input.dependsOnIds.every((d) => this.store.getTask(d)?.status === 'COMPLETED');
+      const status: TaskStatus = depsMet ? 'QUEUED' : 'WAITING_FOR_DEPENDENCY';
+      if (args.existingReservation) {
+        this.store.updateTask(taskId, {
+          status,
+          worktreeId: args.worktreeId,
+          conversationId: convId,
+          blockedReason: null,
+          error: null,
+        });
+        for (const dep of input.dependsOnIds) {
+          this.store.db.run('INSERT OR IGNORE INTO task_dependencies (task_id, depends_on_id) VALUES (?,?)', taskId, dep);
+        }
+      } else {
+        this.store.createTask({
+          id: taskId,
+          projectId: project.id,
+          agentId: args.agentId,
+          conversationId: convId,
+          parentId: input.parentId ?? null,
+          rootId: input.parentId ? this.store.getTask(input.parentId)?.rootId ?? taskId : taskId,
+          brief: input.brief,
+          priority: input.priority,
+          status,
+          attempt: 1,
+          repoId: args.repoId,
+          worktreeId: args.worktreeId,
+          depth: args.depth,
+          clientRequestId: input.clientRequestId ?? null,
+          dependsOnIds: input.dependsOnIds,
+        });
+      }
+      if (args.attIds.length) this.store.setArtifactsTaskId(args.attIds, taskId);
+
+      if (input.routineOccurrence) {
+        const link = this.store.db.run(
+          "UPDATE routine_runs SET task_id = ? WHERE routine_id = ? AND scheduled_at = ? AND status = 'started' AND (task_id IS NULL OR task_id = ?)",
+          taskId,
+          input.routineOccurrence.routineId,
+          input.routineOccurrence.scheduledAt,
+          taskId,
+        );
+        if (Number((link as { changes?: number })?.changes ?? 0) !== 1) {
+          throw new AppError('ROUTINE_CLAIM_LINK_FAILED', 'Routine occurrence claim could not be linked atomically to its task');
+        }
+      }
+      return { task: this.store.getTask(taskId)!, convId: convId!, depsMet };
+    });
+  }
+
+  private dispatchCommittedTask(task: Task, depsMet: boolean, convId: string): void {
+    try {
+      if (depsMet) {
+        this.turnEngine.enqueueJob({
+          jobId: newId(),
+          conversationId: convId,
+          agentId: task.agentId,
+          projectId: task.projectId,
+          text: this.taskBriefWithAttachments(task),
+          attachmentBlocks: this.attachmentBlocksForTask(task.id),
+          taskId: task.id,
+          priority: task.priority,
+          groupMode: false,
+          childLane: task.depth > 0 || Boolean(task.parentId),
+        });
+      }
+    } catch (err) {
+      if (['QUEUED'].includes(task.status)) {
+        try {
+          const upd = this.store.updateTask(task.id, { status: 'CANCELLED', error: `Task committed but job could not be enqueued: ${String((err as Error)?.message || err).slice(0, 200)}` });
+          this.emitTask(upd);
+        } catch { /* ignore status cleanup failure */ }
+      }
+      throw err;
     }
     this.pumpBlockedTasks();
-    return task;
   }
 
   private emitTask(task: Task): void {
@@ -1276,7 +1469,7 @@ ${input.description}`;
     return {
       emergencyStopped: Boolean(this.store.getKv('security.emergencyStopped', false)),
       activeRuns: this.turnEngine.activeJobSummaries().length,
-      pendingApprovals: this.store.listApprovals({ status: 'pending' }).length,
+      pendingApprovals: this.store.countApprovals('pending'),
       permissionModel: 'always-ask-default-plan-only',
       isolationLabel: 'trusted-local',
       isolationDisclosure: 'Kimi built-in tools run on this Mac under your OS user after permission prompts. API/local run_command uses a best-effort macOS sandbox-exec deny-list (blocks Kimia app data and common credential folders, NOT a full VM/container sandbox — network access and other readable paths remain accessible) and fails closed if sandbox-exec is unavailable. Git worktrees isolate git edits only. Modes auto/yolo are blocked by policy.',
@@ -1506,8 +1699,10 @@ ${input.description}`;
     }
   }
 
-  private async runRoutineTask(routine: import('@kimi-bot/protocol').Routine, _manual: boolean, _scheduledAt?: string): Promise<string> {
+  private async runRoutineTask(routine: import('@kimi-bot/protocol').Routine, _manual: boolean, scheduledAtArg?: string): Promise<string> {
     if (this.isEmergencyStopped()) throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop is active. Resume before running routines.');
+    if (this.isUpdateMaintenanceMode()) throw new AppError('UPDATE_INSTALL_IN_PROGRESS', 'Maintenance is in progress; routines cannot start right now.');
+    const occAt = scheduledAtArg ?? new Date().toISOString();
     const t = await this.taskCreate({
       projectId: routine.projectId,
       agentId: routine.agentId,
@@ -1515,8 +1710,10 @@ ${input.description}`;
       priority: 40,
       dependsOnIds: [],
       useWorktree: false,
+      clientRequestId: `routine-occ:${routine.id}:${occAt}`,
+      routineOccurrence: { routineId: routine.id, scheduledAt: occAt },
     });
-    if (!this.isEmergencyStopped()) this.scheduleRoutineDeadline(t.id, routine.id, routine.maxRunMinutes, Date.now());
+    if (!this.isEmergencyStopped() && !this.isUpdateMaintenanceMode()) this.scheduleRoutineDeadline(t.id, routine.id, routine.maxRunMinutes, Date.now());
     return t.id;
   }
 
@@ -2163,7 +2360,7 @@ ${input.description}`;
       activeJobSummaries: this.turnEngine.activeJobSummaries(),
       queuedJobs: this.turnEngine.queuedJobCount(),
       openingJobs: this.turnEngine.openingJobCount(),
-      pendingApprovals: this.store.listApprovals({ status: 'pending' }).length,
+      pendingApprovals: this.store.countApprovals('pending'),
       emergencyStopped: Boolean(this.store.getKv('security.emergencyStopped', false)),
       latestSeq: Number(this.store.db.get('SELECT COALESCE(MAX(seq),0) AS s FROM events')?.s ?? 0),
       schemaVersion: this.db.schemaVersion,
