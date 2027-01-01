@@ -548,4 +548,13 @@ CREATE TABLE IF NOT EXISTS universal_plugins (
 CREATE INDEX IF NOT EXISTS idx_universal_plugins_state ON universal_plugins(install_state, enabled);
 `,
   },
+  {
+    version: 8,
+    name: 'task_client_request_scope_and_routine_link_idx',
+    sql: `
+DROP INDEX IF EXISTS idx_tasks_req;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_req ON tasks(project_id, client_request_id) WHERE client_request_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_routine_runs_task ON routine_runs(task_id);
+`,
+  },
 ];

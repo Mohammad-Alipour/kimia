@@ -1441,7 +1441,72 @@ export class RepositoryStore {
   }
 
   attachRoutineRunTask(routineId: string, scheduledAt: string, taskId: string): void {
-    this.db.run('UPDATE routine_runs SET task_id = ? WHERE routine_id = ? AND scheduled_at = ?', taskId, routineId, scheduledAt);
+    this.db.run('UPDATE routine_runs SET task_id = ? WHERE routine_id = ? AND scheduled_at = ? AND (task_id IS NULL OR task_id = ?)', taskId, routineId, scheduledAt, taskId);
+  }
+
+  getTaskByClientRequestId(projectId: string, clientRequestId: string): Task | null {
+    const r = this.db.get('SELECT * FROM tasks WHERE project_id = ? AND client_request_id = ? ORDER BY created_at DESC LIMIT 1', projectId, clientRequestId);
+    return r ? this.rowToTask(r) : null;
+  }
+
+  listChildTasks(parentId: string, projectId: string, limit = 500): Task[] {
+    return this.db.all('SELECT * FROM tasks WHERE parent_id = ? AND project_id = ? ORDER BY created_at ASC, id ASC LIMIT ?', parentId, projectId, limit).map((r) => this.rowToTask(r));
+  }
+
+  reconcileInterruptedTaskPreparations(): number {
+    const rows = this.db.all("SELECT id FROM tasks WHERE status = 'WAITING_FOR_USER' AND blocked_reason = 'WORKTREE_PREPARING'");
+    if (!rows.length) return 0;
+    const now = nowIso();
+    return this.db.tx(() => {
+      for (const r of rows) {
+        this.db.run(
+          "UPDATE tasks SET status = 'INTERRUPTED', blocked_reason = NULL, error = ?, finished_at = ?, updated_at = ? WHERE id = ?",
+          'Task preparation was interrupted by restart before completion; not replayed automatically. Review any linked worktree before retrying.',
+          now,
+          now,
+          String(r.id),
+        );
+      }
+      return rows.length;
+    });
+  }
+
+  /** Reconciles any routine_runs still marked 'started' at startup using durable occurrence/task identity. Never replays jobs. */
+  reconcileInterruptedRoutineClaims(): { reconciled: number } {
+    const rows = this.db.all("SELECT id, routine_id, scheduled_at, task_id FROM routine_runs WHERE status = 'started'");
+    if (!rows.length) return { reconciled: 0 };
+    const now = nowIso();
+    return this.db.tx(() => {
+      let count = 0;
+      for (const row of rows) {
+        const rid = String(row.routine_id);
+        const scheduledAt = String(row.scheduled_at);
+        let taskId = row.task_id ? String(row.task_id) : null;
+        if (!taskId) {
+          const found = this.db.get(
+            'SELECT t.id AS id FROM tasks t JOIN routines r ON r.id = ? WHERE t.project_id = r.project_id AND t.client_request_id = ? LIMIT 1',
+            rid,
+            `routine-occ:${rid}:${scheduledAt}`,
+          );
+          if (found) taskId = String(found.id);
+        }
+        const reason = taskId
+          ? 'Interrupted by restart; reconciled with existing task and not replayed automatically'
+          : 'Interrupted by restart before task creation; not replayed automatically';
+        if (taskId) {
+          this.db.run('UPDATE routine_runs SET task_id = ? WHERE id = ?', taskId, String(row.id));
+          const tRow = this.db.get('SELECT status, blocked_reason FROM tasks WHERE id = ?', taskId);
+          const tStatus = tRow ? String(tRow.status) : '';
+          if (['QUEUED', 'RUNNING', 'CANCEL_REQUESTED', 'WAITING_FOR_APPROVAL'].includes(tStatus) || (tStatus === 'WAITING_FOR_USER' && tRow && tRow.blocked_reason === 'WORKTREE_PREPARING')) {
+            this.db.run("UPDATE tasks SET status = 'INTERRUPTED', blocked_reason = NULL, error = ?, finished_at = ?, updated_at = ? WHERE id = ?", 'Routine run interrupted by restart; not replayed automatically', now, now, taskId);
+          }
+        }
+        this.db.run("UPDATE routine_runs SET status = 'cancelled', reason = ? WHERE id = ? AND status = 'started'", reason, String(row.id));
+        this.db.run("UPDATE routines SET last_status = 'cancelled', updated_at = ? WHERE id = ?", now, rid);
+        count++;
+      }
+      return { reconciled: count };
+    });
   }
 
   failRoutineRunOccurrence(routineId: string, scheduledAt: string, reason: string, status: 'failed' | 'cancelled' | 'skipped' = 'failed'): boolean {
