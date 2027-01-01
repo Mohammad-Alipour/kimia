@@ -101,6 +101,7 @@ export function createOpenAiToolProvider(opts: {
         }
       }, opts.signal);
 
+      if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'OpenAI tool stream cancelled');
       const toolCalls: ToolCallItem[] = [...calls.values()]
         .filter((c) => c.name.trim())
         .map((c, i) => ({ id: c.id || `call_${i}_${randomUUID().slice(0, 8)}`, name: c.name.trim(), argumentsJson: c.args || '{}' }));
@@ -176,6 +177,7 @@ export function createAnthropicToolProvider(opts: {
         }
       }, opts.signal);
 
+      if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'Anthropic tool stream cancelled');
       const assistantContent: Array<Record<string, unknown>> = [];
       const toolCalls: ToolCallItem[] = [];
       for (const key of [...blocks.keys()].sort((a, b) => a - b)) {
@@ -256,6 +258,7 @@ export function createGeminiToolProvider(opts: {
         }
       }, opts.signal);
 
+      if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'Gemini tool stream cancelled');
       const parts: Array<Record<string, unknown>> = [];
       if (text) parts.push({ text });
       for (const c of calls) parts.push({ functionCall: { name: c.name, args: c.args } });
@@ -292,6 +295,7 @@ export function createOllamaToolProvider(opts: {
 
   return {
     async step(tools: ToolSpec[]) {
+      if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
       const controller = new AbortController();
       const onAbort = () => controller.abort();
       opts.signal?.addEventListener('abort', onAbort, { once: true });
@@ -309,16 +313,23 @@ export function createOllamaToolProvider(opts: {
           signal: controller.signal,
         });
       } catch {
-        throw new AppError(opts.signal?.aborted ? 'TURN_CANCELLED' : 'PROVIDER_NETWORK_ERROR', opts.signal?.aborted ? 'Ollama turn cancelled' : `Cannot reach Ollama at ${base}`);
-      } finally {
         opts.signal?.removeEventListener('abort', onAbort);
+        throw new AppError(opts.signal?.aborted ? 'TURN_CANCELLED' : 'PROVIDER_NETWORK_ERROR', opts.signal?.aborted ? 'Ollama turn cancelled' : `Cannot reach Ollama at ${base}`);
       }
       if (!res.ok) {
-        const err = await httpErrorFromResponse(res, [], `${base}/api/chat`);
-        if (err.code === 'PROVIDER_HTTP_ERROR' && /tool/i.test(err.message)) throw new AppError('TOOLS_UNSUPPORTED', err.message);
-        throw err;
+        try {
+          const err = await httpErrorFromResponse(res, [], `${base}/api/chat`, opts.signal);
+          if (err.code === 'PROVIDER_HTTP_ERROR' && /tool/i.test(err.message)) throw new AppError('TOOLS_UNSUPPORTED', err.message);
+          throw err;
+        } finally {
+          opts.signal?.removeEventListener('abort', onAbort);
+          try { controller.abort(); } catch { /* ignore */ }
+        }
       }
-      if (!res.body) throw new AppError('PROVIDER_INVALID_RESPONSE', 'Ollama stream has no body');
+      if (!res.body) {
+        opts.signal?.removeEventListener('abort', onAbort);
+        throw new AppError('PROVIDER_INVALID_RESPONSE', 'Ollama stream has no body');
+      }
 
       let fullText = '';
       const collectedCalls: Array<{ id: string; name: string; argumentsJson: string }> = [];
@@ -344,21 +355,21 @@ export function createOllamaToolProvider(opts: {
       };
 
       const reader = res.body.getReader();
+      const onReaderAbort = () => { void reader.cancel().catch(() => undefined); };
+      opts.signal?.addEventListener('abort', onReaderAbort, { once: true });
       const decoder = new TextDecoder();
       let lineBuf = '';
       let rawAll = '';
       let ndjsonLines = 0;
       try {
         while (true) {
+          if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
           const { done, value } = await reader.read();
+          if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
           if (done) break;
-          if (opts.signal?.aborted) {
-            controller.abort();
-            throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
-          }
           const chunk = decoder.decode(value, { stream: true });
           lineBuf += chunk;
-          rawAll += chunk;
+          if (rawAll.length < 4_000_000) rawAll += chunk.slice(0, 4_000_000 - rawAll.length);
           let nl = lineBuf.indexOf('\n');
           while (nl !== -1) {
             const line = lineBuf.slice(0, nl).trim();
@@ -376,9 +387,12 @@ export function createOllamaToolProvider(opts: {
                 throw e;
               }
             }
+            if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
             nl = lineBuf.indexOf('\n');
           }
+          if (lineBuf.length > 4_000_000) throw new AppError('PROVIDER_STREAM_TOO_LARGE', 'Ollama tool stream frame exceeded maximum size');
         }
+        if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
         const tail = lineBuf.trim();
         if (tail) {
           try {
@@ -391,9 +405,15 @@ export function createOllamaToolProvider(opts: {
         if (ndjsonLines === 0 && rawAll.trim()) {
           handleObj(JSON.parse(rawAll.trim()) as Record<string, unknown>);
         }
+        if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
+      } catch (err) {
+        controller.abort();
+        try { await reader.cancel(); } catch { /* ignore */ }
+        throw err;
       } finally {
-        reader.releaseLock();
+        opts.signal?.removeEventListener('abort', onReaderAbort);
         opts.signal?.removeEventListener('abort', onAbort);
+        try { reader.releaseLock(); } catch { /* ignore */ }
       }
 
       const toolCalls: ToolCallItem[] = collectedCalls;
