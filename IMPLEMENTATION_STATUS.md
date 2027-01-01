@@ -1,5 +1,12 @@
 # Implementation Status — Kimia
 
+## 2027-01-01 — PR #37 follow-up: partial benchmark usage
+
+- `KIMI_BOT_NO_LIVE_PROVIDER=1 node scripts/run-e2e.mjs` passed 52 checks with zero failures, including the Usage benchmark tab and window resizing. `npm run secret:scan` and `git diff --check` passed.
+- On `1ed0fab`, two new tests reproduced a second dispatch under a 440,000 nUSD cap after a completed or failed request reported only 60 input tokens. The 60,000 nUSD partial estimate replaced the 380,000 nUSD reservation. Both paths now retain the larger of the reservation and known usage for incomplete reports. The attempt ledger still records the available usage.
+- macOS 26.6 arm64, Node 26.15.1, npm 11.21.3. `node node_modules/vitest/vitest.mjs run test/unit/ai-insights.test.ts test/unit/provider-api-clients.test.ts test/integration/benchmark-guards.test.ts --maxWorkers=1 --reporter=dot` passed 51/51 with loopback fixtures. No paid inference.
+- `npm run lint`, `npm run typecheck` and `npm run build` passed. After building native helpers with `bash scripts/build-cu-helper.sh` and a writable Clang module cache, `npm test -- --maxWorkers=3 --reporter=dot` passed 242/243. The routine stop test expected the first inserted routine, but the store orders by descending creation time. `node node_modules/vitest/vitest.mjs run test/unit/paths-routines.test.ts --maxWorkers=1 --reporter=dot` passed 6/6 on rerun.
+
 ## 2027-01-01 — PR 04: Enforce benchmark limits before dispatch (`fix/benchmark-budget-guards`)
 
 - **Baseline & prerequisites:** fresh branch from `origin/main` `44b976a5ce65bdaff65a6f9d68d883ac30857d66` (v0.7.0, includes merged Phase 02 via PR #29 — required prerequisite satisfied). Prerequisite is 02 only.

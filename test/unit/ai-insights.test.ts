@@ -1267,6 +1267,19 @@ describe('Phase 04 — benchmark budget and dispatch guards', () => {
     expect(unknownCostRun.status).toBe('budget_stopped');
   });
 
+  it.each(['completed', 'failed'])('keeps the full cost reservation for partial usage on a %s attempt', async (status) => {
+    const { svc } = makeService({ 'conn-openai': connFixture() });
+    let calls = 0;
+    const run = await svc.createAndRunBenchmark(cfg({ trials: 2, maxBudgetNusd: '440000' }), async () => {
+      calls++;
+      const usage = { prompt_tokens: 60 };
+      if (status === 'failed') throw Object.assign(new Error('Interrupted'), { usage });
+      return { text: '11', usage, durationMs: 10 };
+    });
+    expect(calls).toBe(1);
+    expect(run.status).toBe('budget_stopped');
+  });
+
   it('enforces token reserve on the FIRST case and conservative reservation after unknown usage, with exact-fit allowed', async () => {
     const { svc } = makeService({ 'conn-openai': connFixture() });
     let calls1 = 0;

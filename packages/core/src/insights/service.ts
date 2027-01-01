@@ -1271,6 +1271,30 @@ export class InsightsService {
     let runError: string | null = null;
     const budgetLimit = preflight.budgetLimit;
 
+    const accountForAttempt = (
+      attempt: UsageAttemptRecord,
+      tokenReserve: number,
+      costReserve: bigint,
+    ): string | null => {
+      const completeUsage = attempt.inputTokens !== null && attempt.outputTokens !== null;
+      if (attempt.totalTokens !== null) {
+        totalTokensAcc += attempt.totalTokens;
+        anyTokens = true;
+      }
+      const knownTokens = attempt.totalTokens ?? 0;
+      budgetTokensAcc += completeUsage ? knownTokens : Math.max(tokenReserve, knownTokens);
+
+      const cost = attempt.actualReportedCostNusd ?? attempt.estimatedApiCostNusd;
+      const knownCost = BigInt(cost ?? '0');
+      totalCostAcc += knownCost;
+      // Partial usage can produce a price for just one side of the request.
+      // Keep the reservation unless the provider reported a higher cost.
+      budgetCostAcc += (!completeUsage || cost === null) && costReserve > knownCost
+        ? costReserve
+        : knownCost;
+      return cost;
+    };
+
     const syncRunCounters = () => {
       this.db.prepare(
         `UPDATE benchmark_runs SET completed_cases = ?, passed_cases = ?, failed_cases = ?, blocked_cases = ?, total_tokens = ?, total_cost_nusd = ? WHERE id = ?`,
@@ -1382,16 +1406,7 @@ export class InsightsService {
                 durationMs: res.durationMs,
                 isFinal: true,
               }, { billingModel: rule?.billingModel });
-              if (rec.totalTokens !== null) { totalTokensAcc += rec.totalTokens; anyTokens = true; }
-              budgetTokensAcc += (inTok !== null && outTok !== null) ? (rec.totalTokens ?? (inTok + outTok)) : tokenReserve;
-              const costStr = rec.actualReportedCostNusd ?? rec.estimatedApiCostNusd;
-              if (costStr !== null) {
-                totalCostAcc += BigInt(costStr);
-                budgetCostAcc += BigInt(costStr);
-              } else {
-                const resCost = budgetLimit !== null ? caseReserveCost : this.estimateCaseReservation(target, benchCase, resolved.transportKind, resolved.apiStyle).reserveCostNusd;
-                budgetCostAcc += resCost;
-              }
+              const costStr = accountForAttempt(rec, tokenReserve, caseReserveCost);
               const tps = res.durationMs > 0 && outTok !== null && outTok > 0 ? Number(((outTok / res.durationMs) * 1000).toFixed(2)) : null;
 
               this.recordBenchmarkCaseOutcome({
@@ -1438,11 +1453,7 @@ export class InsightsService {
                 durationMs: Date.now() - startedAt,
                 isFinal: true,
               }, { billingModel: rule?.billingModel });
-              if (rec.totalTokens !== null) { totalTokensAcc += rec.totalTokens; anyTokens = true; }
-              budgetTokensAcc += (pIn !== null && pOut !== null) ? (rec.totalTokens ?? (pIn + pOut)) : tokenReserve;
-              const costStr = rec.actualReportedCostNusd ?? rec.estimatedApiCostNusd;
-              if (costStr !== null) { totalCostAcc += BigInt(costStr); budgetCostAcc += BigInt(costStr); }
-              else if (budgetLimit !== null) budgetCostAcc += caseReserveCost;
+              const costStr = accountForAttempt(rec, tokenReserve, caseReserveCost);
 
               completed++;
               if (isCancel) {
