@@ -597,6 +597,9 @@ export class InsightsService {
     providerId: string;
     apiKey: string | null;
     baseUrl?: string | null;
+    binaryPath?: string | null;
+    cliKind?: string | null;
+    extraEnv?: Record<string, string>;
     fetchFn?: typeof fetch;
   }): Promise<LiveQuotaSyncResult> {
     const res = await fetchOfficialAccountQuota(opts);

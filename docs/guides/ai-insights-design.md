@@ -67,3 +67,18 @@ Full machine-readable matrix lives in `packages/core/src/insights/capability-mat
 - Secret values/API keys are never written to SQLite insight tables, logs, or screenshots.
 - External telemetry is **disabled** (zero outbound analytics).
 - Benchmark code execution is gated: Kimia's macOS `sandbox-exec` is a filesystem deny-list (not a full VM/container sandbox), so test cases requiring arbitrary untrusted code execution are blocked unless explicitly gated and disclosed.
+
+## Settings → Usage UI & Official CLI Quota Probe Results (2027-01-01)
+
+AI Insights moved from the main sidebar and Compact Rail into **`Settings → Usage`** (immediately after `Providers`, 10 Settings sections total; legacy `insights` maps to `usage`) with 4 tabs: **`Accounts`** (default), **`Activity`**, **`Benchmarks`**, and **`Compare Models`**.
+
+Read-only local CLI probes (zero paid inference, zero cookie extraction):
+
+| CLI / Provider | Installed Version | Official Non-Interactive Quota Endpoint | Observed Result |
+| --- | --- | --- | --- |
+| Codex (`openai`) | `0.169.0` | `codex app-server` JSON-RPC `account/rateLimits/read` | **Live-verified:** returned `planType: "plus"`, 5-hour window (`300m`, 26% used / 74% remaining), weekly window (`10080m`, 4% used / 96% remaining), credits balance. |
+| GapCode (`gapcode`) | `0.180.0` | `gapcode app-server` JSON-RPC | Has subcommand, timed out (15s) with empty stdout/stderr during read-only probe; handled gracefully in `fetchAppServerRateLimits`. |
+| Kimi Code (`moonshot`) | `2.11.0` | None (`--help` lists only `migrate`) | Unavailable non-interactively. |
+| Claude Code (`anthropic`) | `2.1.328` | None (per-run JSON `usage`/`total_cost_usd` only) | Account rolling quota unavailable non-interactively. |
+| Cursor Agent (`cursor`) | `2026.10.22` | `status`/`whoami` auth status only | Quota unavailable. |
+| Gemini CLI / OpenCode | Not installed | — | Not probed on this Mac. |

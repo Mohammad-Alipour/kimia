@@ -10,6 +10,7 @@ import { te } from '../locales-extra.js';
 import { settingsSectionLabel, settingsSectionSubtitle } from '../settings-sections.js';
 import { MemoryView } from './MemoryView.js';
 import { UniversalProvidersPanel } from '../components/ProvidersHub.js';
+import { InsightsView } from './InsightsView.js';
 import type { Agent, AppIconMode } from '../types.js';
 import { AppSelect } from '../components/app-select.js';
 
@@ -73,6 +74,7 @@ export function SettingsView(): React.ReactElement {
       {settingsSection === 'general' && <GeneralSection />}
       {settingsSection === 'appearance' && <AppearanceSection />}
       {settingsSection === 'providers' && <ProvidersSection />}
+      {settingsSection === 'usage' && <div data-testid="section-usage"><InsightsView /></div>}
       {settingsSection === 'agents' && <AgentsSection />}
       {settingsSection === 'permissions' && <PermissionsSection />}
       {settingsSection === 'memory' && <MemorySection />}

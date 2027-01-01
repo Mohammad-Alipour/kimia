@@ -585,11 +585,23 @@ async function dispatch(
       const stored = orch.providers.getStoredInternal(connId);
       if (!stored) throw new AppError('NOT_FOUND', 'Provider connection not found');
       const key = orch.providers.getDecryptedKeyForExecution(stored.secretRef);
+      let extraEnv: Record<string, string> | undefined;
+      if (stored.cliKind === 'gapcode') {
+        try {
+          const gp = await orch.providers.prepareGapCodeRuntime(stored);
+          extraEnv = gp.extraEnv;
+        } catch {
+          extraEnv = undefined;
+        }
+      }
       return orch.insights.refreshAccountQuota({
         connectionId: stored.id,
         providerId: stored.providerId,
         apiKey: key,
         baseUrl: stored.baseUrl,
+        binaryPath: stored.binaryPath,
+        cliKind: stored.cliKind ?? null,
+        extraEnv,
       });
     }
     case 'insightsImportExternalBenchmarks':

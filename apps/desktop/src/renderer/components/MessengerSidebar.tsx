@@ -275,6 +275,7 @@ export function MessengerSidebar(): React.ReactElement {
     general: Settings2,
     appearance: Palette,
     providers: Cpu,
+    usage: BarChart3,
     agents: Bot,
     permissions: ShieldCheck,
     memory: Database,
@@ -423,9 +424,6 @@ export function MessengerSidebar(): React.ReactElement {
             )}
           </div>
         )}
-        <button className={`kb-side-action ${activeView === 'insights' ? 'active' : ''}`} onClick={() => navigate('insights')} data-testid="open-insights-btn">
-          <span className="kb-round"><BarChart3 size={15} /></span> <span className="fill">{t('insightsLabel')}</span>
-        </button>
         <button className={`kb-side-action ${activeView === 'plugins' ? 'active' : ''}`} onClick={() => openPlugins('discover')} data-testid="open-plugins-btn">
           <span className="kb-round"><Plug size={15} /></span> <span className="fill">{t('pluginsLabel')}</span>
         </button>
@@ -726,16 +724,6 @@ function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
           data-testid="rail-search-btn"
         >
           <Search size={17} />
-        </button>
-        <button
-          type="button"
-          className={`kb-rail-icon-btn ${app.activeView === 'insights' ? 'active' : ''}`}
-          onClick={() => app.navigate('insights')}
-          title={t('insightsLabel')}
-          aria-label={t('insightsLabel')}
-          data-testid="rail-insights-btn"
-        >
-          <BarChart3 size={18} />
         </button>
         <button
           type="button"

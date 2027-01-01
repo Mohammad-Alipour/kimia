@@ -787,4 +787,56 @@ describe('AI Insights v0.6.0 — Release Hardening (pre-request budget, blocked 
     await new Promise((r) => setTimeout(r, 30));
     expect(svc.listBenchmarkRuns().find((r) => r.id === started.id)?.status).toBe('cancelled');
   });
+
+  it('syncs official app-server 5-hour and weekly rate limits without paid inference', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-app-srv-'));
+    const bin = path.join(dir, 'fake-codex.cjs');
+    fs.writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ id: m.id, result: { ok: true } }) + '\\n');
+  } else if (m.method === 'account/rateLimits/read') {
+    process.stdout.write(JSON.stringify({
+      id: m.id,
+      result: {
+        rateLimits: {
+          planType: 'plus',
+          primary: { usedPercent: 26, windowDurationMins: 300, resetsAt: 1798792029 },
+          secondary: { usedPercent: 4, windowDurationMins: 10080, resetsAt: 1799378829 },
+          credits: { hasCredits: false, unlimited: false, balance: '0' },
+        },
+      },
+    }) + '\\n');
+    process.exit(0);
+  }
+});
+`,
+      { mode: 0o755 },
+    );
+    try {
+      const res = await fetchOfficialAccountQuota({
+        providerId: 'openai',
+        apiKey: null,
+        cliKind: 'codex',
+        binaryPath: bin,
+      });
+      expect(res.supported).toBe(true);
+      expect(res.error).toBeNull();
+      expect(res.subscriptionPlan).toBe('plus');
+      expect(res.windows).toHaveLength(2);
+      expect(res.windows[0]).toMatchObject({ kind: 'five_hour', label: '5-hour limit', used: 26, remaining: 74, unit: 'percent' });
+      expect(res.windows[1]).toMatchObject({ kind: 'weekly', label: 'Weekly limit', used: 4, remaining: 96, unit: 'percent' });
+      expect(res.remainingCredits).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

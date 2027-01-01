@@ -3073,3 +3073,26 @@ input, textarea { box-sizing: border-box; }
   font-size: 12.5px;
   color: var(--muted);
 }
+.ins-window-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ins-progress-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.ins-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--focus-ring);
+  transition: width 220ms ease;
+}
+.ins-progress-fill.warn {
+  background: var(--warn);
+}
+.ins-progress-fill.danger {
+  background: var(--danger);
+}

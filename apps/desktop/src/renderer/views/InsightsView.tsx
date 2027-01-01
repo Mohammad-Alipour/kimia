@@ -32,8 +32,9 @@ import type {
 import { api } from '../api.js';
 import { useApp } from '../store.js';
 import { AppSelect } from '../components/app-select.js';
+import { ProviderIcon } from '../components/provider-ui.js';
 
-type InsightsTab = 'overview' | 'usage' | 'accounts' | 'benchmarks' | 'compare';
+type InsightsTab = 'accounts' | 'usage' | 'benchmarks' | 'compare';
 
 function fmtTokens(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return 'Not recorded';
@@ -244,7 +245,7 @@ export function InsightsView(): React.ReactElement {
   const openExternal = async (url: string) => {
     try { await api('openExternalUrl', { url }); } catch (err) { showToast(`Could not open URL: ${(err as Error).message}`); }
   };
-  const [tab, setTab] = useState<InsightsTab>('overview');
+  const [tab, setTab] = useState<InsightsTab>('accounts');
   const [loading, setLoading] = useState(false);
 
   const [overview, setOverview] = useState<InsightsOverview | null>(null);
@@ -533,6 +534,19 @@ export function InsightsView(): React.ReactElement {
     }
   };
 
+  const handleRefreshAllQuotas = async () => {
+    setLoading(true);
+    try {
+      for (const acc of accounts) {
+        try { await api('insightsRefreshAccountQuota', { connectionId: acc.connectionId }); } catch { /* per-account error recorded in DB */ }
+      }
+      await loadAll();
+      setToast('Refreshed connected accounts.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleApplyRecommendation = async (connectionId: string | null, modelId: string) => {
     if (!connectionId || !activeAgentId) {
       setToast('Select an active agent in Chat and ensure the recommended model is connected.');
@@ -582,11 +596,10 @@ export function InsightsView(): React.ReactElement {
     <div className="ins-page" data-testid="insights-page">
       <div className="ins-header">
         <div className="ins-title-group">
-          <div className="ins-tabs" role="tablist" aria-label="AI Insights sections">
+          <div className="ins-tabs" role="tablist" aria-label="Usage sections">
             {([
-              ['overview', 'Overview'],
-              ['usage', 'Usage'],
-              ['accounts', 'Accounts & Limits'],
+              ['accounts', 'Accounts'],
+              ['usage', 'Activity'],
               ['benchmarks', 'Benchmarks'],
               ['compare', 'Compare Models'],
             ] as Array<[InsightsTab, string]>).map(([k, lbl]) => (
@@ -604,96 +617,54 @@ export function InsightsView(): React.ReactElement {
           </div>
         </div>
         <div className="ins-actions">
-          <button className="btn btn-sm" onClick={() => void loadAll()} disabled={loading} data-testid="insights-refresh-btn">
-            <RefreshCw size={13} className={loading ? 'spin' : ''} /> Refresh
-          </button>
+          {tab === 'accounts' && (
+            <button className="btn btn-sm" onClick={() => void handleRefreshAllQuotas()} disabled={loading} data-testid="insights-refresh-all-btn">
+              <RefreshCw size={13} className={loading ? 'spin' : ''} /> Refresh All
+            </button>
+          )}
+          {tab !== 'accounts' && (
+            <button className="btn btn-sm" onClick={() => void loadAll()} disabled={loading} data-testid="insights-refresh-btn">
+              <RefreshCw size={13} className={loading ? 'spin' : ''} /> Refresh
+            </button>
+          )}
         </div>
       </div>
 
       <div className="ins-body">
-        {tab === 'overview' && overview && (
-          <div className="ins-stack" data-testid="insights-overview">
+        {tab === 'usage' && overview && (
+          <div className="ins-stack" data-testid="insights-activity-kpis" style={{ marginBottom: 11 }}>
             <div className="ins-kpi-grid">
               <div className="ins-kpi">
-                <span className="ins-kpi-label">Total Tokens (30d)</span>
+                <span className="ins-kpi-label">Kimia Tokens (30d)</span>
                 <span className="ins-kpi-value">{fmtTokens(overview.totalTokens)}</span>
-                <span className="ins-kpi-sub">{overview.coverage.withTokens} / {overview.coverage.totalRequests} requests reported tokens</span>
+                <span className="ins-kpi-sub">{overview.coverage.withTokens} / {overview.coverage.totalRequests} requests reported</span>
               </div>
               <div className="ins-kpi">
-                <span className="ins-kpi-label">Total Requests</span>
+                <span className="ins-kpi-label">Kimia Requests</span>
                 <span className="ins-kpi-value">{overview.totalRequests}</span>
-                <span className="ins-kpi-sub">{overview.coverage.unavailableCount} without provider usage</span>
+                <span className="ins-kpi-sub">{overview.coverage.unavailableCount} without usage</span>
               </div>
               <div className="ins-kpi">
                 <span className="ins-kpi-label">Actual Reported Cost</span>
                 <span className="ins-kpi-value">{fmtNusd(overview.actualReportedCostNusd)}</span>
-                <span className="ins-kpi-sub">{overview.coverage.withActualCost} request(s) billed/reported</span>
+                <span className="ins-kpi-sub">{overview.coverage.withActualCost} billed/reported</span>
               </div>
               <div className="ins-kpi">
                 <span className="ins-kpi-label">Estimated API Cost</span>
                 <span className="ins-kpi-value">{fmtNusd(overview.estimatedCostNusd)}</span>
-                <span className="ins-kpi-sub">{overview.coverage.unpricedRequests} unpriced request(s)</span>
+                <span className="ins-kpi-sub">{overview.coverage.unpricedRequests} unpriced</span>
               </div>
               <div className="ins-kpi">
                 <span className="ins-kpi-label">Active Accounts</span>
                 <span className="ins-kpi-value">{overview.activeAccounts}</span>
-                <span className="ins-kpi-sub">{overview.accountsNearLimits} near limit (&le;20% left)</span>
+                <span className="ins-kpi-sub">{overview.accountsNearLimits} near limit</span>
               </div>
               <div className="ins-kpi">
                 <span className="ins-kpi-label">Most Used Model</span>
                 <span className="ins-kpi-value ins-kpi-sm">{overview.mostUsedModel?.model ?? 'None yet'}</span>
-                <span className="ins-kpi-sub">
-                  {overview.mostActiveAgent ? `Top agent: ${overview.mostActiveAgent.name}` : 'No agent turns recorded'}
-                </span>
+                <span className="ins-kpi-sub">{overview.mostActiveAgent ? `Top: ${overview.mostActiveAgent.name}` : 'No agent turns'}</span>
               </div>
             </div>
-
-            <section className="ins-card">
-              <div className="ins-card-head">
-                <h3>Usage Trend</h3>
-                <button className="ins-link-btn" onClick={() => setTab('usage')}>Open detailed usage →</button>
-              </div>
-              <MiniTrendChart trend={overview.trend} />
-            </section>
-
-            <section className="ins-card">
-              <div className="ins-card-head">
-                <h3><Sparkles size={14} /> Recommended Models</h3>
-                <button className="ins-link-btn" onClick={() => setTab('compare')}>Compare &amp; tune weights →</button>
-              </div>
-              {recResult?.status === 'insufficient_evidence' ? (
-                <div className="ins-note-box">
-                  <AlertTriangle size={14} /> {recResult.message}
-                </div>
-              ) : (
-                <div className="ins-rec-list">
-                  {(recResult?.recommendations ?? []).slice(0, 3).map((rec) => (
-                    <div key={`${rec.providerId}:${rec.modelId}`} className="ins-rec-row">
-                      <div>
-                        <div className="ins-primary-cell">
-                          {rec.confidence === 'insufficient_evidence' ? (
-                            <>{rec.modelId} <span className="ins-badge warn">Not ranked</span></>
-                          ) : (
-                            <>#{rec.rank} {rec.modelId} {rec.paretoOptimal && <span className="ins-badge">Pareto optimal</span>}</>
-                          )}
-                        </div>
-                        <div className="ins-sub-cell">{rec.providerId} · {rec.confidence === 'insufficient_evidence' ? 'Insufficient evidence' : `Confidence: ${rec.confidence}`} · {rec.reasons[0]}</div>
-                      </div>
-                      <div className="ins-rec-right">
-                        {rec.confidence !== 'insufficient_evidence' && <span className="ins-score">{rec.score}</span>}
-                        {rec.isConnected && rec.connectionId && (
-                          <button className="btn btn-sm" onClick={() => void handleApplyRecommendation(rec.connectionId, rec.modelId)}>
-                            Apply
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            <div className="ins-footnote">{overview.preTrackingNote}</div>
           </div>
         )}
 
@@ -785,9 +756,12 @@ export function InsightsView(): React.ReactElement {
               {accounts.map((acc) => (
                 <section key={acc.connectionId} className="ins-card">
                   <div className="ins-card-head">
-                    <div>
-                      <h3>{acc.accountLabel}</h3>
-                      <div className="ins-sub-cell">{acc.providerId} · {acc.accountStatus}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <ProviderIcon brandKey={acc.providerId} size={28} iconSize={16} />
+                      <div>
+                        <h3>{acc.accountLabel}</h3>
+                        <div className="ins-sub-cell">{acc.providerId} · {acc.accountStatus}{acc.subscriptionPlan ? ` · ${acc.subscriptionPlan}` : ''}</div>
+                      </div>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       {acc.stale && <span className="ins-badge warn">Stale</span>}
@@ -807,12 +781,32 @@ export function InsightsView(): React.ReactElement {
                   </div>
                   {acc.windows.length > 0 && (
                     <div className="ins-windows">
-                      {acc.windows.map((w, idx) => (
-                        <div key={idx} className="ins-window-row">
-                          <span>{w.label}</span>
-                          <span>{w.remaining ?? '—'} / {w.limit ?? '—'} {w.unit} · {fmtCountdown(w.resetAt)}</span>
-                        </div>
-                      ))}
+                      {acc.windows.map((w, idx) => {
+                        const pctRemaining = w.limit && w.remaining !== null && w.limit > 0
+                          ? Math.max(0, Math.min(100, Math.round((w.remaining / w.limit) * 100)))
+                          : null;
+                        return (
+                          <div key={idx} className="ins-window-block">
+                            <div className="ins-window-row">
+                              <span>{w.label}</span>
+                              <span>
+                                {w.unit === 'percent' && pctRemaining !== null
+                                  ? `${pctRemaining}% remaining`
+                                  : `${w.remaining ?? '—'} / ${w.limit ?? '—'} ${w.unit}`}
+                                {w.resetAt ? ` · Resets ${fmtCountdown(w.resetAt)}` : ''}
+                              </span>
+                            </div>
+                            {pctRemaining !== null && (
+                              <div className="ins-progress-track">
+                                <div
+                                  className={`ins-progress-fill ${pctRemaining <= 15 ? 'danger' : pctRemaining <= 30 ? 'warn' : ''}`}
+                                  style={{ width: `${pctRemaining}%` }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                   <div className="ins-footnote">{acc.providerTotalUsageNote}</div>

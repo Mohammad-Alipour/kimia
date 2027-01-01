@@ -1,4 +1,6 @@
+import { spawn } from 'node:child_process';
 import type { QuotaWindow } from '@kimi-bot/protocol';
+import { minimalChildEnv } from '@kimi-bot/kimi-adapter';
 import { usdStringToNusd } from './pricing.js';
 
 export interface LiveQuotaSyncResult {
@@ -9,9 +11,177 @@ export interface LiveQuotaSyncResult {
   currency: string;
   subscriptionPlan: string | null;
   windows: QuotaWindow[];
+  dashboardUrl?: string | null;
   note: string;
   error: string | null;
   httpStatus?: number;
+}
+
+function windowMetaFromDuration(mins: number | null | undefined, idx: number): { kind: QuotaWindow['kind']; label: string } {
+  if (mins === 300) return { kind: 'five_hour', label: '5-hour limit' };
+  if (mins === 1440) return { kind: 'daily', label: 'Daily limit' };
+  if (mins === 10080) return { kind: 'weekly', label: 'Weekly limit' };
+  if (typeof mins === 'number' && mins > 0) {
+    if (mins % 60 === 0) return { kind: 'rolling', label: `${mins / 60}-hour limit` };
+    return { kind: 'rolling', label: `${mins}-min limit` };
+  }
+  return { kind: 'rolling', label: idx === 0 ? 'Primary limit' : 'Secondary limit' };
+}
+
+/**
+ * Queries official Codex / GapCode stdio `app-server` for `account/rateLimits/read`.
+ * Zero paid inference, zero cookie extraction — strictly official JSON-RPC protocol.
+ */
+export async function fetchAppServerRateLimits(opts: {
+  providerId: string;
+  binaryPath: string;
+  extraEnv?: Record<string, string>;
+  timeoutMs?: number;
+}): Promise<LiveQuotaSyncResult> {
+  const timeoutMs = opts.timeoutMs ?? 12_000;
+  return new Promise<LiveQuotaSyncResult>((resolve) => {
+    let settled = false;
+    let buf = '';
+    let stderr = '';
+    let child: ReturnType<typeof spawn> | null = null;
+    const finish = (res: LiveQuotaSyncResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { child?.kill('SIGTERM'); } catch { /* ignore */ }
+      resolve(res);
+    };
+    const timer = setTimeout(() => {
+      finish({
+        supported: true,
+        providerId: opts.providerId,
+        balanceNusd: null,
+        remainingCredits: null,
+        currency: 'USD',
+        subscriptionPlan: null,
+        windows: [],
+        dashboardUrl: opts.providerId === 'openai' ? 'https://chatgpt.com/codex/settings/usage' : null,
+        note: `${opts.providerId} app-server did not respond within ${Math.round(timeoutMs / 1000)}s.`,
+        error: 'Timed out waiting for app-server account/rateLimits/read.',
+      });
+    }, timeoutMs);
+
+    try {
+      const env = minimalChildEnv({ ...(opts.extraEnv ?? {}), PATH: process.env.PATH ?? '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin' });
+      child = spawn(opts.binaryPath, ['app-server'], { stdio: ['pipe', 'pipe', 'pipe'], env });
+    } catch (err) {
+      finish({
+        supported: true,
+        providerId: opts.providerId,
+        balanceNusd: null,
+        remainingCredits: null,
+        currency: 'USD',
+        subscriptionPlan: null,
+        windows: [],
+        note: 'Failed to start app-server.',
+        error: (err as Error).message,
+      });
+      return;
+    }
+
+    child.on('error', (err) => {
+      finish({
+        supported: true,
+        providerId: opts.providerId,
+        balanceNusd: null,
+        remainingCredits: null,
+        currency: 'USD',
+        subscriptionPlan: null,
+        windows: [],
+        note: 'Could not launch CLI app-server.',
+        error: err.message,
+      });
+    });
+
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (c: string) => { stderr += c; });
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      buf += chunk;
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let msg: Record<string, unknown>;
+        try { msg = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+        if (msg.id === 1) {
+          child?.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'account/rateLimits/read', params: {} }) + '\n');
+        } else if (msg.id === 2) {
+          if (msg.error) {
+            finish({
+              supported: true,
+              providerId: opts.providerId,
+              balanceNusd: null,
+              remainingCredits: null,
+              currency: 'USD',
+              subscriptionPlan: null,
+              windows: [],
+              note: 'Official app-server returned an error.',
+              error: JSON.stringify(msg.error).slice(0, 240),
+            });
+            return;
+          }
+          const result = (msg.result && typeof msg.result === 'object' ? msg.result : {}) as Record<string, unknown>;
+          const rl = (result.rateLimits && typeof result.rateLimits === 'object' ? result.rateLimits : {}) as Record<string, unknown>;
+          const planType = typeof rl.planType === 'string' && rl.planType ? rl.planType : null;
+          const windows: QuotaWindow[] = [];
+          const pushWin = (raw: unknown, idx: number) => {
+            if (!raw || typeof raw !== 'object') return;
+            const w = raw as Record<string, unknown>;
+            if (typeof w.usedPercent !== 'number') return;
+            const used = Math.max(0, Math.min(100, w.usedPercent));
+            const remaining = Math.max(0, Math.min(100, 100 - used));
+            const mins = typeof w.windowDurationMins === 'number' ? w.windowDurationMins : null;
+            const resetAt = typeof w.resetsAt === 'number' && w.resetsAt > 0
+              ? new Date(w.resetsAt * 1000).toISOString()
+              : null;
+            const meta = windowMetaFromDuration(mins, idx);
+            windows.push({
+              kind: meta.kind,
+              label: meta.label,
+              used,
+              limit: 100,
+              remaining,
+              unit: 'percent',
+              resetAt,
+              source: 'provider_reported',
+            });
+          };
+          pushWin(rl.primary, 0);
+          pushWin(rl.secondary, 1);
+
+          const credits = (rl.credits && typeof rl.credits === 'object' ? rl.credits : null) as Record<string, unknown> | null;
+          const hasCredits = credits?.hasCredits === true && credits?.unlimited !== true;
+          const balNum = hasCredits && credits?.balance !== undefined ? Number(credits.balance) : NaN;
+          finish({
+            supported: true,
+            providerId: opts.providerId,
+            balanceNusd: null,
+            remainingCredits: Number.isFinite(balNum) ? balNum : null,
+            currency: 'USD',
+            subscriptionPlan: planType,
+            windows,
+            dashboardUrl: opts.providerId === 'openai' ? 'https://chatgpt.com/codex/settings/usage' : null,
+            note: `Synced from official ${opts.providerId} app-server account/rateLimits/read.`,
+            error: null,
+          });
+        }
+      }
+    });
+
+    child.stdin?.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { clientInfo: { name: 'kimia', version: '0.6.0' } },
+    }) + '\n');
+    void stderr;
+  });
 }
 
 /**
@@ -25,10 +195,22 @@ export async function fetchOfficialAccountQuota(opts: {
   providerId: string;
   apiKey: string | null;
   baseUrl?: string | null;
+  binaryPath?: string | null;
+  cliKind?: string | null;
+  extraEnv?: Record<string, string>;
   fetchFn?: typeof fetch;
 }): Promise<LiveQuotaSyncResult> {
   const f = opts.fetchFn ?? fetch;
   const pid = opts.providerId;
+
+  // Official Codex / GapCode stdio app-server quota sync (zero paid inference!)
+  if ((opts.cliKind === 'codex' || opts.cliKind === 'gapcode') && opts.binaryPath) {
+    return fetchAppServerRateLimits({
+      providerId: pid,
+      binaryPath: opts.binaryPath,
+      extraEnv: opts.extraEnv,
+    });
+  }
 
   if (!opts.apiKey) {
     return {
