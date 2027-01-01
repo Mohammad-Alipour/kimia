@@ -35,7 +35,7 @@ import {
   evaluateBenchmarkResponse,
 } from './benchmark-lab.js';
 import { BenchmarkCategorySchema, MAX_BUDGET_NUSD_RE } from '@kimi-bot/protocol';
-import { addNusd, calculateCostNusd, nusdToUsdNumber, parseOpenRouterPricingCatalog } from './pricing.js';
+import { calculateCostNusd, nusdToUsdNumber, parseOpenRouterPricingCatalog } from './pricing.js';
 import { buildAttemptRecord, mergeAttemptRecords } from './usage-ledger.js';
 import { recommendModels, type ModelEvidencePoint } from './recommendation-engine.js';
 import { fetchOfficialAccountQuota, type LiveQuotaSyncResult } from './quota-service.js';
@@ -141,30 +141,6 @@ function buildWhereClause(filter: AnalyticsFilter, fromIso: string, toIso: strin
   return { sql: clauses.join(' AND '), params };
 }
 
-function sumNullable(values: Array<number | null>): number | null {
-  let any = false;
-  let total = 0;
-  for (const v of values) {
-    if (v !== null && Number.isFinite(v)) {
-      any = true;
-      total += v;
-    }
-  }
-  return any ? total : null;
-}
-
-function avgNullable(values: Array<number | null>): number | null {
-  let count = 0;
-  let total = 0;
-  for (const v of values) {
-    if (v !== null && Number.isFinite(v)) {
-      count++;
-      total += v;
-    }
-  }
-  return count > 0 ? Math.round((total / count) * 100) / 100 : null;
-}
-
 function sumNusdNullable(values: Array<string | null>): string | null {
   let any = false;
   let total = 0n;
@@ -178,10 +154,21 @@ function sumNusdNullable(values: Array<string | null>): string | null {
 }
 
 function csvEscape(v: unknown): string {
-  const s = v === null || v === undefined ? '' : String(v);
+  let s = v === null || v === undefined ? '' : String(v);
+  // Spreadsheet-safe CSV: neutralize formula-leading text before RFC-4180 quoting.
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }
+
+const USAGE_EXPORT_HEADERS = [
+  'timestamp', 'providerId', 'connectionId', 'requestedModel', 'servedModel',
+  'agentId', 'projectId', 'sessionId', 'turnId', 'requestId', 'attemptId',
+  'status', 'inputTokens', 'outputTokens', 'cachedInputTokens', 'reasoningTokens',
+  'totalTokens', 'toolCalls', 'durationMs', 'ttftMs', 'tokensPerSecond',
+  'actualReportedCostNusd', 'estimatedApiCostNusd', 'costKind', 'pricingVersion',
+  'usageSource', 'verificationLevel',
+] as const;
 
 export type BenchmarkApiStyle = 'openai' | 'anthropic' | 'gemini' | 'ollama';
 
@@ -455,181 +442,326 @@ export class InsightsService {
     return rows.map(rowToAttempt);
   }
 
-  getUsageAnalytics(filter: AnalyticsFilter): UsageAnalyticsSummary {
+  private computeAnalyticsSummary(filter: AnalyticsFilter, dims: Array<'provider' | 'model' | 'agent' | 'project' | 'session'>): UsageAnalyticsSummary {
     const { fromIso, toIso } = resolveDateBounds(filter);
     const { sql, params } = buildWhereClause(filter, fromIso, toIso);
-    const rows = this.db.prepare(
-      `SELECT * FROM usage_attempts WHERE ${sql} ORDER BY timestamp ASC`,
-    ).all(...params) as Array<Record<string, unknown>>;
-    const records = recordsFromRows(rows);
+    // One bounded SQL query over compact columns, reduced in a single pass (no per-group arrays,
+    // no full row objects, exact BigInt nanodollar sums, Set-based session uniqueness).
+    const rows = this.db.prepare(`
+      SELECT timestamp, status, provider_id, served_model, requested_model, agent_id, project_id,
+        session_id, conversation_id, usage_source, input_tokens, output_tokens, cached_input_tokens,
+        cache_write_tokens, reasoning_tokens, total_tokens, actual_reported_cost_nusd,
+        estimated_api_cost_nusd, duration_ms, ttft_ms, tokens_per_second
+      FROM usage_attempts WHERE ${sql} ORDER BY timestamp ASC
+    `).all(...params) as Array<Record<string, unknown>>;
 
-    const agentNames = new Map<string, string>();
-    for (const r of this.db.prepare('SELECT id, name FROM agents').all() as Array<{ id: string; name: string }>) {
-      agentNames.set(r.id, r.name);
+    interface MetricAcc { sum: number; count: number }
+    interface BucketAcc {
+      requests: number;
+      sessions: Set<string>;
+      successfulRequests: number;
+      failedRequests: number;
+      inTok: MetricAcc; outTok: MetricAcc; cachedTok: MetricAcc; cacheWriteTok: MetricAcc;
+      reasoningTok: MetricAcc; totalTok: MetricAcc;
+      actualCost: { sum: bigint; any: boolean }; estCost: { sum: bigint; any: boolean };
+      dur: MetricAcc; ttft: MetricAcc; tps: MetricAcc;
+      unpriced: number;
+      label: string; sublabel?: string;
     }
-    const projectNames = new Map<string, string>();
-    for (const r of this.db.prepare('SELECT id, name FROM projects').all() as Array<{ id: string; name: string }>) {
-      projectNames.set(r.id, r.name);
-    }
-
-    const coverage: DataCoverageSummary = {
-      totalRequests: records.length,
-      withTokens: records.filter((r) => r.totalTokens !== null).length,
-      withoutTokens: records.filter((r) => r.totalTokens === null).length,
-      withActualCost: records.filter((r) => r.actualReportedCostNusd !== null).length,
-      withEstimatedCost: records.filter((r) => r.estimatedApiCostNusd !== null).length,
-      unpricedRequests: records.filter((r) => r.actualReportedCostNusd === null && r.estimatedApiCostNusd === null).length,
-      providerReportedCount: records.filter((r) => r.usageSource === 'provider_reported').length,
-      locallyMeasuredCount: records.filter((r) => r.usageSource === 'locally_measured').length,
-      estimatedCount: records.filter((r) => r.usageSource === 'estimated').length,
-      unavailableCount: records.filter((r) => r.usageSource === 'unavailable').length,
+    const mkAcc = (label = '', sublabel?: string): BucketAcc => ({
+      requests: 0, sessions: new Set(), successfulRequests: 0, failedRequests: 0,
+      inTok: { sum: 0, count: 0 }, outTok: { sum: 0, count: 0 }, cachedTok: { sum: 0, count: 0 },
+      cacheWriteTok: { sum: 0, count: 0 }, reasoningTok: { sum: 0, count: 0 }, totalTok: { sum: 0, count: 0 },
+      actualCost: { sum: 0n, any: false }, estCost: { sum: 0n, any: false },
+      dur: { sum: 0, count: 0 }, ttft: { sum: 0, count: 0 }, tps: { sum: 0, count: 0 },
+      unpriced: 0, label, sublabel,
+    });
+    const addNum = (m: MetricAcc, raw: unknown) => {
+      if (raw !== null && raw !== undefined) {
+        const n = Number(raw);
+        if (Number.isFinite(n)) { m.sum += n; m.count++; }
+      }
     };
-
-    const timelineMap = new Map<string, TimelineBucket>();
-    for (const r of records) {
-      const day = r.timestamp.slice(0, 10);
-      const b = timelineMap.get(day) ?? {
-        date: day,
-        requests: 0,
-        inputTokens: 0,
-        outputTokens: 0,
-        cachedInputTokens: 0,
-        reasoningTokens: 0,
-        totalTokens: 0,
-        actualCostNusd: '0',
-        estimatedCostNusd: '0',
-        failedRequests: 0,
+    const addRowToAcc = (a: BucketAcc, r: Record<string, unknown>, sess: string | null) => {
+      a.requests++;
+      if (sess) a.sessions.add(sess);
+      const st = r.status as string;
+      if (st === 'completed') a.successfulRequests++;
+      else if (st === 'failed' || st === 'rate_limited' || st === 'timeout') a.failedRequests++;
+      addNum(a.inTok, r.input_tokens);
+      addNum(a.outTok, r.output_tokens);
+      addNum(a.cachedTok, r.cached_input_tokens);
+      addNum(a.cacheWriteTok, r.cache_write_tokens);
+      addNum(a.reasoningTok, r.reasoning_tokens);
+      addNum(a.totalTok, r.total_tokens);
+      addNum(a.dur, r.duration_ms);
+      addNum(a.ttft, r.ttft_ms);
+      addNum(a.tps, r.tokens_per_second);
+      const ac = r.actual_reported_cost_nusd ? String(r.actual_reported_cost_nusd) : null;
+      const ec = r.estimated_api_cost_nusd ? String(r.estimated_api_cost_nusd) : null;
+      if (ac !== null) { a.actualCost.any = true; try { a.actualCost.sum += BigInt(ac); } catch { /* ignore malformed */ } }
+      if (ec !== null) { a.estCost.any = true; try { a.estCost.sum += BigInt(ec); } catch { /* ignore malformed */ } }
+      if (ac === null && ec === null) a.unpriced++;
+    };
+    const sumOf = (m: MetricAcc) => (m.count > 0 ? m.sum : null);
+    const avgOf = (m: MetricAcc) => (m.count > 0 ? Math.round((m.sum / m.count) * 100) / 100 : null);
+    const toBreakdown = (key: string, a: BucketAcc): BreakdownRow => {
+      const out: BreakdownRow = {
+        key, label: a.label,
+        requests: a.requests, sessions: a.sessions.size,
+        successfulRequests: a.successfulRequests, failedRequests: a.failedRequests,
+        inputTokens: sumOf(a.inTok), outputTokens: sumOf(a.outTok), cachedInputTokens: sumOf(a.cachedTok),
+        reasoningTokens: sumOf(a.reasoningTok), totalTokens: sumOf(a.totalTok),
+        actualCostNusd: a.actualCost.any ? a.actualCost.sum.toString() : null,
+        estimatedCostNusd: a.estCost.any ? a.estCost.sum.toString() : null,
+        avgDurationMs: avgOf(a.dur), avgTtftMs: avgOf(a.ttft), avgTokensPerSecond: avgOf(a.tps),
+        unpricedRequests: a.unpriced,
       };
-      b.requests++;
-      if (r.status === 'failed' || r.status === 'rate_limited' || r.status === 'timeout') b.failedRequests++;
-      b.inputTokens += r.inputTokens ?? 0;
-      b.outputTokens += r.outputTokens ?? 0;
-      b.cachedInputTokens += r.cachedInputTokens ?? 0;
-      b.reasoningTokens += r.reasoningTokens ?? 0;
-      b.totalTokens += r.totalTokens ?? 0;
-      if (r.actualReportedCostNusd) b.actualCostNusd = addNusd(b.actualCostNusd, r.actualReportedCostNusd);
-      if (r.estimatedApiCostNusd) b.estimatedCostNusd = addNusd(b.estimatedCostNusd, r.estimatedApiCostNusd);
-      timelineMap.set(day, b);
-    }
-
-    const groupBy = (
-      keyFn: (r: UsageAttemptRecord) => string,
-      labelFn: (key: string, sample: UsageAttemptRecord) => { label: string; sublabel?: string },
-    ): BreakdownRow[] => {
-      const m = new Map<string, UsageAttemptRecord[]>();
-      for (const r of records) {
-        const k = keyFn(r);
-        const list = m.get(k) ?? [];
-        list.push(r);
-        m.set(k, list);
-      }
-      const out: BreakdownRow[] = [];
-      for (const [k, list] of m) {
-        const info = labelFn(k, list[0]!);
-        out.push({
-          key: k,
-          label: info.label,
-          sublabel: info.sublabel,
-          requests: list.length,
-          sessions: new Set(list.map((r) => r.sessionId).filter(Boolean)).size,
-          successfulRequests: list.filter((r) => r.status === 'completed').length,
-          failedRequests: list.filter((r) => r.status === 'failed' || r.status === 'rate_limited' || r.status === 'timeout').length,
-          inputTokens: sumNullable(list.map((r) => r.inputTokens)),
-          outputTokens: sumNullable(list.map((r) => r.outputTokens)),
-          cachedInputTokens: sumNullable(list.map((r) => r.cachedInputTokens)),
-          reasoningTokens: sumNullable(list.map((r) => r.reasoningTokens)),
-          totalTokens: sumNullable(list.map((r) => r.totalTokens)),
-          actualCostNusd: sumNusdNullable(list.map((r) => r.actualReportedCostNusd)),
-          estimatedCostNusd: sumNusdNullable(list.map((r) => r.estimatedApiCostNusd)),
-          avgDurationMs: avgNullable(list.map((r) => r.durationMs)),
-          avgTtftMs: avgNullable(list.map((r) => r.ttftMs)),
-          avgTokensPerSecond: avgNullable(list.map((r) => r.tokensPerSecond)),
-          unpricedRequests: list.filter((r) => r.actualReportedCostNusd === null && r.estimatedApiCostNusd === null).length,
-        });
-      }
-      out.sort((a, b) => (b.totalTokens ?? 0) - (a.totalTokens ?? 0) || b.requests - a.requests);
+      if (a.sublabel !== undefined) out.sublabel = a.sublabel;
       return out;
     };
 
-    return {
-      filter,
-      fromIso,
-      toIso,
-      totalRequests: records.length,
-      totalSessions: new Set(records.map((r) => r.sessionId).filter(Boolean)).size,
-      successfulRequests: records.filter((r) => r.status === 'completed').length,
-      failedRequests: records.filter((r) => r.status === 'failed' || r.status === 'rate_limited' || r.status === 'timeout').length,
-      cancelledRequests: records.filter((r) => r.status === 'cancelled').length,
-      totalInputTokens: sumNullable(records.map((r) => r.inputTokens)),
-      totalOutputTokens: sumNullable(records.map((r) => r.outputTokens)),
-      totalCachedInputTokens: sumNullable(records.map((r) => r.cachedInputTokens)),
-      totalCacheWriteTokens: sumNullable(records.map((r) => r.cacheWriteTokens)),
-      totalReasoningTokens: sumNullable(records.map((r) => r.reasoningTokens)),
-      totalTokens: sumNullable(records.map((r) => r.totalTokens)),
-      actualReportedCostNusd: sumNusdNullable(records.map((r) => r.actualReportedCostNusd)),
-      estimatedApiCostNusd: sumNusdNullable(records.map((r) => r.estimatedApiCostNusd)),
-      avgDurationMs: avgNullable(records.map((r) => r.durationMs)),
-      avgTtftMs: avgNullable(records.map((r) => r.ttftMs)),
-      avgTokensPerSecond: avgNullable(records.map((r) => r.tokensPerSecond)),
-      coverage,
-      timeline: Array.from(timelineMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
-      byProvider: groupBy((r) => r.providerId, (k) => ({ label: k })),
-      byModel: groupBy((r) => `${r.providerId}:${r.servedModel ?? r.requestedModel ?? 'unknown'}`, (_, s) => ({
-        label: s.servedModel ?? s.requestedModel ?? 'Unknown',
-        sublabel: s.providerId,
-      })),
-      byAgent: groupBy((r) => r.agentId ?? 'unassigned', (k) => ({
-        label: k === 'unassigned' ? 'Unassigned' : (agentNames.get(k) ?? k.slice(0, 8)),
-      })),
-      byProject: groupBy((r) => r.projectId ?? 'unassigned', (k) => ({
-        label: k === 'unassigned' ? 'Unassigned' : (projectNames.get(k) ?? k.slice(0, 8)),
-      })),
-      bySession: groupBy((r) => r.sessionId ?? r.conversationId ?? 'unknown', (k, s) => ({
-        label: k === 'unknown' ? 'Unknown' : k.slice(0, 12),
-        sublabel: s.providerId,
-      })),
+    const wantAgent = dims.includes('agent');
+    const wantProject = dims.includes('project');
+    const agentNames = new Map<string, string>();
+    const projectNames = new Map<string, string>();
+    if (wantAgent) for (const r of this.db.prepare('SELECT id, name FROM agents').all() as Array<{ id: string; name: string }>) agentNames.set(r.id, r.name);
+    if (wantProject) for (const r of this.db.prepare('SELECT id, name FROM projects').all() as Array<{ id: string; name: string }>) projectNames.set(r.id, r.name);
+
+    const total = mkAcc();
+    const timelineMap = new Map<string, { date: string; requests: number; failedRequests: number; inT: number; outT: number; cT: number; rT: number; tT: number; actual: bigint; est: bigint }>();
+    const mProv = dims.includes('provider') ? new Map<string, BucketAcc>() : null;
+    const mModel = dims.includes('model') ? new Map<string, BucketAcc>() : null;
+    const mAgent = wantAgent ? new Map<string, BucketAcc>() : null;
+    const mProj = wantProject ? new Map<string, BucketAcc>() : null;
+    const mSess = dims.includes('session') ? new Map<string, BucketAcc>() : null;
+
+    let withActual = 0;
+    let withEstimated = 0;
+    let providerReported = 0;
+    let locallyMeasured = 0;
+    let estimatedSrc = 0;
+    let unavailableSrc = 0;
+    let cancelled = 0;
+
+    for (const r of rows) {
+      const sess = r.session_id ? String(r.session_id) : null;
+      const conv = r.conversation_id ? String(r.conversation_id) : null;
+      const prov = String(r.provider_id);
+      addRowToAcc(total, r, sess);
+      const st = r.status as string;
+      if (st === 'cancelled') cancelled++;
+      const hasAc = r.actual_reported_cost_nusd !== null && r.actual_reported_cost_nusd !== undefined && r.actual_reported_cost_nusd !== '';
+      const hasEc = r.estimated_api_cost_nusd !== null && r.estimated_api_cost_nusd !== undefined && r.estimated_api_cost_nusd !== '';
+      if (hasAc) withActual++;
+      if (hasEc) withEstimated++;
+      const us = String(r.usage_source || 'unavailable');
+      if (us === 'provider_reported') providerReported++;
+      else if (us === 'locally_measured') locallyMeasured++;
+      else if (us === 'estimated') estimatedSrc++;
+      else if (us === 'unavailable') unavailableSrc++;
+
+      const day = String(r.timestamp).slice(0, 10);
+      let tb = timelineMap.get(day);
+      if (!tb) {
+        tb = { date: day, requests: 0, failedRequests: 0, inT: 0, outT: 0, cT: 0, rT: 0, tT: 0, actual: 0n, est: 0n };
+        timelineMap.set(day, tb);
+      }
+      tb.requests++;
+      if (st === 'failed' || st === 'rate_limited' || st === 'timeout') tb.failedRequests++;
+      tb.inT += Number(r.input_tokens ?? 0);
+      tb.outT += Number(r.output_tokens ?? 0);
+      tb.cT += Number(r.cached_input_tokens ?? 0);
+      tb.rT += Number(r.reasoning_tokens ?? 0);
+      tb.tT += Number(r.total_tokens ?? 0);
+      if (r.actual_reported_cost_nusd) { try { tb.actual += BigInt(String(r.actual_reported_cost_nusd)); } catch { /* skip */ } }
+      if (r.estimated_api_cost_nusd) { try { tb.est += BigInt(String(r.estimated_api_cost_nusd)); } catch { /* skip */ } }
+
+      if (mProv) {
+        let a = mProv.get(prov);
+        if (!a) { a = mkAcc(prov); mProv.set(prov, a); }
+        addRowToAcc(a, r, sess);
+      }
+      if (mModel) {
+        const sm = r.served_model ? String(r.served_model) : null;
+        const rm = r.requested_model ? String(r.requested_model) : null;
+        const key = `${prov}:${sm ?? rm ?? 'unknown'}`;
+        let a = mModel.get(key);
+        if (!a) { a = mkAcc(sm ?? rm ?? 'Unknown', prov); mModel.set(key, a); }
+        addRowToAcc(a, r, sess);
+      }
+      if (mAgent) {
+        const ag = r.agent_id ? String(r.agent_id) : null;
+        const key = ag ?? 'unassigned';
+        let a = mAgent.get(key);
+        if (!a) { a = mkAcc(key === 'unassigned' ? 'Unassigned' : (agentNames.get(key) ?? key.slice(0, 8))); mAgent.set(key, a); }
+        addRowToAcc(a, r, sess);
+      }
+      if (mProj) {
+        const pj = r.project_id ? String(r.project_id) : null;
+        const key = pj ?? 'unassigned';
+        let a = mProj.get(key);
+        if (!a) { a = mkAcc(key === 'unassigned' ? 'Unassigned' : (projectNames.get(key) ?? key.slice(0, 8))); mProj.set(key, a); }
+        addRowToAcc(a, r, sess);
+      }
+      if (mSess) {
+        const key = sess ?? conv ?? 'unknown';
+        let a = mSess.get(key);
+        if (!a) { a = mkAcc(key === 'unknown' ? 'Unknown' : key.slice(0, 12), prov); mSess.set(key, a); }
+        addRowToAcc(a, r, sess);
+      }
+    }
+
+    const finishGroup = (m: Map<string, BucketAcc> | null) => {
+      if (!m) return [];
+      const out: BreakdownRow[] = [];
+      for (const [k, a] of m) out.push(toBreakdown(k, a));
+      out.sort((a, b) => (b.totalTokens ?? 0) - (a.totalTokens ?? 0) || b.requests - a.requests);
+      return out;
     };
+    const timeline: TimelineBucket[] = Array.from(timelineMap.values())
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((t) => ({
+        date: t.date, requests: t.requests, inputTokens: t.inT, outputTokens: t.outT,
+        cachedInputTokens: t.cT, reasoningTokens: t.rT, totalTokens: t.tT,
+        actualCostNusd: t.actual.toString(), estimatedCostNusd: t.est.toString(), failedRequests: t.failedRequests,
+      }));
+
+    return {
+      filter, fromIso, toIso,
+      totalRequests: total.requests,
+      totalSessions: total.sessions.size,
+      successfulRequests: total.successfulRequests,
+      failedRequests: total.failedRequests,
+      cancelledRequests: cancelled,
+      totalInputTokens: sumOf(total.inTok),
+      totalOutputTokens: sumOf(total.outTok),
+      totalCachedInputTokens: sumOf(total.cachedTok),
+      totalCacheWriteTokens: sumOf(total.cacheWriteTok),
+      totalReasoningTokens: sumOf(total.reasoningTok),
+      totalTokens: sumOf(total.totalTok),
+      actualReportedCostNusd: total.actualCost.any ? total.actualCost.sum.toString() : null,
+      estimatedApiCostNusd: total.estCost.any ? total.estCost.sum.toString() : null,
+      avgDurationMs: avgOf(total.dur),
+      avgTtftMs: avgOf(total.ttft),
+      avgTokensPerSecond: avgOf(total.tps),
+      coverage: ({
+        totalRequests: total.requests,
+        withTokens: total.totalTok.count,
+        withoutTokens: total.requests - total.totalTok.count,
+        withActualCost: withActual,
+        withEstimatedCost: withEstimated,
+        unpricedRequests: total.unpriced,
+        providerReportedCount: providerReported,
+        locallyMeasuredCount: locallyMeasured,
+        estimatedCount: estimatedSrc,
+        unavailableCount: unavailableSrc,
+      }) as DataCoverageSummary,
+      timeline,
+      byProvider: finishGroup(mProv),
+      byModel: finishGroup(mModel),
+      byAgent: finishGroup(mAgent),
+      byProject: finishGroup(mProj),
+      bySession: finishGroup(mSess),
+    };
+  }
+
+  getUsageAnalytics(filter: AnalyticsFilter): UsageAnalyticsSummary {
+    return this.computeAnalyticsSummary(filter, ['provider', 'model', 'agent', 'project', 'session']);
+  }
+
+  private fetchExportPage(whereSql: string, params: Array<string | number>, watermark: number, lastId: string | null, limit: number): Array<Record<string, unknown>> {
+    // Unary '+' on timestamp bounds keeps SQLite from picking idx_usage_time (which forced a temp B-tree
+    // sort per page); keyset seeks directly on the unique PRIMARY KEY index of id.
+    const exportWhere = whereSql.replace(/\btimestamp (>=|<=) \?/g, '+timestamp $1 ?');
+    const keysetSql = lastId !== null ? ' AND id < ?' : '';
+    const pageParams: Array<string | number> = lastId !== null
+      ? [...params, watermark, lastId, limit]
+      : [...params, watermark, limit];
+    return this.db.prepare(
+      `SELECT * FROM usage_attempts WHERE ${exportWhere} AND rowid <= ?${keysetSql} ORDER BY id DESC LIMIT ?`,
+    ).all(...pageParams) as Array<Record<string, unknown>>;
+  }
+
+  async *exportUsageBatches(
+    filter: AnalyticsFilter,
+    format: 'csv' | 'json',
+    opts?: { pageSize?: number; signal?: AbortSignal },
+  ): AsyncGenerator<{ text: string; records: number; kind: 'header' | 'data' | 'meta' }> {
+    const { fromIso, toIso } = resolveDateBounds(filter);
+    const { sql, params } = buildWhereClause(filter, fromIso, toIso);
+    const pageSize = Math.max(1, Math.min(2000, Math.floor(opts?.pageSize ?? 500)));
+    const watermark = Number((this.db.prepare('SELECT COALESCE(MAX(rowid), 0) AS m FROM usage_attempts').get() as { m?: number }).m ?? 0);
+    let lastId: string | null = null;
+    let totalCount = 0;
+
+    if (format === 'csv') {
+      yield { kind: 'header', text: USAGE_EXPORT_HEADERS.join(',') + '\n', records: 0 };
+      while (!opts?.signal?.aborted) {
+        const rows = this.fetchExportPage(sql, params, watermark, lastId, pageSize);
+        if (rows.length === 0) break;
+        const text = rows.map((row) => {
+          const r = rowToAttempt(row);
+          return USAGE_EXPORT_HEADERS.map((h) => csvEscape((r as unknown as Record<string, unknown>)[h])).join(',');
+        }).join('\n') + '\n';
+        totalCount += rows.length;
+        lastId = String(rows[rows.length - 1]!.id);
+        yield { kind: 'data', text, records: rows.length };
+        if (rows.length < pageSize) break;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      return;
+    }
+
+    yield {
+      kind: 'meta',
+      text: `{"exportedAt":${JSON.stringify(new Date().toISOString())},"filter":${JSON.stringify(filter)},"records":[`,
+      records: 0,
+    };
+    let firstBatch = true;
+    while (!opts?.signal?.aborted) {
+      const rows = this.fetchExportPage(sql, params, watermark, lastId, pageSize);
+      if (rows.length === 0) break;
+      const jsonBatch = rows.map((row) => JSON.stringify(rowToAttempt(row))).join(',');
+      totalCount += rows.length;
+      lastId = String(rows[rows.length - 1]!.id);
+      yield { kind: 'data', text: (firstBatch ? '' : ',') + jsonBatch, records: rows.length };
+      firstBatch = false;
+      if (rows.length < pageSize) break;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    if (!opts?.signal?.aborted) {
+      yield { kind: 'meta', text: `],"count":${totalCount}}`, records: 0 };
+    }
   }
 
   exportUsage(filter: AnalyticsFilter, format: 'csv' | 'json'): string {
     const { fromIso, toIso } = resolveDateBounds(filter);
     const { sql, params } = buildWhereClause(filter, fromIso, toIso);
     const pageSize = 500;
-    const headers = [
-      'timestamp', 'providerId', 'connectionId', 'requestedModel', 'servedModel',
-      'agentId', 'projectId', 'sessionId', 'turnId', 'requestId', 'attemptId',
-      'status', 'inputTokens', 'outputTokens', 'cachedInputTokens', 'reasoningTokens',
-      'totalTokens', 'toolCalls', 'durationMs', 'ttftMs', 'tokensPerSecond',
-      'actualReportedCostNusd', 'estimatedApiCostNusd', 'costKind', 'pricingVersion',
-      'usageSource', 'verificationLevel',
-    ];
+    const watermark = Number((this.db.prepare('SELECT COALESCE(MAX(rowid), 0) AS m FROM usage_attempts').get() as { m?: number }).m ?? 0);
+    let lastId: string | null = null;
     if (format === 'json') {
       const all: UsageAttemptRecord[] = [];
-      let offset = 0;
       while (true) {
-        const rows = this.db.prepare(
-          `SELECT * FROM usage_attempts WHERE ${sql} ORDER BY timestamp DESC LIMIT ? OFFSET ?`,
-        ).all(...params, pageSize, offset) as Array<Record<string, unknown>>;
+        const rows = this.fetchExportPage(sql, params, watermark, lastId, pageSize);
         if (rows.length === 0) break;
         for (const r of rows) all.push(rowToAttempt(r));
+        lastId = String(rows[rows.length - 1]!.id);
         if (rows.length < pageSize) break;
-        offset += pageSize;
       }
       return JSON.stringify({ exportedAt: new Date().toISOString(), filter, count: all.length, records: all }, null, 2);
     }
-    const lines = [headers.join(',')];
-    let offset = 0;
+    const lines: string[] = [USAGE_EXPORT_HEADERS.join(',')];
     while (true) {
-      const rows = this.db.prepare(
-        `SELECT * FROM usage_attempts WHERE ${sql} ORDER BY timestamp DESC LIMIT ? OFFSET ?`,
-      ).all(...params, pageSize, offset) as Array<Record<string, unknown>>;
+      const rows = this.fetchExportPage(sql, params, watermark, lastId, pageSize);
       if (rows.length === 0) break;
       for (const row of rows) {
         const r = rowToAttempt(row);
-        lines.push(headers.map((h) => csvEscape((r as unknown as Record<string, unknown>)[h])).join(','));
+        lines.push(USAGE_EXPORT_HEADERS.map((h) => csvEscape((r as unknown as Record<string, unknown>)[h])).join(','));
       }
+      lastId = String(rows[rows.length - 1]!.id);
       if (rows.length < pageSize) break;
-      offset += pageSize;
     }
     return lines.join('\n') + '\n';
   }
@@ -1674,7 +1806,7 @@ export class InsightsService {
   }
 
   getOverview(connections: ProviderConnectionPublic[]): InsightsOverview {
-    const summary = this.getUsageAnalytics({ preset: 'last_30_days' });
+    const summary = this.computeAnalyticsSummary({ preset: 'last_30_days' }, ['model', 'agent']);
     const accounts = this.getAccountsAndLimits(connections);
     const activeAccounts = accounts.filter((a) => a.accountStatus === 'connected' || a.accountStatus === 'ready').length;
     const accountsNearLimits = accounts.filter((a) =>
@@ -1683,11 +1815,9 @@ export class InsightsService {
     const topModel = summary.byModel[0]
       ? { model: summary.byModel[0].label, providerId: summary.byModel[0].sublabel ?? '', requests: summary.byModel[0].requests, tokens: summary.byModel[0].totalTokens }
       : null;
-    const topAgent = summary.byAgent.find((a) => a.key !== 'unassigned')
-      ? (() => {
-          const a = summary.byAgent.find((x) => x.key !== 'unassigned')!;
-          return { agentId: a.key, name: a.label, requests: a.requests, tokens: a.totalTokens };
-        })()
+    const topAgentRow = summary.byAgent.find((a) => a.key !== 'unassigned');
+    const topAgent = topAgentRow
+      ? { agentId: topAgentRow.key, name: topAgentRow.label, requests: topAgentRow.requests, tokens: topAgentRow.totalTokens }
       : null;
     const rec = this.getRecommendations({ taskType: 'coding', priority: 'best_value', onlyConnected: true, requireTools: false, requireVision: false }, connections);
 
@@ -1707,8 +1837,4 @@ export class InsightsService {
       preTrackingNote: 'Messages created before Kimia v0.6.0 do not include token usage and are reported as "Not recorded" (never backfilled).',
     };
   }
-}
-
-function recordsFromRows(rows: Array<Record<string, unknown>>): UsageAttemptRecord[] {
-  return rows.map(rowToAttempt);
 }

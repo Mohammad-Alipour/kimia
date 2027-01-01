@@ -342,6 +342,7 @@ export const IPC_CONTRACT = {
       projectId: z.string().optional(),
     }),
   },
+  insightsCancelUsageExport: { req: z.object({}).optional() },
   insightsDeleteUsage: { req: z.object({ beforeIso: z.string().optional(), confirmed: z.literal(true) }) },
   insightsCapabilityMatrix: { req: z.object({}).optional() },
   insightsAccountsAndLimits: { req: z.object({}).optional() },

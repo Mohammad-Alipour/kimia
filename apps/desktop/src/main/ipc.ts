@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AppError, IPC_CONTRACT, KIMIA_LATEST_RELEASE_URL,
   KIMIA_HOMEBREW_UPGRADE_CMD, type AppIconMode, type IpcChannelName } from '@kimi-bot/protocol';
-import type { Orchestrator } from '@kimi-bot/core';
+import { runUsageExportWithDialog, type Orchestrator } from '@kimi-bot/core';
+import type { AnalyticsFilter } from '@kimi-bot/protocol';
 import { canonicalExisting } from '@kimi-bot/tools';
 import type { BrowserWorkspace } from './browser.js';
 import type { DockIconController } from './app-icon.js';
@@ -24,6 +25,8 @@ export interface MainContext {
   getTrayStatus?: () => { visible: boolean; itemLabels: string[] };
   refreshMenu?: (lang: string) => void;
 }
+
+let activeUsageExportController: AbortController | null = null;
 
 export function registerIpcHandlers(ctx: MainContext): void {
   const { win, orch, browser } = ctx;
@@ -552,14 +555,38 @@ async function dispatch(
     case 'insightsUsageAttempts':
       return orch.insights.listUsageAttempts((p ?? { preset: 'last_30_days' }) as never, (p?.limit as number | undefined) ?? 200);
     case 'insightsExportUsage': {
-      const data = orch.insights.exportUsage(p as never, p.format as 'csv' | 'json');
-      const r = await dialog.showSaveDialog(win, {
-        title: 'Export AI Insights Usage',
-        defaultPath: `kimia-usage-${new Date().toISOString().slice(0, 10)}.${p.format}`,
-      });
-      if (r.canceled || !r.filePath) return { exported: false, count: 0 };
-      fs.writeFileSync(r.filePath, data, 'utf8');
-      return { exported: true, path: r.filePath };
+      activeUsageExportController?.abort();
+      const ac = new AbortController();
+      activeUsageExportController = ac;
+      const format = p.format as 'csv' | 'json';
+      const defaultPath = `kimia-usage-${new Date().toISOString().slice(0, 10)}.${format}`;
+      const filter: AnalyticsFilter = {
+        preset: (p.preset as AnalyticsFilter['preset']) ?? 'last_30_days',
+        ...(p.providerId ? { providerId: String(p.providerId) } : {}),
+        ...(p.agentId ? { agentId: String(p.agentId) } : {}),
+        ...(p.projectId ? { projectId: String(p.projectId) } : {}),
+      };
+      try {
+        const res = await runUsageExportWithDialog(orch.insights, {
+          filter,
+          format,
+          defaultPath,
+          signal: ac.signal,
+          showSaveDialog: (title, dest) => dialog.showSaveDialog(win, { title, defaultPath: dest }),
+        });
+        return {
+          exported: res.exported,
+          count: res.count,
+          ...(res.path ? { path: res.path } : {}),
+          ...(res.cancelled ? { cancelled: true } : {}),
+        };
+      } finally {
+        if (activeUsageExportController === ac) activeUsageExportController = null;
+      }
+    }
+    case 'insightsCancelUsageExport': {
+      activeUsageExportController?.abort();
+      return { cancelled: true };
     }
     case 'insightsDeleteUsage':
       return orch.insights.deleteUsageData({ beforeIso: p.beforeIso as string | undefined });
