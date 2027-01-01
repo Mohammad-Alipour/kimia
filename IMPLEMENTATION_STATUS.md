@@ -1,3 +1,28 @@
+# Implementation Status — Kimia
+
+## 2027-01-01 — PR 02: Cancel stalled HTTP streams and bound parsing (baseline `main@a332fd2`, merged `origin/main`)
+
+- **Before / Baseline:**
+  - `openSsePost` removed the caller's `abort` listener as soon as HTTP headers arrived, disconnecting `fetch`'s `AbortController` during body reads.
+  - `readSseStream` and `streamOllamaChat` / `createOllamaToolProvider` awaited `reader.read()` without racing against `AbortSignal` or a stream deadline; `probe.ts` confirmed an idle stream remained `pending` 150 ms after `abort()` and resolved `done` on EOF.
+  - `readSseStream` truncated oversized buffers (`> 4,000,000` chars) to the last `100,000` chars, risking event-boundary corruption, and left a stray `\r` prefix when `\r\n\r\n` split across chunks.
+  - `streamOpenAiChat` retried *any* HTTP 400 after stripping `stream_options`, even on unrelated validation errors.
+- **Changes (`packages/core/src/providers/api-clients.ts`, `packages/core/src/providers/tool-clients.ts`, `test/unit/provider-api-clients.test.ts`):**
+  - Kept the parent `AbortSignal` connected across the full response body lifetime via `WeakMap` cleanup consumed in `readSseStream` `finally` (zero listener leaks across success, error, and cancel paths).
+  - Added `readNextChunk()` racing `reader.read()` against `AbortSignal` and separate stream deadlines (`streamTimeoutMs`, distinct from `timeoutMs` connect deadline), rejecting with `TURN_CANCELLED` or `PROVIDER_NETWORK_ERROR` before calling `reader.cancel()` and releasing locks in `finally`.
+  - Normalized split CRLF (`\r\n`, `\r`, `\n`) across chunk boundaries via `pendingCr`, preserved split UTF-8 sequences via streaming `TextDecoder`, checked `signal?.aborted` at EOF and before returning completion/tool calls, and failed explicitly with `PROVIDER_INVALID_RESPONSE` on frames exceeding `4,000,000` chars.
+  - Restricted `streamOpenAiChat` HTTP 400 fallback to errors explicitly mentioning `stream_options` or `include_usage` when not aborted.
+  - Applied identical pre-fetch abort, `readNextChunk`, EOF abort check, buffer bound, and cleanup fixes to `streamOllamaChat` and `createOllamaToolProvider` (plus post-stream abort guards in `createOpenAiToolProvider`, `createAnthropicToolProvider`, and `createGeminiToolProvider`).
+- **Verification observed (local macOS arm64, synthetic/in-memory & loopback fixtures, no live paid inference):**
+  - `probe.ts`: `abort while idle` now settles immediately with `TURN_CANCELLED` and `closed = true`.
+  - `test/unit/provider-api-clients.test.ts`: **18/18 PASS**.
+  - Focused suites (`provider-api-clients`, `universal-agent-tools`, `universal-providers`, `ai-insights` with `--maxWorkers=2`): **4 files / 50 tests PASS**.
+  - `npm test -- --maxWorkers=3`: **32/33 files (215/216 tests) PASS** in parallel; the 1 timing-sensitive test (`ai-insights.test.ts` 800ms app-server timeout under parallel load) passed **23/23** when run standalone.
+  - `npm run lint`, `npm run typecheck`, `npm run build`, `npm run secret:scan` (354 files, 0 hits), and `git diff --check`: **PASS**.
+  - **Limits:** No live paid external API calls were made; Electron E2E (`npm run test:e2e`) was not run in this PR.
+
+---
+
 # Implementation Status — Phase 03: Isolate late ACP events and settle timed-out turns
 
 **2027-01-01 · `fix/acp-turn-lifecycle` · originally based on `main` `a332fd2` (v0.6.1), now merged with `origin/main` `4f579c21672a59d403f5d5d843aca1e7b6c4cf39` (v0.7.0, includes merged Phase 01 PR #23 and v0.7.0 PR #24)** · PR [#27](https://github.com/Mohammad-Alipour/kimia/pull/27) against `main`, open for review (NOT merged). **Prerequisite 01 status:** Phase 01 merged into `main` as merge commit `4f579c2`; branch synced via regular merge (`origin/main` merged into `fix/acp-turn-lifecycle`, no history rewrite/force-push). Only conflict was `IMPLEMENTATION_STATUS.md` prepend, resolved keeping both Phase 03 and Phase 01 ledgers.
@@ -50,6 +75,7 @@
   - Electron `contextBridge` strips custom `Error.code` on rejected IPC promises crossing to renderer (pre-existing platform behavior); main-process tests assert `code === 'EMERGENCY_STOP_ACTIVE'`, renderer E2E asserts the specific AppError message.
   - Gateway still cannot undo external side effects a tool already executed before Stop (`gateway.ts` post-handler token check unchanged); task-creation and new-dispatch side effects are now gated. Gateway protocol changes were intentionally left out of this minimal phase.
   - Validation used fixture ACP, synthetic data and disposable SQLite profiles; no live paid provider calls, no packaged DMG upgrade run and no real OS-level crash/power-loss simulation in this slice. PR #22 (`feat/whats-new-dialog`) is still open separately and not part of this base.
+>>>>>>> origin/main
 
 ---
 

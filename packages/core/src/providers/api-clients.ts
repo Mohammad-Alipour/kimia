@@ -89,8 +89,9 @@ async function fetchJsonOrThrow(url: string, init: RequestInit, secrets: string[
   }
 }
 
-export async function httpErrorFromResponse(res: Response, secrets: string[], url: string): Promise<AppError> {
+export async function httpErrorFromResponse(res: Response, secrets: string[], url: string, signal?: AbortSignal): Promise<AppError> {
   const body = redactSecretsInText(await readBoundedText(res, 2500), secrets);
+  if (signal?.aborted) return new AppError('TURN_CANCELLED', 'Request was cancelled');
   let msg = body || `HTTP ${res.status}`;
   try {
     const j = JSON.parse(body) as { error?: { message?: string } | string; message?: string };
@@ -117,11 +118,119 @@ export interface SseEventBlock {
   data: string;
 }
 
-export async function readSseStream(res: Response, onEvent: (ev: SseEventBlock) => void, signal?: AbortSignal): Promise<void> {
-  if (!res.body) throw new AppError('PROVIDER_INVALID_RESPONSE', 'Streaming response has no body');
+export interface ReadSseOptions {
+  streamTimeoutMs?: number;
+}
+
+export const MAX_STREAM_BUFFER_CHARS = 4_000_000;
+export const DEFAULT_CONNECT_TIMEOUT_MS = 60_000;
+export const DEFAULT_STREAM_TIMEOUT_MS = 30 * 60_000;
+
+const responseAbortCleanups = new WeakMap<Response, () => void>();
+
+function registerResponseCleanup(res: Response, cleanup: () => void): void {
+  const prev = responseAbortCleanups.get(res);
+  responseAbortCleanups.set(res, () => {
+    try { prev?.(); } finally { cleanup(); }
+  });
+}
+
+function consumeResponseCleanup(res: Response): void {
+  const fn = responseAbortCleanups.get(res);
+  if (fn) {
+    responseAbortCleanups.delete(res);
+    fn();
+  }
+}
+
+export async function readNextChunk(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal | undefined,
+  deadlineAt: number | null,
+  cancelMessage: string,
+  timeoutMessage: string,
+): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>> {
+  if (signal?.aborted) {
+    await reader.cancel().catch(() => undefined);
+    throw new AppError('TURN_CANCELLED', cancelMessage);
+  }
+  const remainingMs = deadlineAt === null ? null : deadlineAt - Date.now();
+  if (remainingMs !== null && remainingMs <= 0) {
+    await reader.cancel().catch(() => undefined);
+    throw new AppError('PROVIDER_NETWORK_ERROR', timeoutMessage);
+  }
+
+  let onAbort: (() => void) | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let outcomeErr: AppError | null = null;
+  try {
+    const waiters: Array<Promise<never>> = [];
+    if (signal) {
+      waiters.push(new Promise<never>((_resolve, reject) => {
+        onAbort = () => {
+          outcomeErr = new AppError('TURN_CANCELLED', cancelMessage);
+          reject(outcomeErr);
+          void reader.cancel().catch(() => undefined);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+      }));
+    }
+    if (remainingMs !== null) {
+      waiters.push(new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          outcomeErr = new AppError('PROVIDER_NETWORK_ERROR', timeoutMessage);
+          reject(outcomeErr);
+          void reader.cancel().catch(() => undefined);
+        }, remainingMs);
+      }));
+    }
+    if (waiters.length === 0) {
+      return await reader.read();
+    }
+    const result = await Promise.race([reader.read(), ...waiters]);
+    if (outcomeErr) throw outcomeErr;
+    return result;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+export async function readSseStream(
+  res: Response,
+  onEvent: (ev: SseEventBlock) => void,
+  signal?: AbortSignal,
+  opts?: ReadSseOptions,
+): Promise<void> {
+  if (signal?.aborted) {
+    try { await res.body?.cancel(); } catch { /* ignore */ }
+    consumeResponseCleanup(res);
+    throw new AppError('TURN_CANCELLED', 'Streaming request cancelled');
+  }
+  if (!res.body) {
+    consumeResponseCleanup(res);
+    throw new AppError('PROVIDER_INVALID_RESPONSE', 'Streaming response has no body');
+  }
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buffer = '';
+  let pendingCr = false;
+  const streamTimeoutMs = opts?.streamTimeoutMs ?? DEFAULT_STREAM_TIMEOUT_MS;
+  const deadlineAt = Number.isFinite(streamTimeoutMs) && streamTimeoutMs > 0 ? Date.now() + streamTimeoutMs : null;
+
+  const normalizeChunkLines = (raw: string, isEof: boolean): string => {
+    let text = raw;
+    if (pendingCr) {
+      pendingCr = false;
+      text = '\n' + text;
+    }
+    if (!isEof && text.endsWith('\r')) {
+      pendingCr = true;
+      text = text.slice(0, -1);
+    }
+    return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  };
+
   const flushBlock = (rawBlock: string) => {
     const lines = rawBlock.split('\n');
     let eventName: string | null = null;
@@ -140,31 +249,53 @@ export async function readSseStream(res: Response, onEvent: (ev: SseEventBlock) 
   };
   try {
     while (true) {
-      if (signal?.aborted) {
-        await reader.cancel().catch(() => undefined);
-        throw new AppError('TURN_CANCELLED', 'Streaming request cancelled');
-      }
-      const { done, value } = await reader.read();
+      const { done, value } = await readNextChunk(
+        reader,
+        signal,
+        deadlineAt,
+        'Streaming request cancelled',
+        'Streaming response timed out',
+      );
       if (done) {
-        buffer += dec.decode();
+        const tail = dec.decode();
+        if (tail || pendingCr) {
+          buffer += normalizeChunkLines(tail, true);
+        }
         break;
       }
-      buffer += dec.decode(value, { stream: true });
-      buffer = buffer.replace(/\r\n/g, '\n');
+      buffer += normalizeChunkLines(dec.decode(value, { stream: true }), false);
       let idx: number;
       while ((idx = buffer.indexOf('\n\n')) !== -1) {
         const block = buffer.slice(0, idx);
         buffer = buffer.slice(idx + 2);
         flushBlock(block);
+        if (signal?.aborted) {
+          await reader.cancel().catch(() => undefined);
+          throw new AppError('TURN_CANCELLED', 'Streaming request cancelled');
+        }
       }
-      if (buffer.length > 4_000_000) buffer = buffer.slice(-100_000);
+      if (buffer.length > MAX_STREAM_BUFFER_CHARS) {
+        throw new AppError('PROVIDER_INVALID_RESPONSE', 'Streaming response frame exceeded maximum buffer size');
+      }
     }
-    if (buffer.trim()) flushBlock(buffer);
+    if (signal?.aborted) {
+      throw new AppError('TURN_CANCELLED', 'Streaming request cancelled');
+    }
+    if (buffer.trim()) {
+      if (buffer.length > MAX_STREAM_BUFFER_CHARS) {
+        throw new AppError('PROVIDER_INVALID_RESPONSE', 'Streaming response frame exceeded maximum buffer size');
+      }
+      flushBlock(buffer);
+    }
+    if (signal?.aborted) {
+      throw new AppError('TURN_CANCELLED', 'Streaming request cancelled');
+    }
   } catch (err) {
     await reader.cancel().catch(() => undefined);
     throw err;
   } finally {
     try { reader.releaseLock(); } catch { /* ignore */ }
+    consumeResponseCleanup(res);
   }
 }
 
@@ -177,8 +308,15 @@ export async function openSsePost(
   timeoutMs: number,
   onHeaders?: (headers: Headers) => void,
 ): Promise<Response> {
+  if (signal?.aborted) {
+    throw new AppError('TURN_CANCELLED', 'Request was cancelled');
+  }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let connectTimedOut = false;
+  const timer = setTimeout(() => {
+    connectTimedOut = true;
+    controller.abort();
+  }, timeoutMs);
   const onAbort = () => controller.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
   let res: Response;
@@ -193,16 +331,28 @@ export async function openSsePost(
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
     if (signal?.aborted) throw new AppError('TURN_CANCELLED', 'Request was cancelled');
+    if (connectTimedOut) throw new AppError('PROVIDER_NETWORK_ERROR', `Timed out connecting to ${new URL(url).origin}`);
     throw new AppError('PROVIDER_NETWORK_ERROR', `Could not connect to ${new URL(url).origin}: ${redactSecretsInText((err as Error)?.message || String(err), secrets)}`);
   }
-  // Wrap body release to clear timer once stream finishes.
-  const origBody = res.body;
-  void timer;
-  // Clear connect timer once headers received — stream itself is bounded by caller timeout (30 min).
+  // Clear connect timer once headers received; keep parent abort signal connected for the body lifetime.
   clearTimeout(timer);
-  signal?.removeEventListener('abort', onAbort);
-  void origBody;
-  if (!res.ok) throw await httpErrorFromResponse(res, secrets, url);
+  if (signal?.aborted) {
+    signal.removeEventListener('abort', onAbort);
+    try { await res.body?.cancel(); } catch { /* ignore */ }
+    throw new AppError('TURN_CANCELLED', 'Request was cancelled');
+  }
+  if (!res.ok) {
+    try {
+      throw await httpErrorFromResponse(res, secrets, url, signal);
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+  if (res.body && signal) {
+    registerResponseCleanup(res, () => signal.removeEventListener('abort', onAbort));
+  } else {
+    signal?.removeEventListener('abort', onAbort);
+  }
   if (onHeaders) {
     try { onHeaders(res.headers); } catch { /* never fail stream on header telemetry */ }
   }
@@ -261,6 +411,12 @@ export async function listOpenRouterFreeModels(baseUrl = 'https://openrouter.ai/
   return all.filter((m) => m.free === true);
 }
 
+function isStreamOptionsUnsupportedError(err: unknown): boolean {
+  if (!(err instanceof AppError) || err.code !== 'PROVIDER_HTTP_ERROR') return false;
+  if (!/HTTP 400/i.test(err.message)) return false;
+  return /\b(stream_options|include_usage)\b/i.test(err.message);
+}
+
 export async function streamOpenAiChat(opts: {
   baseUrl: string;
   apiKey: string | null;
@@ -268,6 +424,7 @@ export async function streamOpenAiChat(opts: {
   messages: ChatMessageInput[];
   signal?: AbortSignal;
   timeoutMs?: number;
+  streamTimeoutMs?: number;
   maxTokens?: number;
   onHeaders?: (headers: Headers) => void;
 } & StreamCallbacks): Promise<StreamResult> {
@@ -285,12 +442,12 @@ export async function streamOpenAiChat(opts: {
   };
   let res: Response;
   try {
-    res = await openSsePost(`${base}/chat/completions`, headers, bodyPayload, secrets, opts.signal, opts.timeoutMs ?? 60_000, opts.onHeaders);
+    res = await openSsePost(`${base}/chat/completions`, headers, bodyPayload, secrets, opts.signal, opts.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS, opts.onHeaders);
   } catch (err) {
     // Some older OpenAI-compatible local servers reject stream_options with HTTP 400.
-    if (err instanceof AppError && err.code === 'PROVIDER_HTTP_ERROR' && /HTTP 400/i.test(err.message)) {
+    if (!opts.signal?.aborted && isStreamOptionsUnsupportedError(err)) {
       delete bodyPayload.stream_options;
-      res = await openSsePost(`${base}/chat/completions`, headers, bodyPayload, secrets, opts.signal, opts.timeoutMs ?? 60_000, opts.onHeaders);
+      res = await openSsePost(`${base}/chat/completions`, headers, bodyPayload, secrets, opts.signal, opts.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS, opts.onHeaders);
     } else {
       throw err;
     }
@@ -323,8 +480,11 @@ export async function streamOpenAiChat(opts: {
       if (err instanceof AppError) throw err;
       // Ignore non-JSON keepalive chunks.
     }
-  }, opts.signal);
-  if (!full.trim() && !opts.signal?.aborted) {
+  }, opts.signal, { streamTimeoutMs: opts.streamTimeoutMs });
+  if (opts.signal?.aborted) {
+    throw new AppError('TURN_CANCELLED', 'Streaming request cancelled');
+  }
+  if (!full.trim()) {
     throw new AppError('PROVIDER_EMPTY_RESPONSE', 'Provider returned an empty completion');
   }
   return { text: full, model: modelName, usage };
@@ -366,12 +526,21 @@ export async function streamOllamaChat(opts: {
   messages: ChatMessageInput[];
   signal?: AbortSignal;
   timeoutMs?: number;
+  streamTimeoutMs?: number;
 } & StreamCallbacks): Promise<StreamResult> {
+  if (opts.signal?.aborted) {
+    throw new AppError('TURN_CANCELLED', 'Ollama request cancelled');
+  }
   const base = ollamaNativeBase(opts.baseUrl);
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 10 * 60_000);
+  const connectTimeoutMs = Math.min(opts.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_CONNECT_TIMEOUT_MS);
+  let connectTimedOut = false;
+  const connectTimer = setTimeout(() => {
+    connectTimedOut = true;
+    controller.abort();
+  }, connectTimeoutMs);
   let res: Response;
   try {
     res = await fetch(`${base}/api/chat`, {
@@ -381,14 +550,24 @@ export async function streamOllamaChat(opts: {
       signal: controller.signal,
     });
   } catch {
-    clearTimeout(timer);
+    clearTimeout(connectTimer);
     opts.signal?.removeEventListener('abort', onAbort);
     if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'Ollama request cancelled');
+    if (connectTimedOut) throw new AppError('PROVIDER_NETWORK_ERROR', `Timed out connecting to Ollama at ${new URL(base).origin}`);
     throw new AppError('PROVIDER_NETWORK_ERROR', `Cannot reach Ollama at ${new URL(base).origin}. Make sure Ollama is running (open Ollama or run \`ollama serve\`).`);
   }
+  clearTimeout(connectTimer);
+  if (opts.signal?.aborted) {
+    opts.signal.removeEventListener('abort', onAbort);
+    try { await res.body?.cancel(); } catch { /* ignore */ }
+    throw new AppError('TURN_CANCELLED', 'Ollama request cancelled');
+  }
   if (!res.ok) {
-    clearTimeout(timer);
-    throw await httpErrorFromResponse(res, [], `${base}/api/chat`);
+    try {
+      throw await httpErrorFromResponse(res, [], `${base}/api/chat`, opts.signal);
+    } finally {
+      opts.signal?.removeEventListener('abort', onAbort);
+    }
   }
   let full = '';
   const usage: Record<string, unknown> = {};
@@ -411,32 +590,64 @@ export async function streamOllamaChat(opts: {
       if (err instanceof AppError) throw err;
     }
   };
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  const streamTimeoutMs = opts.streamTimeoutMs ?? opts.timeoutMs ?? 10 * 60_000;
+  const deadlineAt = Number.isFinite(streamTimeoutMs) && streamTimeoutMs > 0 ? Date.now() + streamTimeoutMs : null;
   try {
     if (!res.body) throw new AppError('PROVIDER_INVALID_RESPONSE', 'Ollama stream has no body');
-    const reader = res.body.getReader();
+    reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = '';
     while (true) {
-      if (opts.signal?.aborted) {
-        await reader.cancel().catch(() => undefined);
-        throw new AppError('TURN_CANCELLED', 'Ollama stream cancelled');
+      const { done, value } = await readNextChunk(
+        reader,
+        opts.signal,
+        deadlineAt,
+        'Ollama stream cancelled',
+        'Ollama stream timed out',
+      );
+      if (done) {
+        buf += dec.decode();
+        break;
       }
-      const { done, value } = await reader.read();
-      if (done) break;
       buf += dec.decode(value, { stream: true });
       let nl: number;
       while ((nl = buf.indexOf('\n')) !== -1) {
         const line = buf.slice(0, nl);
         buf = buf.slice(nl + 1);
         handleLine(line);
+        if (opts.signal?.aborted) {
+          await reader.cancel().catch(() => undefined);
+          throw new AppError('TURN_CANCELLED', 'Ollama stream cancelled');
+        }
+      }
+      if (buf.length > MAX_STREAM_BUFFER_CHARS) {
+        throw new AppError('PROVIDER_INVALID_RESPONSE', 'Ollama stream frame exceeded maximum buffer size');
       }
     }
+    if (opts.signal?.aborted) {
+      throw new AppError('TURN_CANCELLED', 'Ollama stream cancelled');
+    }
+    if (buf.length > MAX_STREAM_BUFFER_CHARS) {
+      throw new AppError('PROVIDER_INVALID_RESPONSE', 'Ollama stream frame exceeded maximum buffer size');
+    }
     handleLine(buf);
+    if (opts.signal?.aborted) {
+      throw new AppError('TURN_CANCELLED', 'Ollama stream cancelled');
+    }
+  } catch (err) {
+    if (reader) await reader.cancel().catch(() => undefined);
+    throw err;
   } finally {
-    clearTimeout(timer);
+    if (reader) {
+      try { reader.releaseLock(); } catch { /* ignore */ }
+    }
     opts.signal?.removeEventListener('abort', onAbort);
   }
-  if (!full.trim() && !opts.signal?.aborted) throw new AppError('PROVIDER_EMPTY_RESPONSE', 'Ollama returned an empty response (check that the model is pulled locally)');
+  if (opts.signal?.aborted) {
+    throw new AppError('TURN_CANCELLED', 'Ollama stream cancelled');
+  }
+  if (!full.trim()) throw new AppError('PROVIDER_EMPTY_RESPONSE', 'Ollama returned an empty response (check that the model is pulled locally)');
   return { text: full, usage };
 }
 
@@ -461,6 +672,8 @@ export async function streamAnthropicChat(opts: {
   system?: string;
   messages: ChatMessageInput[];
   signal?: AbortSignal;
+  timeoutMs?: number;
+  streamTimeoutMs?: number;
   maxTokens?: number;
   onHeaders?: (headers: Headers) => void;
 } & StreamCallbacks): Promise<StreamResult> {
@@ -473,7 +686,7 @@ export async function streamAnthropicChat(opts: {
     { model: opts.model, max_tokens: opts.maxTokens ?? 8192, ...(opts.system ? { system: opts.system } : {}), messages: conv, stream: true },
     secrets,
     opts.signal,
-    60_000,
+    opts.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS,
     opts.onHeaders,
   );
   let full = '';
@@ -507,8 +720,9 @@ export async function streamAnthropicChat(opts: {
     } catch (err) {
       if (err instanceof AppError) throw err;
     }
-  }, opts.signal);
-  if (!full.trim() && !opts.signal?.aborted) throw new AppError('PROVIDER_EMPTY_RESPONSE', 'Anthropic returned an empty response');
+  }, opts.signal, { streamTimeoutMs: opts.streamTimeoutMs });
+  if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'Streaming request cancelled');
+  if (!full.trim()) throw new AppError('PROVIDER_EMPTY_RESPONSE', 'Anthropic returned an empty response');
   return { text: full, model: servedModel, usage };
 }
 
@@ -543,6 +757,8 @@ export async function streamGeminiChat(opts: {
   system?: string;
   messages: ChatMessageInput[];
   signal?: AbortSignal;
+  timeoutMs?: number;
+  streamTimeoutMs?: number;
   maxTokens?: number;
 } & StreamCallbacks): Promise<StreamResult> {
   const base = validateProviderBaseUrl(opts.baseUrl);
@@ -555,7 +771,7 @@ export async function streamGeminiChat(opts: {
   const body: Record<string, unknown> = { contents };
   if (opts.system) body.systemInstruction = { parts: [{ text: opts.system }] };
   if (opts.maxTokens) body.generationConfig = { maxOutputTokens: opts.maxTokens };
-  const res = await openSsePost(url, { 'x-goog-api-key': opts.apiKey }, body, secrets, opts.signal, 60_000);
+  const res = await openSsePost(url, { 'x-goog-api-key': opts.apiKey }, body, secrets, opts.signal, opts.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
   let full = '';
   let usage: Record<string, unknown> | null = null;
   await readSseStream(res, (ev) => {
@@ -583,7 +799,8 @@ export async function streamGeminiChat(opts: {
     } catch (err) {
       if (err instanceof AppError) throw err;
     }
-  }, opts.signal);
-  if (!full.trim() && !opts.signal?.aborted) throw new AppError('PROVIDER_EMPTY_RESPONSE', 'Gemini returned an empty response');
+  }, opts.signal, { streamTimeoutMs: opts.streamTimeoutMs });
+  if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'Streaming request cancelled');
+  if (!full.trim()) throw new AppError('PROVIDER_EMPTY_RESPONSE', 'Gemini returned an empty response');
   return { text: full, usage };
 }
