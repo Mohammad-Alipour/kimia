@@ -478,6 +478,12 @@ export class RepositoryStore {
     }).message;
   }
 
+  appendTextToMessageById(id: string, text: string): Message | null {
+    if (!text) return this.getMessage(id);
+    this.db.run('UPDATE messages SET content = content || ?, updated_at = ? WHERE id = ?', text, nowIso(), id);
+    return this.getMessage(id);
+  }
+
   getMessage(id: string): Message | null {
     const r = this.db.get('SELECT * FROM messages WHERE id = ?', id);
     return r ? this.rowToMessage(r) : null;
@@ -1363,14 +1369,20 @@ export class RepositoryStore {
     this.db.run('UPDATE routine_runs SET task_id = ? WHERE routine_id = ? AND scheduled_at = ?', taskId, routineId, scheduledAt);
   }
 
-  failRoutineRunOccurrence(routineId: string, scheduledAt: string, reason: string): void {
-    this.db.run(
-      "UPDATE routine_runs SET status = 'failed', reason = ? WHERE routine_id = ? AND scheduled_at = ? AND status = 'started'",
+  failRoutineRunOccurrence(routineId: string, scheduledAt: string, reason: string, status: 'failed' | 'cancelled' | 'skipped' = 'failed'): boolean {
+    const updated = this.db.run(
+      'UPDATE routine_runs SET status = ?, reason = ? WHERE routine_id = ? AND scheduled_at = ? AND status = ?',
+      status,
       reason.slice(0, 400),
       routineId,
       scheduledAt,
+      'started',
     );
-    this.db.run("UPDATE routines SET last_status = 'failed', updated_at = ? WHERE id = ?", nowIso(), routineId);
+    const changes = Number((updated as { changes?: number } | undefined)?.changes ?? 0);
+    if (changes > 0) {
+      this.db.run('UPDATE routines SET last_status = ?, updated_at = ? WHERE id = ?', status, nowIso(), routineId);
+    }
+    return changes > 0;
   }
 
   setArtifactsTaskId(artifactIds: string[], taskId: string): void {

@@ -10,8 +10,14 @@ export function RunErrorBanner({ err, conversationId }: { err: PresentedRunError
   const [showDetails, setShowDetails] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const title = err.category === 'session_stale' ? t('runErrSessionTitle') : err.category === 'auth' ? t('runErrAuthTitle') : t('runErrGenericTitle');
-  const body = err.category === 'session_stale' ? t('runErrSessionBody') : err.category === 'auth' ? t('runErrAuthBody') : ('Your local chat history is kept. You can send a new message or inspect the technical details below.');
+  const title = err.category === 'session_stale' ? t('runErrSessionTitle') : err.category === 'auth' ? t('runErrAuthTitle') : err.category === 'timeout' ? 'Turn timed out — recovery required' : t('runErrGenericTitle');
+  const body = err.category === 'session_stale'
+    ? t('runErrSessionBody')
+    : err.category === 'auth'
+      ? t('runErrAuthBody')
+      : err.category === 'timeout'
+        ? 'The turn outcome and side effects are uncertain. New work on this session is paused until you start a new session or retry the session below.'
+        : ('Your local chat history is kept. You can send a new message or inspect the technical details below.');
 
   const runRecovery = async (mode: 'resume' | 'new') => {
     setBusy(mode);

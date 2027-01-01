@@ -1,4 +1,4 @@
-export type RunErrorCategory = 'session_stale' | 'auth' | 'engine_crash' | 'generic';
+export type RunErrorCategory = 'session_stale' | 'auth' | 'engine_crash' | 'timeout' | 'generic';
 
 export interface RunErrorClassification {
   category: RunErrorCategory;
@@ -13,6 +13,13 @@ export function isStaleSessionError(message: string): boolean {
 }
 
 export function classifyRunError(message: string, code?: string | null, providerLabel?: string | null): RunErrorClassification {
+  if (code === 'TURN_TIMEOUT') {
+    return {
+      category: 'timeout',
+      friendlySummary: 'The turn timed out and its outcome is uncertain. New work on this session is stopped until you recover it with a new or resumed engine session.',
+      canRecoverSession: true,
+    };
+  }
   if (isStaleSessionError(message)) {
     return {
       category: 'session_stale',

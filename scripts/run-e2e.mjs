@@ -534,8 +534,26 @@ try {
     await page.click('[data-testid="menu-emergency-stop"]');
     await page.waitForSelector('[data-testid="emergency-banner"]', { timeout: 8000 });
     assert((await invoke('appGetState')).emergencyStopped === true, 'emergency flag true');
+    assert((await invoke('securityGetState')).emergencyStopped === true, 'securityGetState emergency flag true');
+    const projects = await invoke('projectsList');
+    const projectId = projects[0]?.id;
+    const agents = projectId ? await invoke('agentsList', { projectId }) : [];
+    const targetAgent = agents.find((a) => !a.archivedAt) || agents[0];
+    let blockedMsg = 'NO_TARGET_AGENT';
+    if (projectId && targetAgent) {
+      blockedMsg = await page.evaluate(async ([pid, aid]) => {
+        try {
+          await window.kimiBot.invoke('taskCreate', { projectId: pid, agentId: aid, brief: 'Must be blocked during emergency stop', priority: 40, dependsOnIds: [], useWorktree: false });
+          return 'NOT_BLOCKED';
+        } catch (err) {
+          return String(err?.message || err);
+        }
+      }, [projectId, targetAgent.id]);
+    }
+    assert(/Emergency Stop is active/i.test(blockedMsg), `new task rejected with Emergency Stop message during stop, got ${blockedMsg}`);
     await page.click('[data-testid="resume-stop-btn"]');
     await page.waitForSelector('[data-testid="emergency-banner"]', { state: 'detached', timeout: 8000 });
+    assert((await invoke('securityGetState')).emergencyStopped === false, 'emergency flag false after explicit Resume');
   });
 
   await step('12 Memory add + FTS search via Memory overlay', async () => {

@@ -330,7 +330,7 @@ function buildNativeTrayMenu(): Electron.Menu {
       ? {
           label: 'Resume Agents',
           click: () => {
-            orch?.securityResumeAfterStop();
+            try { orch?.securityResumeAfterStop(); } catch { /* stop cancellation still in flight; keep stopped state visible */ }
             scheduleTrayUpdate();
           },
         }

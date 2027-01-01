@@ -1,6 +1,14 @@
 import { AppError } from '@kimi-bot/protocol';
 import { randomUUID } from 'node:crypto';
-import { openSsePost, readSseStream, httpErrorFromResponse, type ChatMessageInput } from './api-clients.js';
+import {
+  openSsePost,
+  readSseStream,
+  httpErrorFromResponse,
+  readNextChunk,
+  MAX_STREAM_BUFFER_CHARS,
+  DEFAULT_CONNECT_TIMEOUT_MS,
+  type ChatMessageInput,
+} from './api-clients.js';
 import { redactSecretsInText } from '../mcp-secrets.js';
 
 export interface ToolSpec {
@@ -101,6 +109,10 @@ export function createOpenAiToolProvider(opts: {
         }
       }, opts.signal);
 
+      if (opts.signal?.aborted) {
+        throw new AppError('TURN_CANCELLED', 'Streaming request cancelled');
+      }
+
       const toolCalls: ToolCallItem[] = [...calls.values()]
         .filter((c) => c.name.trim())
         .map((c, i) => ({ id: c.id || `call_${i}_${randomUUID().slice(0, 8)}`, name: c.name.trim(), argumentsJson: c.args || '{}' }));
@@ -175,6 +187,10 @@ export function createAnthropicToolProvider(opts: {
           throw new AppError('PROVIDER_STREAM_ERROR', redactSecretsInText(String((j.error as Record<string, unknown>).message || 'Anthropic stream error'), secrets));
         }
       }, opts.signal);
+
+      if (opts.signal?.aborted) {
+        throw new AppError('TURN_CANCELLED', 'Streaming request cancelled');
+      }
 
       const assistantContent: Array<Record<string, unknown>> = [];
       const toolCalls: ToolCallItem[] = [];
@@ -256,6 +272,10 @@ export function createGeminiToolProvider(opts: {
         }
       }, opts.signal);
 
+      if (opts.signal?.aborted) {
+        throw new AppError('TURN_CANCELLED', 'Streaming request cancelled');
+      }
+
       const parts: Array<Record<string, unknown>> = [];
       if (text) parts.push({ text });
       for (const c of calls) parts.push({ functionCall: { name: c.name, args: c.args } });
@@ -292,9 +312,17 @@ export function createOllamaToolProvider(opts: {
 
   return {
     async step(tools: ToolSpec[]) {
+      if (opts.signal?.aborted) {
+        throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
+      }
       const controller = new AbortController();
       const onAbort = () => controller.abort();
       opts.signal?.addEventListener('abort', onAbort, { once: true });
+      let connectTimedOut = false;
+      const connectTimer = setTimeout(() => {
+        connectTimedOut = true;
+        controller.abort();
+      }, DEFAULT_CONNECT_TIMEOUT_MS);
       let res: Response;
       try {
         res = await fetch(`${base}/api/chat`, {
@@ -309,16 +337,31 @@ export function createOllamaToolProvider(opts: {
           signal: controller.signal,
         });
       } catch {
-        throw new AppError(opts.signal?.aborted ? 'TURN_CANCELLED' : 'PROVIDER_NETWORK_ERROR', opts.signal?.aborted ? 'Ollama turn cancelled' : `Cannot reach Ollama at ${base}`);
-      } finally {
+        clearTimeout(connectTimer);
         opts.signal?.removeEventListener('abort', onAbort);
+        if (opts.signal?.aborted) throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
+        if (connectTimedOut) throw new AppError('PROVIDER_NETWORK_ERROR', `Timed out connecting to Ollama at ${base}`);
+        throw new AppError('PROVIDER_NETWORK_ERROR', `Cannot reach Ollama at ${base}`);
+      }
+      clearTimeout(connectTimer);
+      if (opts.signal?.aborted) {
+        opts.signal.removeEventListener('abort', onAbort);
+        try { await res.body?.cancel(); } catch { /* ignore */ }
+        throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
       }
       if (!res.ok) {
-        const err = await httpErrorFromResponse(res, [], `${base}/api/chat`);
-        if (err.code === 'PROVIDER_HTTP_ERROR' && /tool/i.test(err.message)) throw new AppError('TOOLS_UNSUPPORTED', err.message);
-        throw err;
+        try {
+          const err = await httpErrorFromResponse(res, [], `${base}/api/chat`, opts.signal);
+          if (err.code === 'PROVIDER_HTTP_ERROR' && /tool/i.test(err.message)) throw new AppError('TOOLS_UNSUPPORTED', err.message);
+          throw err;
+        } finally {
+          opts.signal?.removeEventListener('abort', onAbort);
+        }
       }
-      if (!res.body) throw new AppError('PROVIDER_INVALID_RESPONSE', 'Ollama stream has no body');
+      if (!res.body) {
+        opts.signal?.removeEventListener('abort', onAbort);
+        throw new AppError('PROVIDER_INVALID_RESPONSE', 'Ollama stream has no body');
+      }
 
       let fullText = '';
       const collectedCalls: Array<{ id: string; name: string; argumentsJson: string }> = [];
@@ -348,13 +391,21 @@ export function createOllamaToolProvider(opts: {
       let lineBuf = '';
       let rawAll = '';
       let ndjsonLines = 0;
+      const deadlineAt = Date.now() + 10 * 60_000;
       try {
         while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (opts.signal?.aborted) {
-            controller.abort();
-            throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
+          const { done, value } = await readNextChunk(
+            reader,
+            opts.signal,
+            deadlineAt,
+            'Ollama turn cancelled',
+            'Ollama stream timed out',
+          );
+          if (done) {
+            const tailChunk = decoder.decode();
+            lineBuf += tailChunk;
+            rawAll += tailChunk;
+            break;
           }
           const chunk = decoder.decode(value, { stream: true });
           lineBuf += chunk;
@@ -376,8 +427,18 @@ export function createOllamaToolProvider(opts: {
                 throw e;
               }
             }
+            if (opts.signal?.aborted) {
+              await reader.cancel().catch(() => undefined);
+              throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
+            }
             nl = lineBuf.indexOf('\n');
           }
+          if (lineBuf.length > MAX_STREAM_BUFFER_CHARS || rawAll.length > MAX_STREAM_BUFFER_CHARS) {
+            throw new AppError('PROVIDER_INVALID_RESPONSE', 'Ollama stream frame exceeded maximum buffer size');
+          }
+        }
+        if (opts.signal?.aborted) {
+          throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
         }
         const tail = lineBuf.trim();
         if (tail) {
@@ -391,8 +452,14 @@ export function createOllamaToolProvider(opts: {
         if (ndjsonLines === 0 && rawAll.trim()) {
           handleObj(JSON.parse(rawAll.trim()) as Record<string, unknown>);
         }
+        if (opts.signal?.aborted) {
+          throw new AppError('TURN_CANCELLED', 'Ollama turn cancelled');
+        }
+      } catch (err) {
+        await reader.cancel().catch(() => undefined);
+        throw err;
       } finally {
-        reader.releaseLock();
+        try { reader.releaseLock(); } catch { /* ignore */ }
         opts.signal?.removeEventListener('abort', onAbort);
       }
 
