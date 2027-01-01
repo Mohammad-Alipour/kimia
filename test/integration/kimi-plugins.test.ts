@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -256,4 +256,252 @@ describe.skipIf(!hasRealKimi)('KimiPluginManager against REAL official kimi web 
     const afterStat = fs.existsSync(realUserInstalled) ? fs.statSync(realUserInstalled).mtimeMs : null;
     expect(afterStat).toBe(beforeStat);
   }, 120_000);
+});
+
+describe('Phase 05 — plugin mutation replay safety, ambiguous outcome and icon resource bounds', () => {
+  async function setupManager(interceptor?: (method: string, url: string, init?: RequestInit) => Promise<void | Response> | void | Response) {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-plug-p5-'));
+    const { storePath } = seedFixtureStore(tmpDir);
+    const prevStore = process.env.KIMI_BOT_PLUGIN_TEST_STORE;
+    const prevKimiHome = process.env.KIMI_CODE_HOME;
+    process.env.KIMI_BOT_PLUGIN_TEST_STORE = storePath;
+    delete process.env.KIMI_CODE_HOME;
+    track(() => {
+      if (prevStore === undefined) delete process.env.KIMI_BOT_PLUGIN_TEST_STORE;
+      else process.env.KIMI_BOT_PLUGIN_TEST_STORE = prevStore;
+      if (prevKimiHome === undefined) delete process.env.KIMI_CODE_HOME;
+      else process.env.KIMI_CODE_HOME = prevKimiHome;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    const fixtureScript = path.resolve(__dirname, '../helpers/fake-plugin-kimi-server.mjs');
+    const attempts: Array<{ method: string; url: string }> = [];
+    const wrappedFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = String(init?.method || 'GET');
+      attempts.push({ method, url });
+      if (interceptor) {
+        const custom = await interceptor(method, url, init);
+        if (custom !== undefined) return custom;
+      }
+      return fetch(input, init);
+    };
+    const mgr = new KimiPluginManager({ binaryPath: fixtureScript, idleTimeoutMs: 120_000, fetchImpl: wrappedFetch });
+    track(() => mgr.dispose());
+    // Start server and warm token/baseUrl via one read-only call.
+    await mgr.listInstalled();
+    return { mgr, attempts, storePath };
+  }
+
+  const isLocalApi = (u: string, needle: string) => u.includes('/api/v1/') && u.includes(needle);
+
+  it('does not resubmit POST install/enable/disable/remove after response loss and performs one read-only refresh with unknown-outcome error', async () => {
+    let drop: { match: string; once: boolean; timeout?: boolean } | null = null;
+    const { mgr, attempts, storePath } = await setupManager(async (method, url, init) => {
+      if (drop && drop.once) {
+        const u = new URL(url);
+        const pathPlus = u.pathname.replace(/^\/api\/v1/, '');
+        if (method === 'POST' && pathPlus.startsWith(drop.match.split(' ')[1] ?? '')) {
+          const d = drop;
+          drop = null;
+          // Forward to real fixture server so it COMMITS the mutation and persists state...
+          await fetch(url, init);
+          // ...then lose the response as a transport failure (or timeout).
+          if (d.timeout) throw Object.assign(new DOMException('Request timed out', 'TimeoutError'));
+          throw new TypeError('fetch failed', { cause: Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }) });
+        }
+      }
+      return undefined;
+    });
+
+    const readServerInstalled = async () => {
+      const raw = JSON.parse(fs.readFileSync(storePath, 'utf8')) as { installed: Array<{ id: string; enabled: boolean }> };
+      return raw.installed;
+    };
+
+    const countMatchingPosts = (prefix: string) => attempts.filter((a) => a.method === 'POST' && a.url.includes(prefix) && !a.url.includes('/preview')).length;
+
+    // 1) Install POST: committed, response lost -> one POST, unknown outcome, read-only refresh.
+    const getPluginsBeforeInstall = attempts.filter((a) => a.method === 'GET' && isLocalApi(a.url, '/plugins') && !a.url.includes('/marketplace') && new URL(a.url).pathname.endsWith('/plugins')).length;
+    drop = { match: 'POST /plugins', once: true, timeout: true };
+    await expect(mgr.install({ marketplaceId: 'alpha-connector' })).rejects.toMatchObject({ code: 'PLUGIN_MUTATION_UNKNOWN' });
+    expect(countMatchingPosts('/api/v1/plugins')).toBe(1);
+    const installedAfter = (await readServerInstalled()).filter((p) => p.id === 'alpha-connector');
+    expect(installedAfter).toHaveLength(1);
+    const getPluginsAfterInstall = attempts.filter((a) => a.method === 'GET' && new URL(a.url).pathname.endsWith('/plugins')).length;
+    expect(getPluginsAfterInstall - getPluginsBeforeInstall).toBe(1);
+
+    // Reset attempt log for each subsequent case so counts are exact.
+    attempts.length = 0;
+
+    // 2) Disable POST committed, response dropped (fetch failed).
+    drop = { match: 'POST /plugins/alpha-connector:disable', once: true };
+    await expect(mgr.setEnabled('alpha-connector', false)).rejects.toMatchObject({ code: 'PLUGIN_MUTATION_UNKNOWN' });
+    expect(countMatchingPosts(':disable')).toBe(1);
+    expect((await readServerInstalled()).find((p) => p.id === 'alpha-connector')?.enabled).toBe(false);
+    expect(attempts.filter((a) => a.method === 'GET' && new URL(a.url).pathname.endsWith('/plugins'))).toHaveLength(1);
+
+    attempts.length = 0;
+    // 3) Enable POST committed, response lost.
+    drop = { match: 'POST /plugins/alpha-connector:enable', once: true };
+    await expect(mgr.setEnabled('alpha-connector', true)).rejects.toMatchObject({ code: 'PLUGIN_MUTATION_UNKNOWN' });
+    expect(countMatchingPosts(':enable')).toBe(1);
+    expect((await readServerInstalled()).find((p) => p.id === 'alpha-connector')?.enabled).toBe(true);
+    expect(attempts.filter((a) => a.method === 'GET' && new URL(a.url).pathname.endsWith('/plugins'))).toHaveLength(1);
+
+    attempts.length = 0;
+    // 4) Remove POST committed, response lost.
+    drop = { match: 'POST /plugins/alpha-connector:remove', once: true };
+    await expect(mgr.remove('alpha-connector')).rejects.toMatchObject({ code: 'PLUGIN_MUTATION_UNKNOWN' });
+    expect(countMatchingPosts(':remove')).toBe(1);
+    expect((await readServerInstalled()).some((p) => p.id === 'alpha-connector')).toBe(false);
+    expect(attempts.filter((a) => a.method === 'GET' && new URL(a.url).pathname.endsWith('/plugins'))).toHaveLength(1);
+
+    // 5) Authoritative server business rejection is NOT ambiguous and does NOT retry or claim unknown outcome.
+    attempts.length = 0;
+    await expect(mgr.install({ source: '/tmp/fail-install' })).rejects.toMatchObject({ code: 'KIMI_PLUGIN_41010' });
+    expect(attempts.filter((a) => a.method === 'POST')).toHaveLength(1);
+  }, 45_000);
+
+  it('allows at most one retry for a failed safe GET, never retries POST preview transport failure, and does not revive after explicit dispose', async () => {
+    let failMarketplaceGets = 0;
+    const { mgr, attempts } = await setupManager(async (method, url) => {
+      if (method === 'GET' && url.includes('/plugins/marketplace')) {
+        if (failMarketplaceGets > 0) {
+          failMarketplaceGets--;
+          throw new TypeError('fetch failed');
+        }
+      }
+      return undefined;
+    });
+
+    failMarketplaceGets = 1;
+    attempts.length = 0;
+    const entries = await mgr.listMarketplace(true);
+    expect(entries.length).toBe(2);
+    expect(attempts.filter((a) => a.method === 'GET' && a.url.includes('/plugins/marketplace'))).toHaveLength(2);
+
+    failMarketplaceGets = 99;
+    attempts.length = 0;
+    await expect(mgr.listMarketplace(true)).rejects.toThrow(/fetch failed/i);
+    expect(attempts.filter((a) => a.method === 'GET' && a.url.includes('/plugins/marketplace'))).toHaveLength(2);
+
+    // POST preview with transport failure is never auto-retried.
+    // Call private http directly for preview endpoint transport drop.
+    (mgr as unknown as { fetchImpl: typeof fetch }).fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input).includes('/plugins/preview')) throw new TypeError('fetch failed');
+      return fetch(input, init);
+    }) as typeof fetch;
+    await expect((mgr as unknown as { http: (m: 'GET' | 'POST', p: string, b?: unknown, t?: number) => Promise<unknown> }).http('POST', '/plugins/preview', { marketplace_id: 'alpha-connector' }, 5_000)).rejects.toThrow(/fetch failed/i);
+
+    // Explicit dispose during an in-flight failing GET must not auto-restart server or retry.
+    let postDisposeCalls = 0;
+    let childAfterDispose: unknown = 'unset';
+    (mgr as unknown as { fetchImpl: typeof fetch }).fetchImpl = (async () => {
+      postDisposeCalls++;
+      mgr.dispose();
+      childAfterDispose = (mgr as unknown as { child: unknown }).child;
+      throw new TypeError('fetch failed');
+    }) as unknown as typeof fetch;
+    await expect(mgr.listMarketplace(true)).rejects.toThrow();
+    expect(childAfterDispose).toBeNull();
+    expect((mgr as unknown as { child: unknown }).child).toBeNull();
+    expect(postDisposeCalls).toBe(1);
+  }, 45_000);
+
+  it('caps streamed lengthless icon bytes before allocation, cancels oversized streams and deduplicates concurrent loads with measured hit rate', async () => {
+    const iconFetch = vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const u = String(input);
+      if (u === 'https://cdn.test/valid.png') {
+        return new Response(new Uint8Array(PNG_1PX), { status: 200, headers: { 'content-type': 'image/png' } });
+      }
+      if (u === 'https://cdn.test/bad.html') {
+        return new Response('<html>not an image</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      }
+      void init;
+      return new Response('not found', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    // Track reader cancel calls on the stream via a dedicated custom stream below.
+    let cancelCalls = 0;
+    const hugeFetch = (async (input: Parameters<typeof fetch>[0]) => {
+      if (String(input).endsWith('/tracked-huge.png')) {
+        const chunk = new Uint8Array(64 * 1024).fill(0x42);
+        let pushed = 0;
+        const body = new ReadableStream<Uint8Array>({
+          pull(c) {
+            pushed++;
+            if (pushed > 20) { c.close(); return; }
+            c.enqueue(chunk);
+          },
+          cancel() { cancelCalls++; },
+        });
+        return new Response(body, { status: 200 }); // lengthless
+      }
+      return iconFetch(input);
+    }) as typeof fetch;
+
+    const mgr = new KimiPluginManager({ fetchImpl: hugeFetch });
+    track(() => mgr.dispose());
+
+    const huge = await mgr.getIcon({ iconUrl: 'https://cdn.test/tracked-huge.png' });
+    expect(huge.dataUrl).toBeNull();
+    expect(cancelCalls).toBeGreaterThanOrEqual(1);
+
+    const [a, b, c] = await Promise.all([
+      mgr.getIcon({ iconUrl: 'https://cdn.test/valid.png' }),
+      mgr.getIcon({ iconUrl: 'https://cdn.test/valid.png' }),
+      mgr.getIcon({ iconUrl: 'https://cdn.test/valid.png' }),
+    ]);
+    expect(a.dataUrl).toBe(b.dataUrl);
+    expect(c.dataUrl?.startsWith('data:image/png;base64,')).toBe(true);
+    const cachedAgain = await mgr.getIcon({ iconUrl: 'https://cdn.test/valid.png' });
+    expect(cachedAgain.dataUrl).toBe(a.dataUrl);
+    const validCalls = (iconFetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((args: unknown[]) => String(args[0]).endsWith('/valid.png')).length;
+    expect(validCalls).toBe(1);
+
+    const bad = await mgr.getIcon({ iconUrl: 'https://cdn.test/bad.html' });
+    expect(bad.dataUrl).toBeNull();
+
+    const stats = mgr.getIconCacheStats();
+    expect(stats.hits).toBe(1);
+    expect(stats.misses).toBe(3);
+    expect(stats.hitRate).toBeCloseTo(0.25, 5);
+  });
+
+  it('revalidates icon redirect destinations and stops redirect chains beyond the bound', async () => {
+    const seenUrls: string[] = [];
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
+      const u = String(input);
+      seenUrls.push(u);
+      if (u === 'https://cdn.test/start-http-redirect') return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/insecure.png' } });
+      if (u === 'https://cdn.test/start-meta-redirect') return new Response(null, { status: 302, headers: { location: 'https://169.254.169.254/latest/meta-data' } });
+      if (u === 'https://cdn.test/start-cred-redirect') return new Response(null, { status: 302, headers: { location: 'https://user:pw@cdn.test/cred.png' } });
+      if (u === 'https://cdn.test/r1') return new Response(null, { status: 302, headers: { location: '/r2' } });
+      if (u === 'https://cdn.test/r2') return new Response(null, { status: 307, headers: { location: 'https://cdn.test/final.png' } });
+      if (u === 'https://cdn.test/final.png') return new Response(new Uint8Array(PNG_1PX), { status: 200, headers: { 'content-type': 'image/png' } });
+      if (u === 'https://cdn.test/loop') return new Response(null, { status: 302, headers: { location: 'https://cdn.test/loop' } });
+      return new Response('unexpected target fetched', { status: 200 });
+    }) as typeof fetch;
+    const mgr = new KimiPluginManager({ fetchImpl });
+    track(() => mgr.dispose());
+
+    expect((await mgr.getIcon({ iconUrl: 'https://cdn.test/start-http-redirect' })).dataUrl).toBeNull();
+    expect(seenUrls).not.toContain('http://127.0.0.1/insecure.png');
+
+    expect((await mgr.getIcon({ iconUrl: 'https://cdn.test/start-meta-redirect' })).dataUrl).toBeNull();
+    expect(seenUrls).not.toContain('https://169.254.169.254/latest/meta-data');
+
+    expect((await mgr.getIcon({ iconUrl: 'https://cdn.test/start-cred-redirect' })).dataUrl).toBeNull();
+    expect(seenUrls.some((u) => u.includes('user:pw@'))).toBe(false);
+
+    const okRedirect = await mgr.getIcon({ iconUrl: 'https://cdn.test/r1' });
+    expect(okRedirect.dataUrl?.startsWith('data:image/png;base64,')).toBe(true);
+    expect(seenUrls).toContain('https://cdn.test/r2');
+    expect(seenUrls).toContain('https://cdn.test/final.png');
+
+    seenUrls.length = 0;
+    expect((await mgr.getIcon({ iconUrl: 'https://cdn.test/loop' })).dataUrl).toBeNull();
+    expect(seenUrls.length).toBeLessThanOrEqual(5);
+  });
 });
