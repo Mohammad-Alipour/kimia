@@ -889,6 +889,57 @@ rl.on('line', (line) => {
       expect(snap!.windows).toHaveLength(2);
       expect(snap!.lifetimeTokens).toBe(749411058);
       expect(snap!.lastError).toBeTruthy();
+
+      // Account switch mismatch protection: CLI reporting acct-999 MUST NOT overwrite acct-123's quota.
+      const binOther = path.join(dir, 'fake-codex-other.cjs');
+      fs.writeFileSync(
+        binOther,
+        `#!/usr/bin/env node
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') process.stdout.write(JSON.stringify({ id: m.id, result: { ok: true } }) + '\\n');
+  else if (m.method === 'account/read') process.stdout.write(JSON.stringify({ id: m.id, result: { userId: 'acct-999' } }) + '\\n');
+  else if (m.method === 'account/rateLimits/read') process.stdout.write(JSON.stringify({
+    id: m.id,
+    result: {
+      accountId: 'acct-999',
+      rateLimitsByLimitId: { codex: { planType: 'enterprise', primary: { usedPercent: 99, windowDurationMins: 300 } } },
+    },
+  }) + '\\n');
+  else if (m.method === 'account/usage/read') process.stdout.write(JSON.stringify({ id: m.id, result: { summary: { lifetimeTokens: 1 } } }) + '\\n');
+});
+`,
+        { mode: 0o755 },
+      );
+      const mismatchRes = await svc.refreshAccountQuota({
+        connectionId: 'conn-codex',
+        providerId: 'openai',
+        apiKey: null,
+        cliKind: 'codex',
+        binaryPath: binOther,
+      });
+      expect(mismatchRes.error).toMatch(/Account mismatch/i);
+      const [afterMismatch] = svc.getAccountsAndLimits([{
+        id: 'conn-codex',
+        providerId: 'openai',
+        method: 'codex-oauth',
+        label: 'Codex',
+        accountLabel: 'Codex',
+        status: 'ready',
+        verificationLevel: 'authenticated',
+        hasSecret: false,
+        models: [],
+        capabilities: 'full-agent',
+        isDefault: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      } as unknown as ProviderConnectionPublic]);
+      expect(afterMismatch!.accountId).toBe('acct-123');
+      expect(afterMismatch!.subscriptionPlan).toBe('plus');
+      expect(afterMismatch!.windows[0]!.remaining).toBe(74);
+      expect(afterMismatch!.stale).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

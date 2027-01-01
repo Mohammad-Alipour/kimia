@@ -314,6 +314,7 @@ export async function fetchOfficialAccountQuota(opts: {
   binaryPath?: string | null;
   cliKind?: string | null;
   extraEnv?: Record<string, string>;
+  expectedAccountId?: string | null;
   fetchFn?: typeof fetch;
 }): Promise<LiveQuotaSyncResult> {
   const f = opts.fetchFn ?? fetch;
@@ -326,6 +327,7 @@ export async function fetchOfficialAccountQuota(opts: {
       cliKind: opts.cliKind,
       binaryPath: opts.binaryPath,
       extraEnv: opts.extraEnv,
+      expectedAccountId: opts.expectedAccountId ?? null,
     });
   }
 

@@ -602,6 +602,7 @@ async function dispatch(
         binaryPath: stored.binaryPath,
         cliKind: stored.cliKind ?? null,
         extraEnv,
+        expectedAccountId: typeof p.expectedAccountId === 'string' && p.expectedAccountId ? p.expectedAccountId : null,
       });
     }
     case 'insightsImportExternalBenchmarks':

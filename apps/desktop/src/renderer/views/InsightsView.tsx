@@ -810,7 +810,12 @@ export function InsightsView(): React.ReactElement {
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         {acc.stale && <span className="ins-badge warn">Stale</span>}
-                        {st === 'error' && !acc.stale && <span className="ins-badge warn">Error</span>}
+                        {!acc.stale && !hasLiveQuota && !acc.lastSyncedAt && acc.quotaSupport === 'unavailable' && (
+                          <span className="ins-badge">Unavailable</span>
+                        )}
+                        {!acc.stale && st === 'error' && acc.quotaSupport !== 'unavailable' && (
+                          <span className="ins-badge warn">Error</span>
+                        )}
                         <button
                           className="btn btn-sm"
                           onClick={() => void handleRefreshQuota(acc.connectionId)}
@@ -871,7 +876,19 @@ export function InsightsView(): React.ReactElement {
                     )}
 
                     {!hasLiveQuota && (
-                      <div className="ins-footnote">{acc.providerTotalUsageNote}</div>
+                      <div className="ins-footnote" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                        <span>{acc.providerTotalUsageNote}</span>
+                        {acc.dashboardUrl && (
+                          <button
+                            className="btn btn-sm"
+                            style={{ flexShrink: 0 }}
+                            onClick={() => void openExternal(acc.dashboardUrl!)}
+                            data-testid={`open-usage-${acc.connectionId}`}
+                          >
+                            Open Usage <ExternalLink size={12} />
+                          </button>
+                        )}
+                      </div>
                     )}
 
                     {acc.lastError && (

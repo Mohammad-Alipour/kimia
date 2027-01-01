@@ -600,9 +600,22 @@ export class InsightsService {
     binaryPath?: string | null;
     cliKind?: string | null;
     extraEnv?: Record<string, string>;
+    expectedAccountId?: string | null;
     fetchFn?: typeof fetch;
   }): Promise<LiveQuotaSyncResult> {
-    const res = await fetchOfficialAccountQuota(opts);
+    let expectedAccountId = opts.expectedAccountId ?? null;
+    if (!expectedAccountId) {
+      const prevRow = this.db.prepare(
+        'SELECT snapshot_json FROM account_quota_snapshots WHERE connection_id = ?',
+      ).get(opts.connectionId) as { snapshot_json?: string } | undefined;
+      if (prevRow?.snapshot_json) {
+        try {
+          const prev = JSON.parse(prevRow.snapshot_json) as { accountId?: string | null };
+          if (typeof prev.accountId === 'string' && prev.accountId) expectedAccountId = prev.accountId;
+        } catch { /* ignore */ }
+      }
+    }
+    const res = await fetchOfficialAccountQuota({ ...opts, expectedAccountId });
     const now = new Date().toISOString();
     if (res.error) {
       // Preserve last valid snapshot on transient failure; record last_error so UI shows Stale.
@@ -717,6 +730,13 @@ export class InsightsService {
             : conn.providerId === 'anthropic'
               ? 'Claude Code requires folder trust before /usage; no non-interactive quota flag.'
               : 'No official non-interactive quota API exposed by this provider.');
+      const defaultDashboardUrl =
+        conn.providerId === 'openai' ? 'https://chatgpt.com/codex/settings/usage'
+          : conn.providerId === 'gapcode' ? 'https://gapgpt.ir/platform-v2/tokens'
+            : conn.providerId === 'moonshot' ? 'https://platform.kimi.ai'
+              : conn.providerId === 'anthropic' ? 'https://claude.ai/settings/usage'
+                : conn.providerId === 'cursor' ? 'https://www.cursor.com/settings'
+                  : null;
       return {
         connectionId: conn.id,
         providerId: conn.providerId,
@@ -744,7 +764,7 @@ export class InsightsService {
         peakDailyTokens: typeof parsed.peakDailyTokens === 'number' ? parsed.peakDailyTokens : null,
         currentStreakDays: typeof parsed.currentStreakDays === 'number' ? parsed.currentStreakDays : null,
         longestStreakDays: typeof parsed.longestStreakDays === 'number' ? parsed.longestStreakDays : null,
-        dashboardUrl: parsed.dashboardUrl ?? null,
+        dashboardUrl: parsed.dashboardUrl ?? defaultDashboardUrl,
         syncMethod: parsed.syncMethod ?? null,
       };
     });
