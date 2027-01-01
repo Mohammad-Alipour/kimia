@@ -203,16 +203,14 @@ describe('Routine cron & DST & timezone validation', () => {
     releaseFirst();
     await running;
 
-    // Both routines share identical created_at/nextAt millisecond: do not assume listRoutines tie order.
     expect(triggered).toHaveLength(1);
-    const firstId = triggered[0];
-    expect([r1.id, r2.id]).toContain(firstId);
-    const otherId = firstId === r1.id ? r2.id : r1.id;
-    const runsFirst = store.listRoutineRuns({ routineId: firstId });
-    expect(runsFirst).toHaveLength(1);
-    expect(runsFirst[0].status).toBe('cancelled');
-    expect(store.listRoutineRuns({ routineId: otherId })).toHaveLength(0);
-    expect(store.getRoutine(otherId)!.nextAt).toBe('2026-12-24T09:00:00.000Z');
+    const claimedId = triggered[0]!;
+    const unclaimedId = claimedId === r1.id ? r2.id : r1.id;
+    const claimedRuns = store.listRoutineRuns({ routineId: claimedId });
+    expect(claimedRuns).toHaveLength(1);
+    expect(claimedRuns[0].status).toBe('cancelled');
+    expect(store.listRoutineRuns({ routineId: unclaimedId })).toHaveLength(0);
+    expect(store.getRoutine(unclaimedId)!.nextAt).toBe('2026-12-24T09:00:00.000Z');
     db.close();
   });
 });

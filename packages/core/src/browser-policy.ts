@@ -7,6 +7,7 @@ export interface BrowserElementDescriptor {
   formAction?: string;
   inForm?: boolean;
   formMethod?: string;
+  formTarget?: string;
   formaction?: string;
   role?: string;
   ariaExpanded?: boolean | null;
@@ -103,9 +104,13 @@ export function verifyPostApprovalExecution(args: {
     args.afterDesc.tag !== args.beforeDesc.tag ||
     args.afterDesc.formAction !== args.beforeDesc.formAction ||
     args.afterDesc.label !== args.beforeDesc.label ||
-    Boolean(args.afterDesc.isPassword)
+    Boolean(args.afterDesc.isPassword) ||
+    (args.beforeDesc.inForm ?? false) !== (args.afterDesc.inForm ?? false) ||
+    String(args.beforeDesc.formMethod ?? '') !== String(args.afterDesc.formMethod ?? '') ||
+    String(args.beforeDesc.formTarget ?? '') !== String(args.afterDesc.formTarget ?? '') ||
+    String(args.beforeDesc.formaction ?? '') !== String(args.afterDesc.formaction ?? '')
   ) {
-    return { ok: false, reason: 'Target element changed after approval; action aborted.' };
+    return { ok: false, reason: 'Target element or form destination/method changed after approval; action aborted.' };
   }
   return { ok: true };
 }
@@ -125,5 +130,53 @@ function safeOrigin(url: string): string {
     return new URL(url).origin;
   } catch {
     return url;
+  }
+}
+
+const SENSITIVE_URL_QUERY_RE = /(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|auth|session|credential|private[_-]?key|code|sig|signature|jwt)/i;
+
+/** Strips URL fragment and redacts sensitive query values for notifications, history and persisted display strings. */
+export function sanitizeUrlForStorage(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    u.hash = '';
+    const keys = [...new Set([...u.searchParams.keys()])];
+    for (const k of keys) {
+      if (SENSITIVE_URL_QUERY_RE.test(k)) u.searchParams.set(k, 'redacted');
+    }
+    return u.toString();
+  } catch {
+    return String(rawUrl || '').split('#')[0];
+  }
+}
+
+export type BrowserSubmitOutcomeCode =
+  | 'SUBMISSION_REQUESTED'
+  | 'BLOCKED_DESCRIPTOR_CHANGED'
+  | 'BLOCKED_NO_FORM'
+  | 'BLOCKED_TOKEN_INVALID'
+  | 'SUBMIT_NOT_DISPATCHED'
+  | 'SUBMIT_PREVENTED'
+  | 'UNKNOWN_OUTCOME';
+
+export function presentBrowserSubmitOutcome(result: { code: BrowserSubmitOutcomeCode; navigated?: boolean }): { text: string; isError: boolean } {
+  switch (result.code) {
+    case 'SUBMISSION_REQUESTED':
+      return {
+        text: `Text entered and form submission requested${result.navigated ? ' (page navigation started)' : ''} with user approval; remote server outcome was not verified locally.`,
+        isError: false,
+      };
+    case 'SUBMIT_PREVENTED':
+      return { text: 'Text was entered, but form submission was cancelled by the page (submit handler called preventDefault); form was not submitted.', isError: true };
+    case 'SUBMIT_NOT_DISPATCHED':
+      return { text: 'Text was entered, but no form submission was dispatched (form validation or page gating prevented the submit event); form was not submitted.', isError: true };
+    case 'BLOCKED_NO_FORM':
+      return { text: 'Text was entered, but submission was not requested because the field has no associated form (input-only outcome; nothing submitted).', isError: true };
+    case 'BLOCKED_DESCRIPTOR_CHANGED':
+      return { text: 'Text was entered, but form submission was blocked because form action, method or target changed before submit; no submission was requested.', isError: true };
+    case 'BLOCKED_TOKEN_INVALID':
+      return { text: 'Text may have been entered, but submission was blocked because the bound element or page context changed; no submission was confirmed.', isError: true };
+    case 'UNKNOWN_OUTCOME':
+      return { text: 'Form submission outcome is unknown because page context changed during submission; check page/server state before retrying to avoid duplicate submission.', isError: true };
   }
 }
