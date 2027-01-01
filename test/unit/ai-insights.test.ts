@@ -1043,8 +1043,70 @@ rl.on('line', (line) => {
       expect(res.error).toBeNull();
       expect(res.subscriptionPlan).toBe('plus');
       expect(res.windows[0]!.remaining).toBe(80);
+
+      // Must NOT fabricate account/read (id:2) when id:2 stalls — fail-closed identity check preserved!
+      const binNoRead = path.join(dir, 'no-account-read.cjs');
+      fs.writeFileSync(
+        binNoRead,
+        `#!/usr/bin/env node
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') process.stdout.write(JSON.stringify({ id: m.id, result: { ok: true } }) + '\\n');
+  else if (m.method === 'account/rateLimits/read') process.stdout.write(JSON.stringify({
+    id: m.id,
+    result: {
+      accountId: null,
+      rateLimitsByLimitId: { codex: { planType: 'plus', primary: { usedPercent: 20, windowDurationMins: 300 } } },
+    },
+  }) + '\\n');
+  // Deliberately never respond to account/read (id:2) or account/usage/read (id:4)!
+});
+`,
+        { mode: 0o755 },
+      );
+      const failRes = await fetchAppServerRateLimits({
+        providerId: 'openai',
+        cliKind: 'codex',
+        binaryPath: binNoRead,
+        expectedAccountId: 'acct-expected',
+        timeoutMs: 500,
+      });
+      expect(failRes.error).toMatch(/Timed out/i);
+      expect(failRes.windows).toHaveLength(0);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('computes canSync accurately for balance-only APIs (Moonshot API / DeepSeek) vs unsupported CLIs', () => {
+    const appDb = new AppDatabase(':memory:');
+    const svc = new InsightsService(appDb.db);
+    const base = {
+      method: 'api-key',
+      status: 'ready',
+      verificationLevel: 'configured',
+      models: [],
+      capabilities: 'full-agent',
+      isDefault: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const snaps = svc.getAccountsAndLimits([
+      { ...base, id: 'ms-api', providerId: 'moonshot', label: 'Moonshot API', accountLabel: 'Moonshot API', hasSecret: true } as unknown as ProviderConnectionPublic,
+      { ...base, id: 'ds-api', providerId: 'deepseek', label: 'DeepSeek API', accountLabel: 'DeepSeek API', hasSecret: true } as unknown as ProviderConnectionPublic,
+      { ...base, id: 'kimi-cli', providerId: 'moonshot', method: 'builtin-kimi', label: 'Kimi Code', accountLabel: 'Kimi Code', hasSecret: false } as unknown as ProviderConnectionPublic,
+      { ...base, id: 'oc-acp', providerId: 'opencode', method: 'acp', label: 'OpenCode', accountLabel: 'OpenCode', hasSecret: false } as unknown as ProviderConnectionPublic,
+      { ...base, id: 'codex-ok', providerId: 'openai', method: 'oauth-cli', cliKind: 'codex', binaryPath: '/opt/homebrew/bin/codex', label: 'Codex', accountLabel: 'Codex', hasSecret: false } as unknown as ProviderConnectionPublic,
+      { ...base, id: 'codex-nobin', providerId: 'openai', method: 'oauth-cli', cliKind: 'codex', binaryPath: null, label: 'Codex', accountLabel: 'Codex', hasSecret: false } as unknown as ProviderConnectionPublic,
+    ]);
+    const byId = Object.fromEntries(snaps.map((s) => [s.connectionId, s]));
+    expect(byId['ms-api']!.canSync).toBe(true);
+    expect(byId['ds-api']!.canSync).toBe(true);
+    expect(byId['kimi-cli']!.canSync).toBe(false);
+    expect(byId['oc-acp']!.canSync).toBe(false);
+    expect(byId['codex-ok']!.canSync).toBe(true);
+    expect(byId['codex-nobin']!.canSync).toBe(false);
   });
 });

@@ -196,10 +196,10 @@ export async function fetchAppServerRateLimits(opts: {
     };
 
     const timer = setTimeout(() => {
-      // If account/rateLimits/read already arrived and only optional account/usage/read stalled,
-      // finalize with the valid quota instead of discarding it and failing with a timeout.
-      if (rateLimitsResp && !isGapCode && !receivedIds.has(4)) {
-        receivedIds.add(2);
+      // Only skip optional account/usage/read (id:4) if BOTH account/read (id:2) and
+      // account/rateLimits/read (id:3) already returned valid responses.
+      // Never fabricate account/read so fail-closed expectedAccountId verification stays intact.
+      if (rateLimitsResp && receivedIds.has(2) && !isGapCode && !receivedIds.has(4)) {
         receivedIds.add(4);
         finalizeIfReady();
         return;
