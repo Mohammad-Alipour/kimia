@@ -1,6 +1,8 @@
 import type { UiStreamEvent, UpdateState, VoiceSnapshot } from '@kimi-bot/protocol';
 
 declare global {
+  const __KIMIA_RELEASE__: { version: string; notes: string; highlights: string };
+
   interface Window {
     kimiBot: {
       invoke(method: string, payload?: unknown): Promise<unknown>;

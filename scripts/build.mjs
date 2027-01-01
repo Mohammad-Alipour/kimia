@@ -4,8 +4,17 @@ import react from '@vitejs/plugin-react';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { extractChangelogSection } from './verify-release-tag.mjs';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+const highlightsPath = path.join(root, 'docs/releases/whats-new', version + '.md');
+const installedRelease = {
+  version,
+  notes: extractChangelogSection(changelog, version).replace(/^##[^\n]*\n/, '').trim(),
+  highlights: fs.existsSync(highlightsPath) ? fs.readFileSync(highlightsPath, 'utf8').trim() : '',
+};
 fs.mkdirSync(path.join(root, 'dist/main'), { recursive: true });
 fs.mkdirSync(path.join(root, 'dist/preload'), { recursive: true });
 fs.mkdirSync(path.join(root, 'dist/gateway'), { recursive: true });
@@ -88,6 +97,7 @@ await Promise.all([
 
 await viteBuild({
   root: path.join(root, 'apps/desktop'),
+  define: { __KIMIA_RELEASE__: JSON.stringify(installedRelease) },
   configFile: false,
   plugins: [react()],
   base: './',

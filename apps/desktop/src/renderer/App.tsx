@@ -18,6 +18,7 @@ import { SettingsView } from './views/SettingsView.js';
 import { AgentModal } from './components/AgentModal.js';
 import { LoginModal } from './components/LoginModal.js';
 import { QuickSwitch } from './components/QuickSwitch.js';
+import { WhatsNew } from './components/ReleaseNotesDialog.js';
 
 const OVERLAY_KEYS: Record<Exclude<ViewKey, 'chat'>, StringKey> = {
   tasks: 'viewTasks',
@@ -92,6 +93,7 @@ function Shell(): React.ReactElement {
       {agentModal && <AgentModal />}
       {loginModalOpen && <LoginModal />}
       <QuickSwitch />
+      <WhatsNew />
       {toast && <div className="toast" role="status" data-testid="app-toast">{toast}</div>}
     </div>
   );

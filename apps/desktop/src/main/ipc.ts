@@ -179,6 +179,8 @@ async function dispatch(
       return ctx.updater.snoozeCurrentVersion();
     case 'updatesDismissNotice':
       return ctx.updater.clearPostInstallNotice();
+    case 'updatesDismissWhatsNew':
+      return ctx.updater.dismissWhatsNew(p.version as string);
     case 'updatesCopyHomebrewCommand':
       clipboard.writeText(KIMIA_HOMEBREW_UPGRADE_CMD);
       return { ok: true };

@@ -135,6 +135,7 @@ export interface UpdateState {
   isHomebrewInstall: boolean;
   snoozedVersion: string | null;
   postInstallNotice: string | null;
+  showWhatsNew: boolean;
 }
 
 export * from './update-policy.js';

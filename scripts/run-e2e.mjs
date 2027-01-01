@@ -338,6 +338,41 @@ try {
     assert(st.availableModels.some((m) => m.value === 'fixture/model-alpha'), 'fixture model options negotiated');
   });
 
+  await step('Release notes open once after an upgrade and remain available in Updates', async () => {
+    const dialog = '[data-testid="release-notes-dialog"]';
+    assert(!await page.locator(dialog).count(), 'fresh install should skip release notes');
+    await app.close();
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(path.join(dataDir, 'kimi-bot.sqlite'));
+    db.prepare('UPDATE app_settings SET value_json = ? WHERE key = ?')
+      .run(JSON.stringify({ version: '0.1.0', pending: false }), 'updates.whatsNew');
+    db.close();
+    await launchApp();
+    const notes = page.locator(dialog);
+    await notes.waitFor();
+    const { currentVersion } = await invoke('updatesGetState');
+    assert((await notes.innerText()).includes(currentVersion), 'dialog identifies the installed version');
+    await invoke('updatesDismissWhatsNew', { version: '0.1.0' });
+    assert((await invoke('updatesGetState')).showWhatsNew, 'stale dismissal ignored');
+    const full = notes.getByRole('button', { name: 'Full release notes' });
+    if (await full.count()) {
+      await full.click();
+      await notes.getByRole('button', { name: 'Back to highlights' }).click();
+    }
+    await page.keyboard.press('Escape');
+    await notes.waitFor({ state: 'hidden' });
+    await page.waitForFunction(async () => !(await window.kimiBot.invoke('updatesGetState')).showWhatsNew);
+    await app.close();
+    await launchApp();
+    assert(!await page.locator(dialog).count(), 'dismissed release should stay closed on restart');
+    await openSettingsNav('updates');
+    await page.click('[data-testid="updates-whats-new"]');
+    const reopened = page.locator(dialog);
+    await reopened.getByRole('button', { name: 'Done' }).click();
+    await reopened.waitFor({ state: 'hidden' });
+    await closeOverlays();
+  });
+
   await step('02 Create project and create first bot via real UI modal with shape/color selection', async () => {
     const proj = await invoke('projectCreate', { path: workspace, name: 'Checkout Bot Team' });
     projectId = proj.id;

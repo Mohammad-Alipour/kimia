@@ -1,3 +1,12 @@
+# Implementation Status — Post-update release notes
+
+**2027-01-01 · `feat/whats-new-dialog` · based on Kimia 0.6.0**
+
+- A native HTML dialog presents the installed version's highlights and full changelog offline. Settings → Updates also offers a separate preview for verified incoming releases. The existing SQLite settings store tracks the last version and pending dismissal. Version-scoped IPC prevents a stale dismissal from clearing a newer notice.
+- On macOS 26.6 arm64, Node 26.15.1, npm 11.21.3 and Electron 45.8.2, `npm run build`, `npm run lint`, `npm run typecheck` and `npm test -- --reporter=dot --maxWorkers=3` passed (204 tests in 33 files). The first upgrade test caught a reversed SemVer comparison. After correction, the complete suite passed with local fixture sockets enabled.
+- The release-notes scenario from `scripts/run-e2e.mjs` passed in Electron with an isolated database seeded with an older version. Verified fresh launch, upgrade, stale dismissal, full notes, Escape, restart and reopening from Settings. Captured [dark](docs/validation/evidence/whats-new-dark.png) and [light](docs/validation/evidence/whats-new-light.png) at normal and minimum sizes. Updated the [release guide](docs/guides/release-update.md).
+- The full `scripts/run-e2e.mjs` suite passed with 52 checks and zero failures. The test runner redirected generated evidence and results to a temporary directory. A first manual or Homebrew launch without a stored version establishes the baseline. The guided installer can also supply a matching success result. Validation used a fixture ACP process and a simulated version change. A packaged upgrade and live provider calls were outside this UI check.
+
 # Implementation Status — Kimia v0.5.0 Universal AI Connectivity (branch `feat/v0.5-universal-connectivity`, PR #19, unreleased)
 
 - **2026-12-31 final pass (GapCode + hardening + arm64/x64 Release Readiness on `feat/v0.5-universal-connectivity`):**
