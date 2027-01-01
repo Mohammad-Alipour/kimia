@@ -183,6 +183,8 @@ function csvEscape(v: unknown): string {
 }
 
 export class InsightsService {
+  private readonly activeBenchmarkAborts = new Map<string, AbortController>();
+
   constructor(private readonly db: DatabaseSync) {}
 
   getCapabilityMatrix(): readonly ProviderUsageCapability[] {
@@ -933,10 +935,186 @@ export class InsightsService {
   }
 
   cancelBenchmarkRun(runId: string): boolean {
+    const ac = this.activeBenchmarkAborts.get(runId);
+    if (ac) {
+      ac.abort();
+      this.activeBenchmarkAborts.delete(runId);
+    }
     const info = this.db.prepare(
       `UPDATE benchmark_runs SET status = 'cancelled', finished_at = ? WHERE id = ? AND status IN ('pending', 'running')`,
     ).run(new Date().toISOString(), runId);
     return Number(info.changes ?? 0) > 0;
+  }
+
+  getBenchmarkRunDetails(runId: string): { run: BenchmarkRunSummary | null; cases: Array<Record<string, unknown>> } {
+    const run = this.listBenchmarkRuns().find((r) => r.id === runId) ?? null;
+    const rows = this.db.prepare(
+      'SELECT * FROM benchmark_case_results WHERE run_id = ? ORDER BY created_at ASC',
+    ).all(runId) as Array<Record<string, unknown>>;
+    return { run, cases: rows };
+  }
+
+  reviewBenchmarkCase(caseResultId: string, review: { passed: boolean; score: number; note?: string }): boolean {
+    const clampedScore = Math.max(0, Math.min(100, review.score));
+    const status = review.passed ? 'passed' : 'failed';
+    const info = this.db.prepare(
+      `UPDATE benchmark_case_results SET status = ?, passed = ?, quality_score = ?, eval_note = ? WHERE id = ?`,
+    ).run(status, review.passed ? 1 : 0, clampedScore, review.note ?? 'Human rubric review', caseResultId);
+    return Number(info.changes ?? 0) > 0;
+  }
+
+  async createAndRunBenchmark(
+    config: BenchmarkRunConfig,
+    executeCaseFn: (
+      target: { connectionId: string; providerId: string; modelId: string },
+      prompt: string,
+      signal: AbortSignal,
+    ) => Promise<{ text: string; usage: Record<string, unknown> | null; durationMs: number }>,
+  ): Promise<BenchmarkRunSummary> {
+    if (!config.confirmedCost) {
+      throw new Error('Benchmark execution requires explicit cost confirmation (confirmedCost: true).');
+    }
+    const run = this.createBenchmarkRunRecord(config);
+    const ac = new AbortController();
+    this.activeBenchmarkAborts.set(run.id, ac);
+    this.db.prepare(`UPDATE benchmark_runs SET status = 'running' WHERE id = ?`).run(run.id);
+
+    const cases = KIMIA_BENCHMARK_CASES.filter((c) => config.categories.includes(c.category));
+    let completed = 0;
+    let passed = 0;
+    let failed = 0;
+    let blocked = 0;
+    let totalTokensAcc = 0;
+    let anyTokens = false;
+    let totalCostAcc = 0n;
+    let requestsSent = 0;
+    let terminalStatus: BenchmarkRunSummary['status'] = 'completed';
+    let runError: string | null = null;
+    const budgetLimit = config.maxBudgetNusd ? BigInt(config.maxBudgetNusd) : null;
+
+    try {
+      for (const target of config.targets) {
+        for (const benchCase of cases) {
+          for (let trial = 0; trial < config.trials; trial++) {
+            if (ac.signal.aborted) { terminalStatus = 'cancelled'; break; }
+            if (requestsSent >= config.maxRequests) { terminalStatus = 'budget_stopped'; runError = 'Reached maxRequests limit.'; break; }
+            if (anyTokens && totalTokensAcc >= config.maxTotalTokens) { terminalStatus = 'budget_stopped'; runError = 'Reached maxTotalTokens limit.'; break; }
+            if (budgetLimit !== null && totalCostAcc >= budgetLimit) { terminalStatus = 'budget_stopped'; runError = 'Reached maxBudgetNusd limit.'; break; }
+
+            if (benchCase.requiresCodeExecution) {
+              this.recordBenchmarkCaseOutcome({
+                runId: run.id,
+                benchCase,
+                providerId: target.providerId,
+                connectionId: target.connectionId,
+                modelId: target.modelId,
+                trialIndex: trial,
+                responseText: '',
+                inputTokens: null,
+                outputTokens: null,
+                reasoningTokens: null,
+                costNusd: null,
+                durationMs: 0,
+                ttftMs: null,
+                tokensPerSecond: null,
+              });
+              blocked++;
+              completed++;
+              continue;
+            }
+
+            requestsSent++;
+            const caseController = new AbortController();
+            const onParentAbort = () => caseController.abort();
+            ac.signal.addEventListener('abort', onParentAbort, { once: true });
+            const timer = setTimeout(() => caseController.abort(), config.timeoutMs);
+            try {
+              const res = await executeCaseFn(target, benchCase.prompt, caseController.signal);
+              const u = res.usage ?? {};
+              const inTok = typeof u.prompt_tokens === 'number' ? u.prompt_tokens : typeof u.input_tokens === 'number' ? u.input_tokens : typeof u.prompt_eval_count === 'number' ? u.prompt_eval_count : null;
+              const outTok = typeof u.completion_tokens === 'number' ? u.completion_tokens : typeof u.output_tokens === 'number' ? u.output_tokens : typeof u.eval_count === 'number' ? u.eval_count : null;
+              const reasTok = typeof u.reasoning_output_tokens === 'number' ? u.reasoning_output_tokens : null;
+              const rec = this.recordAttempt({
+                requestId: `${run.id}:${benchCase.id}:${target.connectionId}:${target.modelId}:${trial}`,
+                attemptId: '1',
+                turnId: run.id,
+                providerId: target.providerId,
+                connectionId: target.connectionId,
+                requestedModel: target.modelId,
+                servedModel: target.modelId,
+                status: 'completed',
+                usageSource: inTok !== null || outTok !== null ? 'provider_reported' : 'unavailable',
+                inputTokens: inTok,
+                outputTokens: outTok,
+                reasoningTokens: reasTok,
+                durationMs: res.durationMs,
+                isFinal: true,
+              });
+              if (rec.totalTokens !== null) { totalTokensAcc += rec.totalTokens; anyTokens = true; }
+              const costStr = rec.actualReportedCostNusd ?? rec.estimatedApiCostNusd;
+              if (costStr) totalCostAcc += BigInt(costStr);
+              const tps = res.durationMs > 0 && outTok !== null && outTok > 0 ? Number(((outTok / res.durationMs) * 1000).toFixed(2)) : null;
+
+              const evalRes = evaluateBenchmarkResponse(benchCase, res.text);
+              this.recordBenchmarkCaseOutcome({
+                runId: run.id,
+                benchCase,
+                providerId: target.providerId,
+                connectionId: target.connectionId,
+                modelId: target.modelId,
+                trialIndex: trial,
+                responseText: res.text,
+                inputTokens: inTok,
+                outputTokens: outTok,
+                reasoningTokens: reasTok,
+                costNusd: costStr,
+                durationMs: res.durationMs,
+                ttftMs: null,
+                tokensPerSecond: tps,
+              });
+              completed++;
+              if (evalRes.passed === true) passed++;
+              else if (evalRes.passed === false) failed++;
+            } catch (err) {
+              completed++;
+              failed++;
+              if (ac.signal.aborted) { terminalStatus = 'cancelled'; break; }
+              this.recordBenchmarkCaseOutcome({
+                runId: run.id,
+                benchCase,
+                providerId: target.providerId,
+                connectionId: target.connectionId,
+                modelId: target.modelId,
+                trialIndex: trial,
+                responseText: '',
+                inputTokens: null,
+                outputTokens: null,
+                reasoningTokens: null,
+                costNusd: null,
+                durationMs: null,
+                ttftMs: null,
+                tokensPerSecond: null,
+              });
+              runError = (err as Error).message.slice(0, 300);
+            } finally {
+              clearTimeout(timer);
+              ac.signal.removeEventListener('abort', onParentAbort);
+              this.db.prepare(
+                `UPDATE benchmark_runs SET completed_cases = ?, passed_cases = ?, failed_cases = ?, blocked_cases = ?, total_tokens = ?, total_cost_nusd = ? WHERE id = ?`,
+              ).run(completed, passed, failed, blocked, anyTokens ? totalTokensAcc : null, totalCostAcc > 0n ? totalCostAcc.toString() : null, run.id);
+            }
+          }
+          if (terminalStatus !== 'completed') break;
+        }
+        if (terminalStatus !== 'completed') break;
+      }
+    } finally {
+      this.activeBenchmarkAborts.delete(run.id);
+      this.db.prepare(
+        `UPDATE benchmark_runs SET status = ?, finished_at = ?, error = ? WHERE id = ?`,
+      ).run(terminalStatus, new Date().toISOString(), runError, run.id);
+    }
+    return this.listBenchmarkRuns().find((r) => r.id === run.id)!;
   }
 
   recoverInterruptedBenchmarkRuns(): number {
@@ -1017,45 +1195,77 @@ export class InsightsService {
   }
 
   getRecommendations(request: RecommendationRequest, connections: ProviderConnectionPublic[]): RecommendationResponse {
+    const TASK_CATEGORY_MAP: Record<RecommendationRequest['taskType'], string[]> = {
+      coding: ['software_implementation', 'debugging', 'code_review'],
+      complex_implementation: ['software_implementation', 'architecture', 'debugging'],
+      code_review: ['code_review', 'debugging'],
+      research: ['research', 'fact_checking', 'document_understanding'],
+      writing: ['professional_writing', 'creative_writing'],
+      translation: ['translation', 'persian_language'],
+      data_analysis: ['data_analysis', 'mathematics'],
+      reasoning: ['logical_reasoning', 'mathematics'],
+      everyday_chat: ['instruction_following', 'persian_language'],
+      creative_work: ['creative_writing'],
+      autonomous_agent_tasks: ['agentic_tool_use', 'structured_output', 'instruction_following'],
+    };
+    const EXTERNAL_SOURCE_MAP: Record<RecommendationRequest['taskType'], string[]> = {
+      coding: ['swe-bench-verified', 'livecodebench', 'terminal-bench'],
+      complex_implementation: ['swe-bench-verified', 'terminal-bench', 'livecodebench'],
+      code_review: ['swe-bench-verified', 'livecodebench'],
+      research: ['gpqa-diamond', 'gaia', 'mmlu-pro'],
+      writing: ['lmarena'],
+      translation: ['lmarena'],
+      data_analysis: ['aime', 'mmlu-pro', 'gpqa-diamond'],
+      reasoning: ['gpqa-diamond', 'mmlu-pro', 'aime'],
+      everyday_chat: ['lmarena'],
+      creative_work: ['lmarena'],
+      autonomous_agent_tasks: ['bfcl', 'terminal-bench', 'gaia'],
+    };
+    const matchingCats = TASK_CATEGORY_MAP[request.taskType] ?? [];
+    const matchingExtSources = EXTERNAL_SOURCE_MAP[request.taskType] ?? [];
+    const catPlaceholders = matchingCats.map(() => '?').join(',');
+    const extPlaceholders = matchingExtSources.map(() => '?').join(',');
+
     const catalog = this.getModelCatalog(connections);
     const points: ModelEvidencePoint[] = catalog.map((entry) => {
-      const labAgg = this.db.prepare(
-        `SELECT AVG(quality_score) AS q, AVG(passed) AS sr, AVG(tokens_per_second) AS tps
-         FROM benchmark_case_results WHERE provider_id = ? AND model_id = ?`,
-      ).get(entry.providerId, entry.modelId) as { q?: number | null; sr?: number | null; tps?: number | null } | undefined;
+      // Only average benchmarks from MATCHING task categories (never mix writing + math + coding!)
+      const labAgg = matchingCats.length > 0
+        ? (this.db.prepare(
+            `SELECT AVG(quality_score) AS q, AVG(passed) AS sr, AVG(tokens_per_second) AS tps
+             FROM benchmark_case_results
+             WHERE provider_id = ? AND model_id = ? AND category IN (${catPlaceholders}) AND quality_score IS NOT NULL`,
+          ).get(entry.providerId, entry.modelId, ...matchingCats) as { q?: number | null; sr?: number | null; tps?: number | null } | undefined)
+        : undefined;
+
       const usageAgg = this.db.prepare(
-        `SELECT COUNT(*) AS cnt,
-                SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS ok_cnt,
-                AVG(tokens_per_second) AS tps
+        `SELECT AVG(tokens_per_second) AS tps
          FROM usage_attempts WHERE provider_id = ? AND (served_model = ? OR requested_model = ?)`,
-      ).get(entry.providerId, entry.modelId, entry.modelId) as { cnt?: number; ok_cnt?: number; tps?: number | null } | undefined;
+      ).get(entry.providerId, entry.modelId, entry.modelId) as { tps?: number | null } | undefined;
+
       const sources: string[] = [];
       let qualityScore = labAgg?.q !== null && labAgg?.q !== undefined ? Number(labAgg.q) : null;
       if (qualityScore !== null) {
-        sources.push('Kimia Benchmark Lab');
-      } else {
-        // Use imported verified external benchmark results (never self-reported without label) when no local run exists.
+        sources.push(`Kimia Benchmark Lab (${request.taskType.replace(/_/g, ' ')})`);
+      } else if (matchingExtSources.length > 0) {
+        // Use only verified external benchmarks relevant to this task type & comparable '%' scale
         const extAgg = this.db.prepare(
           `SELECT AVG(score) AS q, GROUP_CONCAT(DISTINCT source_id) AS srcs
            FROM benchmark_results_external
-           WHERE model_version = ? AND score_unit = '%' AND verification_status IN ('independent_verified', 'community_leaderboard')`,
-        ).get(entry.modelId) as { q?: number | null; srcs?: string | null } | undefined;
+           WHERE model_version = ? AND score_unit = '%' AND source_id IN (${extPlaceholders})
+             AND verification_status IN ('independent_verified', 'community_leaderboard')`,
+        ).get(entry.modelId, ...matchingExtSources) as { q?: number | null; srcs?: string | null } | undefined;
         if (extAgg?.q !== null && extAgg?.q !== undefined) {
           qualityScore = Number(extAgg.q);
           sources.push(`External: ${extAgg.srcs || 'verified benchmark'}`);
         }
       }
-      let successRate: number | null = null;
-      if (labAgg?.sr !== null && labAgg?.sr !== undefined) {
-        successRate = Number(labAgg.sr);
-      } else if (usageAgg?.cnt && Number(usageAgg.cnt) > 0) {
-        successRate = Number(usageAgg.ok_cnt ?? 0) / Number(usageAgg.cnt);
-        sources.push('Kimia usage history');
-      }
+
+      // NEVER treat technical HTTP 200 completion rate as task-solving success rate!
+      const successRate: number | null = labAgg?.sr !== null && labAgg?.sr !== undefined ? Number(labAgg.sr) : null;
       const avgTps = usageAgg?.tps !== null && usageAgg?.tps !== undefined
         ? Number(usageAgg.tps)
         : (labAgg?.tps !== null && labAgg?.tps !== undefined ? Number(labAgg.tps) : null);
-      if (avgTps !== null && !sources.includes('Kimia usage history')) sources.push('Measured throughput');
+      if (avgTps !== null) sources.push('Measured throughput');
       let costPer1MNusd: string | null = null;
       if (entry.pricing) {
         if (entry.pricing.isFreeTier) costPer1MNusd = '0';

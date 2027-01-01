@@ -598,5 +598,42 @@ async function dispatch(
       return { deleted: orch.insights.deleteExternalBenchmarkResult(String(p.id)) };
     case 'insightsBenchmarkRunCancel':
       return { cancelled: orch.insights.cancelBenchmarkRun(String(p.runId)) };
+    case 'insightsBenchmarkRunDetails':
+      return orch.insights.getBenchmarkRunDetails(String(p.runId));
+    case 'insightsBenchmarkHumanReview':
+      return { updated: orch.insights.reviewBenchmarkCase(String(p.caseResultId), { passed: Boolean(p.passed), score: Number(p.score), note: p.note as string | undefined }) };
+    case 'insightsBenchmarkStart': {
+      const cfg = p as never;
+      return orch.insights.createAndRunBenchmark(cfg, async (target, prompt, signal) => {
+        const stored = orch.providers.getStoredInternal(target.connectionId);
+        if (!stored) throw new Error('Connection not found');
+        if (stored.transportKind !== 'api' && stored.transportKind !== 'local') {
+          throw new Error('Automated Benchmark Lab execution currently supports API and Local connections.');
+        }
+        const { streamOpenAiChat, streamAnthropicChat, streamGeminiChat, streamOllamaChat } = await import('@kimi-bot/core');
+        const key = orch.providers.getDecryptedKeyForExecution(stored.secretRef);
+        const t0 = Date.now();
+        let text = '';
+        let usage: Record<string, unknown> | null = null;
+        const onText = (c: string) => { text += c; };
+        const msgs = [{ role: 'user' as const, content: prompt }];
+        if (stored.apiStyle === 'ollama') {
+          const sr = await streamOllamaChat({ baseUrl: stored.baseUrl!, model: target.modelId, messages: msgs, signal, onText });
+          usage = sr.usage ?? null;
+        } else if (stored.apiStyle === 'anthropic') {
+          if (!key) throw new Error('Anthropic API key missing');
+          const sr = await streamAnthropicChat({ baseUrl: stored.baseUrl!, apiKey: key, model: target.modelId, messages: msgs, signal, onText });
+          usage = sr.usage ?? null;
+        } else if (stored.apiStyle === 'gemini') {
+          if (!key) throw new Error('Gemini API key missing');
+          const sr = await streamGeminiChat({ baseUrl: stored.baseUrl!, apiKey: key, model: target.modelId, messages: msgs, signal, onText });
+          usage = sr.usage ?? null;
+        } else {
+          const sr = await streamOpenAiChat({ baseUrl: stored.baseUrl!, apiKey: key, model: target.modelId, messages: msgs, signal, onText });
+          usage = sr.usage ?? null;
+        }
+        return { text, usage, durationMs: Date.now() - t0 };
+      });
+    }
   }
 }

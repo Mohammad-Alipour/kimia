@@ -147,6 +147,7 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
       locations: string[];
       options: ApprovalOption[];
     }) => void,
+    private onRateLimitHeaders?: (connectionId: string, providerId: string, headers: Headers) => void,
   ) {}
 
   handlesAgent(agentId: string): boolean {
@@ -351,7 +352,17 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
       if (!key) throw new AppError('AUTH_REQUIRED', 'Anthropic API key missing for this connection');
       const conv = mergeConsecutiveRoles([...history, { role: 'user', content: input.promptText }]);
       const t0 = Date.now();
-      const sr = await streamAnthropicChat({ baseUrl, apiKey: key, model, system: systemPreamble, messages: conv, signal: input.signal, onText: emitDelta, onReasoning: emitThought });
+      const sr = await streamAnthropicChat({
+        baseUrl,
+        apiKey: key,
+        model,
+        system: systemPreamble,
+        messages: conv,
+        signal: input.signal,
+        onText: emitDelta,
+        onReasoning: emitThought,
+        onHeaders: (h) => this.onRateLimitHeaders?.(record.id, record.providerId, h),
+      });
       if (sr.usage) input.emitEvent({ type: 'usage', usage: { ...sr.usage, _providerId: record.providerId, _model: sr.model || model, _apiStyle: 'anthropic', _durationMs: Date.now() - t0 } });
       return { externalSessionId: null, stopReason: input.signal.aborted ? 'cancelled' : 'end_turn' };
     }
@@ -370,7 +381,16 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
       { role: 'user', content: input.promptText },
     ];
     const t0 = Date.now();
-    const sr = await streamOpenAiChat({ baseUrl, apiKey: key, model, messages, signal: input.signal, onText: emitDelta, onReasoning: emitThought });
+    const sr = await streamOpenAiChat({
+      baseUrl,
+      apiKey: key,
+      model,
+      messages,
+      signal: input.signal,
+      onText: emitDelta,
+      onReasoning: emitThought,
+      onHeaders: (h) => this.onRateLimitHeaders?.(record.id, record.providerId, h),
+    });
     if (sr.usage) input.emitEvent({ type: 'usage', usage: { ...sr.usage, _providerId: record.providerId, _model: sr.model || model, _apiStyle: 'openai', _durationMs: Date.now() - t0 } });
     return { externalSessionId: null, stopReason: input.signal.aborted ? 'cancelled' : 'end_turn' };
   }

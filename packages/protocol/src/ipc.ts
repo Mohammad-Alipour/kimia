@@ -383,6 +383,33 @@ export const IPC_CONTRACT = {
   },
   insightsDeleteExternalBenchmark: { req: z.object({ id: id }) },
   insightsBenchmarkRunCancel: { req: z.object({ runId: id }) },
+  insightsBenchmarkRunDetails: { req: z.object({ runId: id }) },
+  insightsBenchmarkHumanReview: {
+    req: z.object({
+      caseResultId: id,
+      passed: z.boolean(),
+      score: z.number().min(0).max(100),
+      note: z.string().max(400).optional(),
+    }),
+  },
+  insightsBenchmarkStart: {
+    req: z.object({
+      name: z.string().max(120).optional(),
+      targets: z.array(z.object({ connectionId: z.string().min(1), providerId: z.string().min(1), modelId: z.string().min(1) })).min(1),
+      categories: z.array(z.string().min(1)).min(1),
+      trials: z.number().int().min(1).max(5).default(1),
+      maxBudgetNusd: z.string().nullable().optional(),
+      maxRequests: z.number().int().min(1).max(500).default(100),
+      maxTotalTokens: z.number().int().min(100).max(5_000_000).default(500_000),
+      timeoutMs: z.number().int().min(5_000).max(300_000).default(60_000),
+      concurrency: z.number().int().min(1).max(4).default(1),
+      temperature: z.number().min(0).max(2).nullable().optional(),
+      reasoningEffort: z.string().nullable().optional(),
+      judgeConnectionId: z.string().nullable().optional(),
+      judgeModelId: z.string().nullable().optional(),
+      confirmedCost: z.boolean().default(false),
+    }),
+  },
 } as const satisfies Record<string, MethodSpec>;
 
 export type IpcChannelName = keyof typeof IPC_CONTRACT;

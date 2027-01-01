@@ -234,7 +234,13 @@ export class Orchestrator {
         // Usage telemetry must never break an active turn.
       }
     });
-    const universalTurnRunner = new UniversalTurnRunner(this.providers, (info) => this.turnEngine.requestExternalPermission(info));
+    const universalTurnRunner = new UniversalTurnRunner(
+      this.providers,
+      (info) => this.turnEngine.requestExternalPermission(info),
+      (connectionId, providerId, headers) => {
+        try { this.insights.recordRateLimitHeaders(connectionId, providerId, headers); } catch { /* ignore telemetry errors */ }
+      },
+    );
     this.turnEngine.setExternalTurnExecutor(universalTurnRunner);
 
     this.routines = new RoutineScheduler(

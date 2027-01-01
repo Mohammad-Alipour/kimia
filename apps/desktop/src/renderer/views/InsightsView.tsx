@@ -262,6 +262,8 @@ export function InsightsView(): React.ReactElement {
   const [labCases, setLabCases] = useState<{ suiteVersion: string; cases: BenchmarkCase[] }>({ suiteVersion: '', cases: [] });
   const [labRuns, setLabRuns] = useState<BenchmarkRunSummary[]>([]);
   const [labEstimate, setLabEstimate] = useState<BenchmarkCostEstimate | null>(null);
+  const [labConfirmedCost, setLabConfirmedCost] = useState(false);
+  const [labRunning, setLabRunning] = useState(false);
 
   const [taskType, setTaskType] = useState<TaskActivityType>('coding');
   const [priority, setPriority] = useState<RecommendationPriority>('best_value');
@@ -412,6 +414,43 @@ export function InsightsView(): React.ReactElement {
       setLabEstimate(est);
     } catch (err) {
       setToast(`Estimate failed: ${(err as Error).message}`);
+    }
+  };
+
+  const handleRunLab = async () => {
+    const target = catalog[0];
+    if (!target || !target.connectedConnectionIds[0]) {
+      setToast('Connect a provider with discovered models first.');
+      return;
+    }
+    if (!labConfirmedCost) {
+      setToast('Confirm estimated benchmark cost before running.');
+      return;
+    }
+    setLabRunning(true);
+    try {
+      const run = (await api('insightsBenchmarkStart', {
+        targets: [{ connectionId: target.connectedConnectionIds[0], providerId: target.providerId, modelId: target.modelId }],
+        categories: ['debugging', 'logical_reasoning', 'mathematics', 'structured_output', 'software_implementation'],
+        trials: 1,
+        confirmedCost: true,
+      })) as BenchmarkRunSummary;
+      setToast(`Benchmark run ${run.status}: ${run.passedCases}/${run.completedCases} passed (${run.blockedCases} blocked).`);
+      await loadAll();
+    } catch (err) {
+      setToast(`Benchmark run failed: ${(err as Error).message}`);
+    } finally {
+      setLabRunning(false);
+    }
+  };
+
+  const handleCancelLabRun = async (runId: string) => {
+    try {
+      await api('insightsBenchmarkRunCancel', { runId });
+      setToast('Benchmark run cancelled.');
+      await loadAll();
+    } catch (err) {
+      setToast(`Cancel failed: ${(err as Error).message}`);
     }
   };
 
@@ -831,6 +870,15 @@ export function InsightsView(): React.ReactElement {
                   <div><strong>Models:</strong> {labEstimate.selectedModels} · <strong>Cases:</strong> {labEstimate.testCases} ({labEstimate.blockedCodeCases} blocked) · <strong>Requests:</strong> {labEstimate.totalRequests}</div>
                   <div><strong>Est. Tokens:</strong> {fmtTokens(labEstimate.estimatedInputTokens)} in / {fmtTokens(labEstimate.estimatedMaxOutputTokens)} out · <strong>Est. Max Cost:</strong> {labEstimate.hasUnknownCost ? 'Unknown / Partial' : fmtNusd(labEstimate.estimatedMaxCostNusd)}</div>
                   {labEstimate.warnings.map((w, i) => <div key={i} className="ins-sub-cell">⚠ {w}</div>)}
+                  <div className="ins-filter-bar" style={{ marginTop: 6 }}>
+                    <label className="ins-check-label">
+                      <input type="checkbox" checked={labConfirmedCost} onChange={(e) => setLabConfirmedCost(e.target.checked)} />
+                      I understand this sends real prompts and may incur provider cost
+                    </label>
+                    <button className="btn btn-primary btn-sm" disabled={!labConfirmedCost || labRunning} onClick={() => void handleRunLab()} data-testid="insights-run-benchmark-btn">
+                      {labRunning ? 'Running…' : 'Run Benchmark'}
+                    </button>
+                  </div>
                 </div>
               )}
               <div className="ins-table-scroll">
@@ -858,7 +906,21 @@ export function InsightsView(): React.ReactElement {
                 </table>
               </div>
               {labRuns.length > 0 && (
-                <div className="ins-footnote">Recorded runs: {labRuns.length}</div>
+                <div className="ins-rec-list">
+                  {labRuns.slice(0, 5).map((r) => (
+                    <div key={r.id} className="ins-rec-row">
+                      <div>
+                        <div className="ins-primary-cell">{r.name} · {r.status.toUpperCase()}</div>
+                        <div className="ins-sub-cell">
+                          {r.passedCases} passed / {r.failedCases} failed / {r.blockedCases} blocked · Tokens: {fmtTokens(r.totalTokens)} · Cost: {fmtNusd(r.totalCostNusd)}
+                        </div>
+                      </div>
+                      {(r.status === 'running' || r.status === 'pending') && (
+                        <button className="btn btn-sm" onClick={() => void handleCancelLabRun(r.id)}>Cancel</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
               )}
             </section>
 

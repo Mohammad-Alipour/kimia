@@ -535,3 +535,143 @@ describe('AI Insights v0.6.0 — Phase 2 regression tests (budget, export, quota
     expect(svc.listBenchmarkRuns()[0]!.status).toBe('cancelled');
   });
 });
+
+describe('AI Insights v0.6.0 — Phase 4 regression tests (live BenchmarkRunner, rate-limit headers, category recs)', () => {
+  it('captures live rate-limit headers into account_quota_snapshots', () => {
+    const appDb = new AppDatabase(':memory:');
+    const svc = new InsightsService(appDb.db);
+    const headers = new Headers({
+      'x-ratelimit-limit-requests': '100',
+      'x-ratelimit-remaining-requests': '15',
+      'x-ratelimit-reset-requests': '2027-01-01T12:00:00.000Z',
+    });
+    svc.recordRateLimitHeaders('conn-1', 'openai', headers);
+    const accs = svc.getAccountsAndLimits([sampleConn]);
+    expect(accs[0]!.windows).toHaveLength(1);
+    expect(accs[0]!.windows[0]!.remaining).toBe(15);
+    expect(accs[0]!.windows[0]!.limit).toBe(100);
+    expect(accs[0]!.windows[0]!.resetAt).toBe('2027-01-01T12:00:00.000Z');
+  });
+
+  it('enforces confirmedCost gate, blocks code-execution cases, evaluates deterministic cases, supports human review and links Usage Ledger', async () => {
+    const appDb = new AppDatabase(':memory:');
+    const svc = new InsightsService(appDb.db);
+    svc.upsertPricingRule(sampleOpenAiRule);
+
+    await expect(
+      svc.createAndRunBenchmark(
+        {
+          targets: [{ connectionId: 'conn-1', providerId: 'openai', modelId: 'gpt-test' }],
+          categories: ['mathematics', 'software_implementation'],
+          trials: 1,
+          maxBudgetNusd: null,
+          maxRequests: 10,
+          maxTotalTokens: 10000,
+          timeoutMs: 10000,
+          concurrency: 1,
+          temperature: 0,
+          reasoningEffort: null,
+          judgeConnectionId: null,
+          judgeModelId: null,
+          confirmedCost: false,
+        },
+        async () => ({ text: '11', usage: { prompt_tokens: 50, completion_tokens: 5 }, durationMs: 200 }),
+      ),
+    ).rejects.toThrow(/confirmedCost/i);
+
+    const run = await svc.createAndRunBenchmark(
+      {
+        targets: [{ connectionId: 'conn-1', providerId: 'openai', modelId: 'gpt-test' }],
+        categories: ['mathematics', 'software_implementation'],
+        trials: 1,
+        maxBudgetNusd: null,
+        maxRequests: 10,
+        maxTotalTokens: 10000,
+        timeoutMs: 10000,
+        concurrency: 1,
+        temperature: 0,
+        reasoningEffort: null,
+        judgeConnectionId: null,
+        judgeModelId: null,
+        confirmedCost: true,
+      },
+      async () => ({ text: '11', usage: { prompt_tokens: 50, completion_tokens: 5 }, durationMs: 200 }),
+    );
+
+    expect(run.status).toBe('completed');
+    expect(run.passedCases).toBe(1);
+    expect(run.blockedCases).toBe(1);
+    expect(run.totalTokens).toBe(55);
+
+    const details = svc.getBenchmarkRunDetails(run.id);
+    expect(details.cases).toHaveLength(2);
+    const mathCase = details.cases.find((c) => c.category === 'mathematics')!;
+    expect(mathCase.status).toBe('passed');
+    expect(svc.reviewBenchmarkCase(String(mathCase.id), { passed: true, score: 95, note: 'Verified' })).toBe(true);
+    expect(svc.getBenchmarkRunDetails(run.id).cases.find((c) => c.id === mathCase.id)?.quality_score).toBe(95);
+
+    // Usage Ledger captured the runnable call (NOT the blocked code-execution case)
+    const usage = svc.listUsageAttempts({ preset: 'last_30_days' });
+    expect(usage).toHaveLength(1);
+    expect(usage[0]!.turnId).toBe(run.id);
+    expect(usage[0]!.totalTokens).toBe(55);
+  });
+
+  it('uses category-matched external benchmarks and does NOT conflate HTTP 200 completion rate with task success rate', () => {
+    const appDb = new AppDatabase(':memory:');
+    const svc = new InsightsService(appDb.db);
+
+    // Record technical HTTP success in usage_attempts (must NOT count as task-solving success!)
+    svc.recordAttempt({
+      requestId: 'tech-only-1',
+      attemptId: '1',
+      providerId: 'openai',
+      connectionId: 'conn-1',
+      requestedModel: 'gpt-test',
+      servedModel: 'gpt-test',
+      status: 'completed',
+      usageSource: 'provider_reported',
+      inputTokens: 100,
+      outputTokens: 20,
+      isFinal: true,
+    });
+
+    // Coding request with NO coding benchmarks => MUST return insufficient_evidence (not 100% success from HTTP 200!)
+    const codingNoBench = svc.getRecommendations(
+      { taskType: 'coding', priority: 'best_value', onlyConnected: true, requireTools: false, requireVision: false },
+      [sampleConn],
+    );
+    expect(codingNoBench.status).toBe('insufficient_evidence');
+    expect(codingNoBench.recommendations[0]!.limitations.some((l) => /benchmark score/i.test(l))).toBe(true);
+
+    // Import SWE-bench Verified (coding) and confirm it surfaces for coding, NOT for translation
+    svc.importExternalBenchmarkResults([{
+      id: 'ext-swe-gpt-test',
+      sourceId: 'swe-bench-verified',
+      benchmarkName: 'SWE-bench Verified',
+      benchmarkVersion: '2026',
+      providerId: 'openai',
+      modelVersion: 'gpt-test',
+      score: 74.2,
+      scoreUnit: '%',
+      evaluationDate: '2026-12-01',
+      evaluationConfig: 'Verified',
+      sourceUrl: 'https://www.swebench.com',
+      lastUpdated: '2027-01-01T00:00:00.000Z',
+      verificationStatus: 'independent_verified',
+    }]);
+
+    const codingWithBench = svc.getRecommendations(
+      { taskType: 'coding', priority: 'best_value', onlyConnected: true, requireTools: false, requireVision: false },
+      [sampleConn],
+    );
+    expect(codingWithBench.status).toBe('ok');
+    expect(codingWithBench.recommendations[0]!.evidenceSources.some((s) => s.includes('swe-bench-verified'))).toBe(true);
+
+    const translationWithCodingBench = svc.getRecommendations(
+      { taskType: 'translation', priority: 'best_value', onlyConnected: true, requireTools: false, requireVision: false },
+      [sampleConn],
+    );
+    expect(translationWithCodingBench.recommendations[0]!.evidenceSources.some((s) => s.includes('swe-bench-verified'))).toBe(false);
+  });
+});
