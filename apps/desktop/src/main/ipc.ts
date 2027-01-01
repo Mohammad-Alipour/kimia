@@ -604,7 +604,7 @@ async function dispatch(
       return { updated: orch.insights.reviewBenchmarkCase(String(p.caseResultId), { passed: Boolean(p.passed), score: Number(p.score), note: p.note as string | undefined }) };
     case 'insightsBenchmarkStart': {
       const cfg = p as never;
-      return orch.insights.startBenchmarkRunAsync(cfg, async (target, prompt, signal) => {
+      return orch.insights.startBenchmarkRunAsync(cfg, async (target, prompt, signal, maxOutputTokens) => {
         const stored = orch.providers.getStoredInternal(target.connectionId);
         if (!stored) throw new Error('Connection not found');
         if (stored.transportKind !== 'api' && stored.transportKind !== 'local') {
@@ -622,14 +622,14 @@ async function dispatch(
           usage = sr.usage ?? null;
         } else if (stored.apiStyle === 'anthropic') {
           if (!key) throw new Error('Anthropic API key missing');
-          const sr = await streamAnthropicChat({ baseUrl: stored.baseUrl!, apiKey: key, model: target.modelId, messages: msgs, signal, onText });
+          const sr = await streamAnthropicChat({ baseUrl: stored.baseUrl!, apiKey: key, model: target.modelId, messages: msgs, signal, maxTokens: maxOutputTokens, onText });
           usage = sr.usage ?? null;
         } else if (stored.apiStyle === 'gemini') {
           if (!key) throw new Error('Gemini API key missing');
-          const sr = await streamGeminiChat({ baseUrl: stored.baseUrl!, apiKey: key, model: target.modelId, messages: msgs, signal, onText });
+          const sr = await streamGeminiChat({ baseUrl: stored.baseUrl!, apiKey: key, model: target.modelId, messages: msgs, signal, maxTokens: maxOutputTokens, onText });
           usage = sr.usage ?? null;
         } else {
-          const sr = await streamOpenAiChat({ baseUrl: stored.baseUrl!, apiKey: key, model: target.modelId, messages: msgs, signal, onText });
+          const sr = await streamOpenAiChat({ baseUrl: stored.baseUrl!, apiKey: key, model: target.modelId, messages: msgs, signal, maxTokens: maxOutputTokens, onText });
           usage = sr.usage ?? null;
         }
         return { text, usage, durationMs: Date.now() - t0 };

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  BarChart3,
   RefreshCw,
   Download,
   ShieldAlert,
@@ -583,9 +582,6 @@ export function InsightsView(): React.ReactElement {
     <div className="ins-page" data-testid="insights-page">
       <div className="ins-header">
         <div className="ins-title-group">
-          <div className="ins-eyebrow">
-            <BarChart3 size={14} /> AI Insights &amp; Model Intelligence
-          </div>
           <div className="ins-tabs" role="tablist" aria-label="AI Insights sections">
             {([
               ['overview', 'Overview'],
@@ -675,12 +671,16 @@ export function InsightsView(): React.ReactElement {
                     <div key={`${rec.providerId}:${rec.modelId}`} className="ins-rec-row">
                       <div>
                         <div className="ins-primary-cell">
-                          #{rec.rank} {rec.modelId} {rec.paretoOptimal && <span className="ins-badge">Pareto optimal</span>}
+                          {rec.confidence === 'insufficient_evidence' ? (
+                            <>{rec.modelId} <span className="ins-badge warn">Not ranked</span></>
+                          ) : (
+                            <>#{rec.rank} {rec.modelId} {rec.paretoOptimal && <span className="ins-badge">Pareto optimal</span>}</>
+                          )}
                         </div>
-                        <div className="ins-sub-cell">{rec.providerId} · Confidence: {rec.confidence} · {rec.reasons[0]}</div>
+                        <div className="ins-sub-cell">{rec.providerId} · {rec.confidence === 'insufficient_evidence' ? 'Insufficient evidence' : `Confidence: ${rec.confidence}`} · {rec.reasons[0]}</div>
                       </div>
                       <div className="ins-rec-right">
-                        <span className="ins-score">{rec.score}</span>
+                        {rec.confidence !== 'insufficient_evidence' && <span className="ins-score">{rec.score}</span>}
                         {rec.isConnected && rec.connectionId && (
                           <button className="btn btn-sm" onClick={() => void handleApplyRecommendation(rec.connectionId, rec.modelId)}>
                             Apply
@@ -955,8 +955,8 @@ export function InsightsView(): React.ReactElement {
                     Trials:
                     <input type="number" min={1} max={3} value={labTrials} onChange={(e) => { invalidateLabEstimate(); setLabTrials(Math.max(1, Math.min(3, Number(e.target.value) || 1))); }} className="input ins-input-sm" />
                   </label>
-                  <label className="ins-check-label">
-                    Max USD:
+                  <label className="ins-check-label" title="Advisory pre-check only — final billing depends on the provider.">
+                    Estimated budget limit ($):
                     <input type="number" min={0} step="0.5" value={labMaxBudgetUsd} onChange={(e) => { invalidateLabEstimate(); setLabMaxBudgetUsd(e.target.value); }} className="input ins-input-sm" />
                   </label>
                   <label className="ins-check-label">
@@ -1155,16 +1155,20 @@ export function InsightsView(): React.ReactElement {
                       <div key={`${rec.providerId}:${rec.modelId}`} className="ins-rec-row">
                         <div>
                           <div className="ins-primary-cell">
-                            #{rec.rank} {rec.modelId} {rec.paretoOptimal && <span className="ins-badge">Pareto optimal</span>}
+                            {rec.confidence === 'insufficient_evidence' ? (
+                              <>{rec.modelId} <span className="ins-badge warn">Not ranked</span></>
+                            ) : (
+                              <>#{rec.rank} {rec.modelId} {rec.paretoOptimal && <span className="ins-badge">Pareto optimal</span>}</>
+                            )}
                           </div>
                           <div className="ins-sub-cell">
-                            {rec.providerId} · Confidence: {rec.confidence} · Blended cost/1M: {fmtNusd(rec.estimatedCostPer1MTokensNusd)}
+                            {rec.providerId} · {rec.confidence === 'insufficient_evidence' ? 'Insufficient evidence' : `Confidence: ${rec.confidence}`} · Blended cost/1M: {fmtNusd(rec.estimatedCostPer1MTokensNusd)}
                           </div>
                           {rec.strengths.length > 0 && <div className="ins-sub-cell">Strengths: {rec.strengths.join(' · ')}</div>}
                           {rec.limitations.length > 0 && <div className="ins-sub-cell">Limitations: {rec.limitations.join(' · ')}</div>}
                         </div>
                         <div className="ins-rec-right">
-                          <span className="ins-score">{rec.score}</span>
+                          {rec.confidence !== 'insufficient_evidence' && <span className="ins-score">{rec.score}</span>}
                           {rec.isConnected && rec.connectionId && (
                             <button className="btn btn-sm" onClick={() => void handleApplyRecommendation(rec.connectionId, rec.modelId)}>
                               Apply to Agent

@@ -2765,7 +2765,7 @@ input, textarea { box-sizing: border-box; }
 .ins-stack {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 11px;
   max-width: 1120px;
   margin: 0 auto;
 }
@@ -2810,10 +2810,10 @@ input, textarea { box-sizing: border-box; }
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
-  padding: 14px 16px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 .ins-card-grid {
   display: grid;
@@ -2913,7 +2913,7 @@ input, textarea { box-sizing: border-box; }
 .ins-table th,
 .ins-table td {
   text-align: left;
-  padding: 8px 10px;
+  padding: 6px 9px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
 }

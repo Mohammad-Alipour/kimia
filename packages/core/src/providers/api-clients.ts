@@ -268,6 +268,7 @@ export async function streamOpenAiChat(opts: {
   messages: ChatMessageInput[];
   signal?: AbortSignal;
   timeoutMs?: number;
+  maxTokens?: number;
   onHeaders?: (headers: Headers) => void;
 } & StreamCallbacks): Promise<StreamResult> {
   const base = validateProviderBaseUrl(opts.baseUrl);
@@ -280,6 +281,7 @@ export async function streamOpenAiChat(opts: {
     messages: opts.messages,
     stream: true,
     stream_options: { include_usage: true },
+    ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
   };
   let res: Response;
   try {
@@ -459,6 +461,7 @@ export async function streamAnthropicChat(opts: {
   system?: string;
   messages: ChatMessageInput[];
   signal?: AbortSignal;
+  maxTokens?: number;
   onHeaders?: (headers: Headers) => void;
 } & StreamCallbacks): Promise<StreamResult> {
   const base = validateProviderBaseUrl(opts.baseUrl);
@@ -467,7 +470,7 @@ export async function streamAnthropicChat(opts: {
   const res = await openSsePost(
     `${base}/messages`,
     { 'x-api-key': opts.apiKey, 'anthropic-version': '2023-06-01' },
-    { model: opts.model, max_tokens: 8192, ...(opts.system ? { system: opts.system } : {}), messages: conv, stream: true },
+    { model: opts.model, max_tokens: opts.maxTokens ?? 8192, ...(opts.system ? { system: opts.system } : {}), messages: conv, stream: true },
     secrets,
     opts.signal,
     60_000,
@@ -540,6 +543,7 @@ export async function streamGeminiChat(opts: {
   system?: string;
   messages: ChatMessageInput[];
   signal?: AbortSignal;
+  maxTokens?: number;
 } & StreamCallbacks): Promise<StreamResult> {
   const base = validateProviderBaseUrl(opts.baseUrl);
   const modelId = opts.model.replace(/^models\//, '');
@@ -550,6 +554,7 @@ export async function streamGeminiChat(opts: {
     .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
   const body: Record<string, unknown> = { contents };
   if (opts.system) body.systemInstruction = { parts: [{ text: opts.system }] };
+  if (opts.maxTokens) body.generationConfig = { maxOutputTokens: opts.maxTokens };
   const res = await openSsePost(url, { 'x-goog-api-key': opts.apiKey }, body, secrets, opts.signal, 60_000);
   let full = '';
   let usage: Record<string, unknown> | null = null;

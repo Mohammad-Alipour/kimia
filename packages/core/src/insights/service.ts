@@ -990,6 +990,7 @@ export class InsightsService {
       target: { connectionId: string; providerId: string; modelId: string },
       prompt: string,
       signal: AbortSignal,
+      maxOutputTokens?: number,
     ) => Promise<{ text: string; usage: Record<string, unknown> | null; durationMs: number }>,
   ): BenchmarkRunSummary {
     if (!config.confirmedCost) {
@@ -1009,6 +1010,7 @@ export class InsightsService {
       target: { connectionId: string; providerId: string; modelId: string },
       prompt: string,
       signal: AbortSignal,
+      maxOutputTokens?: number,
     ) => Promise<{ text: string; usage: Record<string, unknown> | null; durationMs: number }>,
   ): Promise<BenchmarkRunSummary> {
     if (!config.confirmedCost) {
@@ -1029,6 +1031,7 @@ export class InsightsService {
       target: { connectionId: string; providerId: string; modelId: string },
       prompt: string,
       signal: AbortSignal,
+      maxOutputTokens?: number,
     ) => Promise<{ text: string; usage: Record<string, unknown> | null; durationMs: number }>,
   ): Promise<BenchmarkRunSummary> {
     const cases = KIMIA_BENCHMARK_CASES.filter((c) => config.categories.includes(c.category));
@@ -1104,7 +1107,7 @@ export class InsightsService {
             ac.signal.addEventListener('abort', onParentAbort, { once: true });
             const timer = setTimeout(() => caseController.abort(), config.timeoutMs);
             try {
-              const res = await executeCaseFn(target, benchCase.prompt, caseController.signal);
+              const res = await executeCaseFn(target, benchCase.prompt, caseController.signal, benchCase.estimatedMaxOutputTokens);
               if (ac.signal.aborted) { terminalStatus = 'cancelled'; break; }
               const u = res.usage ?? {};
               const inTok = typeof u.prompt_tokens === 'number' ? u.prompt_tokens : typeof u.input_tokens === 'number' ? u.input_tokens : typeof u.prompt_eval_count === 'number' ? u.prompt_eval_count : null;
