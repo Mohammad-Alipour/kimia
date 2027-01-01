@@ -46,7 +46,7 @@ Kimia یک فضای کاری دسکتاپ محلی (local-first) برای مک �
 
 - هر نسخهٔ برنامه با نام `Kimia.app` داخل `Kimia-<version>-arm64.dmg` و `Kimia-<version>-x64.dmg` (به‌همراه فایل‌های `.zip` مخصوص به‌روزرسانی درون‌برنامه) ساخته می‌شود و با امضای رایگان **Ad-hoc** امضا می‌شود — **نیازی به خرید حساب Apple Developer ID و Notarization نیست**.
 - صحت آپدیت با **امضای دیجیتال Ed25519 روی مانیفست انتشار (`kimia-release.json` و فایل `.sig`)** با کلید عمومی جاسازی‌شده درون برنامه و هش **SHA-256** فایل‌ها تضمین می‌شود. جزئیات در [راهنمای انتشار و به‌روزرسانی](docs/guides/fa/release-update.md).
-- **آخرین نسخهٔ رسمی عمومی [`0.4.0`](https://github.com/Mohammad-Alipour/kimia/releases/tag/v0.4.0) است** و در [GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases/latest) در دسترس است و بررسی آپدیت ناشناس درون برنامه فعال کار می‌کند. نسخه‌ها توسط گردش‌کار `release.yml` از کامیت دقیق تگ روی شاخهٔ `main` ساخته می‌شوند و با تأیید مالک منتشر می‌شوند.
+- **آخرین نسخهٔ رسمی عمومی منتشرشده در GitHub Releases (تأییدشده در ۲۰۲۷-۰۱-۰۱) [`0.6.1`](https://github.com/Mohammad-Alipour/kimia/releases/tag/v0.6.1) است** (نسخهٔ `package.json` روی `main` ممکن است جلوتر باشد) و در [GitHub Releases](https://github.com/Mohammad-Alipour/kimia/releases/latest) در دسترس است و بررسی آپدیت ناشناس درون برنامه فعال کار می‌کند. نسخه‌ها توسط گردش‌کار `release.yml` از کامیت دقیق تگ روی شاخهٔ `main` ساخته می‌شوند و با تأیید مالک منتشر می‌شوند.
 - **مجوز نرم‌افزار:** تحت مجوز متن‌باز **Apache License 2.0** (`LICENSE` و `NOTICE`) منتشر می‌شود، با حفظ حقوق علامت تجاری نام و لوگوی Kimia برای مالک (طبق بند ۶ مجوز).
 
 ### دانلود و راستی‌آزمایی فایل DMG

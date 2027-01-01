@@ -5,13 +5,37 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { findMatchingSelectors, isBootstrapStep, listCatalogStepNames, parseScenarioSelectors, resolveEvidencePaths } from './fixture-evidence-lib.mjs';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const electronBin = path.join(root, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron');
 const fakeCli = path.join(root, 'test/helpers/fake-kimi-cli.mjs');
 const mcpFixture = path.join(root, 'test/helpers/fixture-mcp-server.mjs');
-const evidenceDir = path.join(root, 'docs/validation/evidence');
+
+const cliArgs = process.argv.slice(2);
+const scenarioCli = cliArgs.filter((a) => a.startsWith('--scenario=')).map((a) => a.slice('--scenario='.length)).join(',');
+const scenarioSelectors = parseScenarioSelectors(process.env.KIMIA_E2E_SCENARIOS || scenarioCli);
+const scenarioMode = scenarioSelectors.length > 0;
+const reviewedEvidence = cliArgs.includes('--reviewed-evidence') || process.env.KIMIA_E2E_REVIEWED_EVIDENCE === '1';
+const explicitOutDir = cliArgs.find((a) => a.startsWith('--output-dir='))?.slice('--output-dir='.length) || process.env.KIMIA_E2E_OUTPUT_DIR || null;
+
+const knownStepNames = listCatalogStepNames(fs.readFileSync(new URL(import.meta.url), 'utf8'));
+if (scenarioMode) {
+  const unmatched = scenarioSelectors.filter((sel) => !knownStepNames.some((n) => findMatchingSelectors(n, [sel]).length > 0));
+  if (unmatched.length > 0) {
+    console.error(`[E2E] No scenario matches selector(s): ${unmatched.join(', ')}. Available scenarios:\n${knownStepNames.join('\n')}`);
+    process.exit(2);
+  }
+}
+
+const tempOutDir = !reviewedEvidence && !explicitOutDir ? fs.mkdtempSync(path.join(os.tmpdir(), 'kb-e2e-out-')) : null;
+const outPaths = resolveEvidencePaths({ root, reviewedEvidence, outputDir: explicitOutDir, tempDir: tempOutDir });
+const evidenceDir = outPaths.evidenceDir;
+const usageEvidenceDir = outPaths.usageDir;
+const universalPluginsEvidenceDir = outPaths.universalPluginsDir;
 fs.mkdirSync(evidenceDir, { recursive: true });
+fs.mkdirSync(usageEvidenceDir, { recursive: true });
+fs.mkdirSync(universalPluginsEvidenceDir, { recursive: true });
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-e2e-data-'));
 const fakePluginServer = path.join(root, 'test/helpers/fake-plugin-kimi-server.mjs');
@@ -34,6 +58,7 @@ fs.writeFileSync(pluginStorePath, JSON.stringify({
   ],
 }, null, 2));
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-e2e-ws-'));
+const tempDirsToClean = [dataDir, pluginFixtureDir, workspace];
 const run = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
 run(workspace, ['init', '-b', 'main']);
 run(workspace, ['config', 'user.email', 'e2e@example.com']);
@@ -176,6 +201,9 @@ const port = server.address().port;
 const fixtureUrl = `http://127.0.0.1:${port}/`;
 
 const results = [];
+const skippedSteps = [];
+const bootstrapStepNames = new Set();
+const matchedRuntimeSelectors = new Set();
 let app = null;
 let page = null;
 const pageErrors = [];
@@ -245,6 +273,15 @@ async function ensureToastRecorder() {
 }
 
 async function step(name, fn) {
+  if (scenarioMode) {
+    const matched = findMatchingSelectors(name, scenarioSelectors);
+    if (!isBootstrapStep(name) && matched.length === 0) {
+      skippedSteps.push(name);
+      return;
+    }
+    for (const m of matched) matchedRuntimeSelectors.add(m);
+    if (isBootstrapStep(name)) bootstrapStepNames.add(name);
+  }
   try {
     await ensureToastRecorder();
     await fn();
@@ -706,7 +743,9 @@ try {
   });
 
   await step('19 File attachment through real native dialog IPC, chips UI and combined text+resource blocks', async () => {
-    const attachPath = path.join(tmpAttachDir(), 'attachment-notes.txt');
+    const attachDir = tmpAttachDir();
+    tempDirsToClean.push(attachDir);
+    const attachPath = path.join(attachDir, 'attachment-notes.txt');
     fs.writeFileSync(attachPath, 'ATTACHMENT_E2E_BODY');
     await app.evaluate(({ dialog }, fp) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [fp] });
@@ -2497,7 +2536,7 @@ try {
   });
 
   await step('51 Settings → Usage (v0.6.0): removed from main sidebar & Compact Rail, 4 tabs (Accounts default), zero native select & Dark/Light screenshots', async () => {
-    const outDir = path.join(root, 'docs/validation/v0.6-ai-insights');
+    const outDir = usageEvidenceDir;
     fs.mkdirSync(outDir, { recursive: true });
     await invoke('settingsUpdate', { patch: { theme: 'dark' } });
     await closeOverlays();
@@ -2549,7 +2588,7 @@ try {
   });
 
   await step('52 Universal Plugins v0.7.0: 6 curated plugins in Discover, install/test/disable/uninstall Superpowers, Dark & Light screenshots', async () => {
-    const outDir = path.join(root, 'docs/validation/v0.7-universal-plugins');
+    const outDir = universalPluginsEvidenceDir;
     fs.mkdirSync(outDir, { recursive: true });
     await invoke('settingsUpdate', { patch: { theme: 'dark' } });
     await closeOverlays();
@@ -2598,17 +2637,37 @@ try {
   record('E2E fatal harness error', 'FAIL', (err && err.stack ? err.stack : String(err)).slice(0, 600));
 } finally {
   try { if (app) await Promise.race([app.close(), new Promise((r) => setTimeout(r, 12000))]); } catch {}
-  try { fs.rmSync(pluginFixtureDir, { recursive: true, force: true }); } catch {}
+  try { server.closeAllConnections?.(); } catch {}
   server.close();
+  for (const dir of tempDirsToClean) {
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch {}
+  }
+}
+
+if (scenarioMode) {
+  const unexecuted = scenarioSelectors.filter((sel) => !matchedRuntimeSelectors.has(sel));
+  if (unexecuted.length > 0) {
+    record('Selected scenario selectors executed', 'FAIL', `Selectors matched static catalog but never executed: ${unexecuted.join(', ')}`);
+  }
 }
 
 const passed = results.filter((r) => r.state === 'PASS').length;
 const failed = results.filter((r) => r.state === 'FAIL').length;
-fs.writeFileSync(path.join(root, 'docs/validation/e2e-fixture-results.json'), JSON.stringify({
+fs.mkdirSync(path.dirname(outPaths.resultsPath), { recursive: true });
+fs.writeFileSync(outPaths.resultsPath, JSON.stringify({
   mode: 'fixture ACP subprocess (FakeKimiForTests) + real Electron UI + real PTY + real MCP server + real sandboxed browser view',
-  passed, failed, results,
+  evidence: {
+    fixture: { measured: true, kind: 'fixture ACP subprocess (FakeKimiForTests) + real Electron UI + synthetic data' },
+    liveProvider: { measured: false, note: 'Live provider inference is not exercised by default fixture E2E (CI sets KIMI_BOT_NO_LIVE_PROVIDER=1).' },
+    packaged: { measured: false, note: 'E2E runs Electron against repo build, not a packaged or installed DMG bundle.' },
+  },
+  outputMode: outPaths.mode,
+  scenarioFilter: scenarioMode
+    ? { selectors: scenarioSelectors, bootstrapSteps: [...bootstrapStepNames], skippedCount: skippedSteps.length, skippedScenarios: skippedSteps }
+    : null,
+  passed, failed, skipped: skippedSteps.length, results,
 }, null, 2));
-console.log(`\nE2E SUMMARY: PASS=${passed} FAIL=${failed}`);
+console.log(`\nE2E SUMMARY: PASS=${passed} FAIL=${failed}${scenarioMode ? ` SKIPPED=${skippedSteps.length}` : ''}`);
 process.exit(failed > 0 ? 1 : 0);
 
 function tmpAttachDir() {
