@@ -1,8 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import { AppError, type ApprovalOption, type ProviderEvent } from '@kimi-bot/protocol';
-import { isPathInside } from '@kimi-bot/tools';
+import {
+  isPathInside,
+  MAX_WRITE_INPUT_BYTES,
+  MAX_EDIT_EXISTING_BYTES,
+  MAX_EDIT_RESULT_BYTES,
+  isBinaryContent,
+  hashFileSha256Sync,
+  writeFileStagedAtomic,
+} from '@kimi-bot/tools';
 import { minimalChildEnv } from '@kimi-bot/kimi-adapter';
 import type { ToolLoopProvider, ToolSpec } from './tool-clients.js';
 
@@ -18,6 +28,7 @@ export const WORKSPACE_TOOL_SPECS: ToolSpec[] = [
         maxLines: { type: 'integer', minimum: 1, maximum: 400, description: 'Maximum lines to read (default 200)' },
       },
       required: ['path'],
+      additionalProperties: false,
     },
   },
   {
@@ -27,6 +38,7 @@ export const WORKSPACE_TOOL_SPECS: ToolSpec[] = [
       type: 'object',
       properties: { path: { type: 'string', description: 'Relative directory path (default "." workspace root)' } },
       required: [],
+      additionalProperties: false,
     },
   },
   {
@@ -39,6 +51,7 @@ export const WORKSPACE_TOOL_SPECS: ToolSpec[] = [
         content: { type: 'string', description: 'Full UTF-8 content to write' },
       },
       required: ['path', 'content'],
+      additionalProperties: false,
     },
   },
   {
@@ -52,6 +65,7 @@ export const WORKSPACE_TOOL_SPECS: ToolSpec[] = [
         newText: { type: 'string' },
       },
       required: ['path', 'oldText', 'newText'],
+      additionalProperties: false,
     },
   },
   {
@@ -64,11 +78,56 @@ export const WORKSPACE_TOOL_SPECS: ToolSpec[] = [
         timeoutSeconds: { type: 'integer', minimum: 1, maximum: 120 },
       },
       required: ['command'],
+      additionalProperties: false,
     },
   },
 ];
 
 const SIDE_EFFECT_TOOLS = new Set(['write_file', 'edit_file', 'run_command']);
+
+const ReadFileArgsSchema = z.object({
+  path: z.string().min(1).max(4096),
+  startLine: z.number().int().min(1).max(100_000_000).optional(),
+  maxLines: z.number().int().min(1).max(400).optional(),
+}).strict();
+const ListDirectoryArgsSchema = z.object({
+  path: z.string().max(4096).optional(),
+}).strict();
+const WriteFileArgsSchema = z.object({
+  path: z.string().min(1).max(4096),
+  content: z.string().refine((s) => Buffer.byteLength(s, 'utf8') <= MAX_WRITE_INPUT_BYTES, `content exceeds ${MAX_WRITE_INPUT_BYTES} byte limit`),
+}).strict();
+const EditFileArgsSchema = z.object({
+  path: z.string().min(1).max(4096),
+  oldText: z.string().min(1),
+  newText: z.string().refine((s) => Buffer.byteLength(s, 'utf8') <= MAX_WRITE_INPUT_BYTES, `newText exceeds ${MAX_WRITE_INPUT_BYTES} byte limit`),
+}).strict();
+const RunCommandArgsSchema = z.object({
+  command: z.string().min(1).max(20_000),
+  timeoutSeconds: z.number().int().min(1).max(120).optional(),
+}).strict();
+
+const TOOL_ARG_SCHEMAS: Record<string, z.ZodType<Record<string, unknown>>> = {
+  read_file: ReadFileArgsSchema as unknown as z.ZodType<Record<string, unknown>>,
+  list_directory: ListDirectoryArgsSchema as unknown as z.ZodType<Record<string, unknown>>,
+  write_file: WriteFileArgsSchema as unknown as z.ZodType<Record<string, unknown>>,
+  edit_file: EditFileArgsSchema as unknown as z.ZodType<Record<string, unknown>>,
+  run_command: RunCommandArgsSchema as unknown as z.ZodType<Record<string, unknown>>,
+};
+
+export function validateWorkspaceToolArgs(name: string, raw: unknown): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
+  const schema = TOOL_ARG_SCHEMAS[name];
+  if (!schema) return { ok: true, args: (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw as Record<string, unknown> : {} };
+  const parsed = schema.safeParse(raw);
+  if (parsed.success) return { ok: true, args: parsed.data };
+  const first = parsed.error.issues[0];
+  const where = first?.path?.length ? `${first.path.join('.')}: ` : '';
+  return { ok: false, error: `Invalid ${name} arguments (${where}${first?.message ?? 'schema mismatch'})`.slice(0, 300) };
+}
+
+function toolTitleFor(name: string): string {
+  return name === 'run_command' ? 'Run terminal command' : name === 'write_file' ? 'Write workspace file' : name === 'edit_file' ? 'Edit workspace file' : name === 'read_file' ? 'Read workspace file' : 'List workspace files';
+}
 
 export interface ToolApprovalRequest {
   toolCallId: string;
@@ -96,6 +155,10 @@ export interface RunToolLoopOptions {
   requestApproval: (req: ToolApprovalRequest) => Promise<{ approved: boolean }>;
 }
 
+function hasLstat(p: string): boolean {
+  try { fs.lstatSync(p); return true; } catch { return false; }
+}
+
 function resolveContainedPath(workspaceRoot: string, appDataDir: string, rawPath: string): string {
   const root = path.resolve(workspaceRoot);
   if (root === path.resolve(appDataDir) || isPathInside(root, path.resolve(appDataDir))) {
@@ -105,12 +168,17 @@ function resolveContainedPath(workspaceRoot: string, appDataDir: string, rawPath
   const full = path.resolve(root, rawPath);
   if (!isPathInside(full, root) && full !== root) throw new AppError('TOOL_OUT_OF_SCOPE', `Path escapes workspace root: ${rawPath}`);
 
-  // Symlink escape check against nearest existing ancestor directory.
-  let probe = fs.existsSync(full) ? full : path.dirname(full);
-  while (!fs.existsSync(probe) && probe !== path.dirname(probe)) probe = path.dirname(probe);
+  // lstat-based ancestor walk: broken symlinks are never mistaken for non-existent path segments.
+  let probe = full;
+  while (!hasLstat(probe) && probe !== path.dirname(probe)) probe = path.dirname(probe);
   const realRoot = fs.realpathSync(root);
-  const realAncestor = fs.existsSync(probe) ? fs.realpathSync(probe) : realRoot;
-  if (!isPathInside(realAncestor, realRoot) && realAncestor !== realRoot) {
+  let realProbe: string;
+  try {
+    realProbe = fs.realpathSync(probe);
+  } catch {
+    throw new AppError('TOOL_OUT_OF_SCOPE', 'Path contains a broken or unresolvable symbolic link');
+  }
+  if (!isPathInside(realProbe, realRoot) && realProbe !== realRoot) {
     throw new AppError('TOOL_OUT_OF_SCOPE', 'Path resolves through a symlink outside workspace');
   }
   return full;
@@ -258,9 +326,13 @@ export async function executeWorkspaceTool(
   workspaceRoot: string,
   appDataDir: string,
   signal: AbortSignal,
-  opts?: { sandboxExecPath?: string; allowUnsandboxed?: boolean },
+  opts?: { sandboxExecPath?: string; allowUnsandboxed?: boolean; expectedTargetSha256?: string | null },
 ): Promise<{ text: string; isError: boolean }> {
   try {
+    const validated = validateWorkspaceToolArgs(name, args);
+    if (!validated.ok) return { text: validated.error, isError: true };
+    args = validated.args;
+    const realWsRoot = fs.realpathSync(workspaceRoot);
     if (name === 'list_directory') {
       const dir = resolveContainedPath(workspaceRoot, appDataDir, typeof args.path === 'string' ? args.path : '.');
       if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return { text: 'Directory not found in workspace.', isError: true };
@@ -268,7 +340,7 @@ export async function executeWorkspaceTool(
       return { text: entries.length ? entries.join('\n') : '(empty directory)', isError: false };
     }
     if (name === 'read_file') {
-      const file = resolveContainedPath(workspaceRoot, appDataDir, String(args.path || ''));
+      const file = resolveContainedPath(workspaceRoot, appDataDir, String(args.path));
       if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return { text: 'File not found in workspace.', isError: true };
       if (fs.statSync(file).size > 2_000_000) return { text: 'File too large (>2MB) to read in one step.', isError: true };
       const raw = fs.readFileSync(file, 'utf8');
@@ -279,26 +351,61 @@ export async function executeWorkspaceTool(
       return { text: slice.slice(0, 32000) || '(empty range)', isError: false };
     }
     if (name === 'write_file') {
-      const content = typeof args.content === 'string' ? args.content : '';
+      const content = args.content as string; // strict schema: explicit string required; '' is intentional empty
       if (signal.aborted) return { text: 'Turn cancelled before file write.', isError: true };
-      if (content.length > 200_000) return { text: 'Refused: file content exceeds 200,000 character safety limit.', isError: true };
-      const file = resolveContainedPath(workspaceRoot, appDataDir, String(args.path || ''));
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, content, 'utf8');
+      if (Buffer.byteLength(content, 'utf8') > MAX_WRITE_INPUT_BYTES) return { text: `Refused: file content exceeds ${MAX_WRITE_INPUT_BYTES} byte safety limit.`, isError: true };
+      const file = resolveContainedPath(workspaceRoot, appDataDir, String(args.path));
+      const hasExpected = Boolean(opts && Object.prototype.hasOwnProperty.call(opts, 'expectedTargetSha256'));
+      const expectedSha = hasExpected ? (opts!.expectedTargetSha256 ?? null) : undefined;
+      writeFileStagedAtomic(file, content, {
+        allowedRoot: realWsRoot,
+        ...(hasExpected ? { expectedExists: expectedSha !== null, expectedSha256: expectedSha } : {}),
+      });
       return { text: `Wrote ${Buffer.byteLength(content, 'utf8')} bytes to ${path.relative(workspaceRoot, file)}`, isError: false };
     }
     if (name === 'edit_file') {
-      const file = resolveContainedPath(workspaceRoot, appDataDir, String(args.path || ''));
-      const oldText = typeof args.oldText === 'string' ? args.oldText : '';
-      const newText = typeof args.newText === 'string' ? args.newText : '';
-      if (!oldText) return { text: 'oldText must be non-empty.', isError: true };
-      if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return { text: 'File not found in workspace.', isError: true };
-      const content = fs.readFileSync(file, 'utf8');
       if (signal.aborted) return { text: 'Turn cancelled before file edit.', isError: true };
-      const first = content.indexOf(oldText);
-      if (first === -1) return { text: 'oldText not found in file; read the file first to copy exact text.', isError: true };
-      if (content.indexOf(oldText, first + oldText.length) !== -1) return { text: 'oldText is not unique in file; include more surrounding lines.', isError: true };
-      fs.writeFileSync(file, content.slice(0, first) + newText + content.slice(first + oldText.length), 'utf8');
+      const oldText = args.oldText as string;
+      const newText = args.newText as string;
+      const file = resolveContainedPath(workspaceRoot, appDataDir, String(args.path));
+      let st: fs.Stats;
+      try {
+        const lst = fs.lstatSync(file);
+        if (lst.isSymbolicLink()) return { text: 'Refused: editing through symbolic links is not supported.', isError: true };
+        if (!lst.isFile()) return { text: 'File not found or is not a regular file.', isError: true };
+        st = lst;
+      } catch {
+        return { text: 'File not found in workspace.', isError: true };
+      }
+      if (st.size > MAX_EDIT_EXISTING_BYTES) return { text: `Refused: existing file is too large (${st.size} bytes > ${MAX_EDIT_EXISTING_BYTES} byte edit limit).`, isError: true };
+      const buf = fs.readFileSync(file);
+      if (isBinaryContent(buf)) return { text: 'Refused: binary file cannot be edited as text.', isError: true };
+      let content: string;
+      try {
+        content = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+      } catch {
+        return { text: 'Refused: file is not valid UTF-8 text and cannot be text-edited safely.', isError: true };
+      }
+      // Count ALL occurrences including overlapping matches (advance by 1 code unit).
+      let count = 0;
+      let first = -1;
+      for (let pos = content.indexOf(oldText, 0); pos !== -1; pos = content.indexOf(oldText, pos + 1)) {
+        if (first === -1) first = pos;
+        count++;
+      }
+      if (count === 0) return { text: 'oldText not found in file; read the file first to copy exact text.', isError: true };
+      if (count > 1) return { text: 'oldText is not unique (overlapping or repeated occurrences in file); include more surrounding context.', isError: true };
+      const next = content.slice(0, first) + newText + content.slice(first + oldText.length);
+      const resultBytes = Buffer.byteLength(next, 'utf8');
+      if (resultBytes > MAX_EDIT_RESULT_BYTES) return { text: `Refused: resulting edited file would exceed ${MAX_EDIT_RESULT_BYTES} byte limit.`, isError: true };
+      if (signal.aborted) return { text: 'Turn cancelled before file edit.', isError: true };
+      const hasExpected = Boolean(opts && Object.prototype.hasOwnProperty.call(opts, 'expectedTargetSha256'));
+      const expectedSha = hasExpected ? (opts!.expectedTargetSha256 ?? null) : createHash('sha256').update(buf).digest('hex');
+      writeFileStagedAtomic(file, next, {
+        allowedRoot: realWsRoot,
+        expectedExists: true,
+        expectedSha256: expectedSha,
+      });
       return { text: `Edited ${path.relative(workspaceRoot, file)} successfully.`, isError: false };
     }
     if (name === 'run_command') {
@@ -313,6 +420,15 @@ export async function executeWorkspaceTool(
   } catch (err) {
     return { text: `Tool error: ${(err as { message?: string })?.message || String(err)}`.slice(0, 1500), isError: true };
   }
+}
+
+function snapshotVersionShaForApproval(target: string): string | null {
+  const st = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (!st) return null;
+  if (st.isSymbolicLink()) throw new AppError('PATH_SYMLINK_UNSUPPORTED', 'Symbolic link target is not supported');
+  if (!st.isFile()) throw new AppError('PATH_NOT_REGULAR', 'Target is not a regular file');
+  if (st.size > MAX_EDIT_EXISTING_BYTES) throw new AppError('FILE_TOO_LARGE', 'Existing target exceeds bounded size limit for approval snapshot');
+  return hashFileSha256Sync(target);
 }
 
 export async function runToolLoop(opts: RunToolLoopOptions): Promise<{ stopReason: string; stepsUsed: number; text: string; sideEffectsCount: number }> {
@@ -356,11 +472,11 @@ export async function runToolLoop(opts: RunToolLoopOptions): Promise<{ stopReaso
 
     for (const call of toolCalls) {
       if (opts.signal.aborted) return { stopReason: 'cancelled', stepsUsed, text: lastText, sideEffectsCount };
-      let parsedArgs: Record<string, unknown> = {};
+      let parsedArgs: Record<string, unknown> | null = null;
       try {
-        const a = JSON.parse(call.argumentsJson || '{}');
-        if (a && typeof a === 'object') parsedArgs = a as Record<string, unknown>;
-      } catch { /* keep empty */ }
+        const a = JSON.parse(call.argumentsJson ?? '{}');
+        if (a && typeof a === 'object' && !Array.isArray(a)) parsedArgs = a as Record<string, unknown>;
+      } catch { parsedArgs = null; }
 
       const isSideEffect = SIDE_EFFECT_TOOLS.has(call.name);
       if (isSideEffect && opts.readOnlyPolicy) {
@@ -373,8 +489,39 @@ export async function runToolLoop(opts: RunToolLoopOptions): Promise<{ stopReaso
         continue;
       }
 
+      const validation = parsedArgs === null
+        ? { ok: false as const, error: `Invalid ${call.name} arguments: argumentsJson must be a valid JSON object.` }
+        : validateWorkspaceToolArgs(call.name, parsedArgs);
+      if (!validation.ok) {
+        const msg = `${validation.error}. No action was previewed, approved or executed.`;
+        opts.onEvent({
+          type: 'tool_call', toolCallId: call.id, title: `${toolTitleFor(call.name)} (invalid arguments)`, kind: call.name === 'run_command' ? 'execute' : isSideEffect ? 'edit' : 'read', status: 'failed', rawInput: parsedArgs ?? {}, locations: [], content: null,
+        });
+        opts.onEvent({ type: 'tool_update', toolCallId: call.id, title: null, status: 'failed', rawOutput: msg, content: null, locations: null });
+        opts.provider.appendToolResult(call, msg);
+        continue;
+      }
+      parsedArgs = validation.args;
+
+      const title = toolTitleFor(call.name);
+      // For file write/edit: resolve safe target and capture file content version BEFORE approval preview.
+      let approvalTargetSha: string | null = null;
+      if (call.name === 'write_file' || call.name === 'edit_file') {
+        try {
+          const targetAbs = resolveContainedPath(opts.workspaceRoot, opts.appDataDir, String(parsedArgs.path));
+          approvalTargetSha = snapshotVersionShaForApproval(targetAbs);
+        } catch (err) {
+          const msg = `File target is unsafe or unsupported: ${(err as Error).message}. No approval requested.`;
+          opts.onEvent({
+            type: 'tool_call', toolCallId: call.id, title: `${title} (invalid target)`, kind: 'edit', status: 'failed', rawInput: parsedArgs, locations: [], content: null,
+          });
+          opts.onEvent({ type: 'tool_update', toolCallId: call.id, title: null, status: 'failed', rawOutput: msg, content: null, locations: null });
+          opts.provider.appendToolResult(call, msg);
+          continue;
+        }
+      }
+
       const locations = typeof parsedArgs.path === 'string' ? [parsedArgs.path] : [];
-      const title = call.name === 'run_command' ? 'Run terminal command' : call.name === 'write_file' ? 'Write workspace file' : call.name === 'edit_file' ? 'Edit workspace file' : call.name === 'read_file' ? 'Read workspace file' : 'List workspace files';
       opts.onEvent({
         type: 'tool_call', toolCallId: call.id, title, kind: call.name === 'run_command' ? 'execute' : isSideEffect ? 'edit' : 'read', status: 'in_progress', rawInput: parsedArgs, locations, content: null,
       });
@@ -408,7 +555,8 @@ export async function runToolLoop(opts: RunToolLoopOptions): Promise<{ stopReaso
       }
 
       if (opts.signal.aborted) return { stopReason: 'cancelled', stepsUsed, text: lastText, sideEffectsCount };
-      const result = await executeWorkspaceTool(call.name, parsedArgs, opts.workspaceRoot, opts.appDataDir, opts.signal);
+      const execOpts = (call.name === 'write_file' || call.name === 'edit_file') ? { expectedTargetSha256: approvalTargetSha } : undefined;
+      const result = await executeWorkspaceTool(call.name, parsedArgs, opts.workspaceRoot, opts.appDataDir, opts.signal, execOpts);
       if (isSideEffect && !result.isError) sideEffectsCount++;
       opts.onEvent({ type: 'tool_update', toolCallId: call.id, title: null, status: result.isError ? 'failed' : 'completed', rawOutput: result.text.slice(0, 600), content: null, locations: null });
       opts.provider.appendToolResult(call, result.text);

@@ -15,17 +15,25 @@ export function canonicalExisting(target: string): string {
   }
 }
 
-/** Resolve a target that may not exist yet by canonicalizing its nearest existing ancestor. */
+/** Resolve a target that may not exist yet by canonicalizing its nearest existing ancestor.
+ * Uses lstat so broken symbolic links are never treated as missing path segments to walk past. */
 export function canonicalTarget(target: string): string {
   const abs = path.resolve(target);
   let cur = abs;
   const tail: string[] = [];
-  while (!fs.existsSync(cur)) {
+  while (true) {
+    try {
+      fs.lstatSync(cur);
+      break; // entry exists on disk (including symlinks, even broken ones)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
     const parent = path.dirname(cur);
     if (parent === cur) break;
     tail.unshift(path.basename(cur));
     cur = parent;
   }
+  // realpathSync fails on a broken symlink (PATH_NOT_FOUND AppError) instead of bypassing it.
   const base = canonicalExisting(cur);
   return path.resolve(base, ...tail);
 }

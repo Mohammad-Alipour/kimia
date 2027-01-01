@@ -456,11 +456,11 @@ async function dispatch(
     case 'artifactPreview':
       return orch.artifactPreview(p as never);
     case 'artifactExport': {
-      const list = orch.artifactList();
-      const art = list.find((a) => a.id === p.artifactId);
-      const r = await dialog.showSaveDialog(win, { title: 'Export artifact', defaultPath: art?.name ?? 'export' });
+      // Validate ownership & source existence BEFORE showing save dialog; native save dialog provides explicit overwrite consent.
+      const art = orch.validateArtifactForAction(String(p.artifactId), 'export', p.projectId as string | undefined);
+      const r = await dialog.showSaveDialog(win, { title: 'Export artifact', defaultPath: art.name || 'export' });
       if (r.canceled || !r.filePath) return null;
-      return orch.artifactExport({ artifactId: String(p.artifactId), destPath: r.filePath });
+      return orch.artifactExport({ artifactId: art.id, destPath: r.filePath, overwriteConfirmed: true, projectId: p.projectId as string | undefined });
     }
     case 'artifactDelete':
       return orch.artifactDelete(p as never);

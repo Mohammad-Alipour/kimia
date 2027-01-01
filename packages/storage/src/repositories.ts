@@ -1206,16 +1206,21 @@ export class RepositoryStore {
     if (terms.length > 0) {
       const ftsQuery = terms.map((t) => `"${t}"`).join(' OR ');
       pool = this.db
-        .all('SELECT e.* FROM memory_fts f JOIN memory_entries e ON e.id = f.memory_id WHERE memory_fts MATCH ? AND e.project_id = ? AND e.state = ? ORDER BY rank LIMIT 40', ftsQuery, projectId, 'confirmed')
+        .all("SELECT e.* FROM memory_fts f JOIN memory_entries e ON e.id = f.memory_id WHERE memory_fts MATCH ? AND (e.project_id = ? OR (e.owner_type = 'user' AND e.visibility = 'user')) AND e.state = ? ORDER BY rank LIMIT 40", ftsQuery, projectId, 'confirmed')
         .map((r) => this.rowToMemory(r));
     } else {
-      pool = this.listMemories({ projectId, state: 'confirmed', limit: 40 });
+      pool = this.db
+        .all("SELECT * FROM memory_entries WHERE (project_id = ? OR (owner_type = 'user' AND visibility = 'user')) AND state = ? ORDER BY updated_at DESC LIMIT 40", projectId, 'confirmed')
+        .map((r) => this.rowToMemory(r));
     }
     const visible = pool.filter((m) => {
-      if (m.ownerType === 'user') return true;
-      if (m.ownerType === 'project' && m.projectId === projectId) return true;
-      if (m.ownerType === 'agent') return m.ownerId === agentId && m.visibility === 'private' && m.projectId === projectId;
-      return false;
+      if (m.state !== 'confirmed') return false;
+      // Explicit user-visibility memories are cross-project; everything else stays in its own project.
+      if (m.ownerType === 'user' && m.visibility === 'user') return true;
+      if (m.projectId !== projectId) return false;
+      if (m.ownerType === 'agent') return m.ownerId === agentId && m.visibility === 'private';
+      if (m.ownerType === 'user') return m.visibility !== 'private';
+      return m.ownerType === 'project';
     });
     const out: MemoryEntry[] = [];
     let total = 0;
@@ -1526,7 +1531,9 @@ export class RepositoryStore {
   }
 
   setArtifactsTaskId(artifactIds: string[], taskId: string): void {
-    for (const id of artifactIds) this.db.run('UPDATE artifacts SET task_id = ? WHERE id = ?', taskId, id);
+    for (const id of artifactIds) {
+      this.db.run('UPDATE artifacts SET task_id = ? WHERE id = ? AND project_id = (SELECT project_id FROM tasks WHERE id = ?)', taskId, id, taskId);
+    }
   }
 
   recordSkillInstall(input: { skillName: string; scope: string; projectId?: string | null; targetPath: string }): void {
