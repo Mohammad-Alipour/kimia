@@ -35,6 +35,67 @@
   - `SUBMISSION_REQUESTED` confirms the DOM `submit` event fired without `preventDefault` and `requestSubmit()` returned (or synchronous navigation started); actual remote server receipt/response is deliberately **not** claimed verified. Page `fetch` autosaves triggered by input `change` events are separate from form submit — non-submit typing approval policy (`classifyBrowserTypeApproval`) still warns and gates them.
   - URL query redaction applies to **new** history rows and new approval display/notification strings; previously stored `browser_history` rows are not rewritten (cleanup out of scope). Approval `argumentsSummary.textPreview` (100 chars) remains visible on ApprovalCard for informed approval and stored in local `approvals` table (not sent to system notification text or audit metadata).
   - Tests use local synthetic loopback HTTP pages/forms and local ad-hoc Electron views; no external sites, real logins or real production forms were touched.
+# Implementation Status — Phase 07: Reduce SQLite and IPC amplification during streaming
+
+**2027-01-01 · `fix/stream-persistence` · based on fresh `origin/main` `8fbd9d88e53d426af72a43b19bf80497c27387ac` (v0.7.0, merge commit of Phase 03 PR #27; prerequisite 03 satisfied)** · Branch `fix/stream-persistence` with one PR against `main`, opened for review (NOT merged by implementer).
+
+- **Before / after behavior:**
+  - **Before:** every `text_delta` called `appendToTurnMessage` (SELECT by turn + UPDATE concatenation + `getMessage` SELECT = 3 SQL ops) and `emitStream('message_upsert')` with the **full cumulative message**, which inserted a new row into `events` and pushed an IPC event per chunk. Every `thought_delta` did `upsertActivity` (SELECT + UPDATE + `getActivity` SELECT) and emitted a full-text `activity_upsert`. This produced the O(n²) event amplification reported by the review (~4.17 MB JSON for 16k chars and ~16.3 MB for 32k chars).
+  - **After:** `TurnEngine` buffers `text_delta` and `thought_delta` deltas and flushes coalesced updates on an **80 ms default window** (`DEFAULT_STREAM_FLUSH_INTERVAL_MS`), keeping **first-chunk immediate flush** for instant first-token feedback and flushing early when pending text reaches **32 KB** (`MAX_PENDING_TEXT_FLUSH_CHARS`). Subsequent flushes for a known message use `RepositoryStore.appendTextToMessageById` (UPDATE + single `getMessage`, no turn scan). Each flush emits one normal full-snapshot `message_upsert` / `activity_upsert` through `emitStream` (`AppDatabase.emitEvent` unchanged), so IPC payload shapes, renderer replace-by-`id` behavior, event ordering and contiguous `seq` rowids are unchanged — intermediate deltas are simply coalesced into fewer rows, never skipped with gaps.
+  - **Forced flush boundaries:** before any non-delta `ProviderEvent` in `handleRuntimeEvent` (including `tool_call`, `tool_update`, `plan`, `turn_finished` — so `handleTurnFinished` task summary `resultSummary` reads complete persisted text), on `turn_finished` cleanup of pending stream maps (even when no matching active job, plus turn-scoped `thoughtBuffers` cleanup), session close (`handleRuntimeSessionClosed`), process exit (`handleProcessExit` and runtime `turn_finished`/`process_exit` events), and `TurnEngine.close()` before `this.closed = true`. `Orchestrator.messagesGet` and `activitiesGet` call `turnEngine.flushPendingStreams()` so IPC DB reads never observe a stale tail. Background text (`turnId: 'background'` → `bg-<sessionKey>`) and active-turn text use separate pending entries.
+  - `tool_call` / `tool_update` are intentionally **not** delayed (tool state and approvals stay immediate). No `probes/` or benchmark files added to product commits; measurement script kept in `/tmp` per review instructions.
+
+- **Measured baseline vs after (same script, same Mac arm64, Node v26.15.1, SQLite `node:sqlite`, deterministic 32-char chunks, default 80 ms window, `handleRuntimeEvent` fed directly into a real `TurnEngine` + `RepositoryStore`):**
+
+  | Scenario | Version | `events` `message_upsert` rows (and IPC events) | Logical `payload_json` bytes | DB file after close (WAL) | Loop / feed time | Final chars |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 500 chunks / 16,000 chars, burst (memory DB) | Before `8fbd9d8` | 500 | 4,212,000 | 0 (memory) | 44 ms | 16,000 |
+  | Same | **After** | **2** | **16,848** (**250× less**) | 0 (memory) | **16 ms** | **16,000 exact** |
+  | 1000 chunks / 32,000 chars, burst (file DB, WAL) | Before | 1000 | 16,426,000 | 17,690,624 B (0 B after close) | 148 ms | 32,000 |
+  | Same | **After** | **2** | **32,852** (**500× less**) | **512,000 B** (**34.5× smaller**) (0 B WAL) | **37 ms** | **32,000 exact** |
+  | 500 chunks / 16,000 chars, paced 2 ms sleep/chunk (~1.2 s stream) | Before | 500 | 4,212,000 | 0 (memory) | 1198 ms | 16,000 |
+  | Same | **After** | **16** (**31× fewer**) | **137,760** (**30.6× less**) | 0 (memory) | 1189 ms | **16,000 exact** |
+  | 1000 chunks / 32,000 chars, paced 2 ms (~2.4 s stream, file DB) | Before | 1000 | 16,426,000 | 17,690,624 B | 2649 ms | 32,000 |
+  | Same | **After** | **30** (**33× fewer**) | **494,542** (**33.2× less**) | **995,328 B** (**17.8× smaller**) | **2330 ms** | **32,000 exact** |
+
+  Note on DB size measurement: after `db.close()` (`PRAGMA wal_checkpoint(TRUNCATE)` runs in `AppDatabase.close()`), WAL is 0 bytes in both versions; post-fix main DB file is 34.5× smaller for the burst case because the 16 MB of cumulative `events` rows were never written. Feed time (`elapsedMs`) for paced cases is dominated by intentional pacing sleeps; for post-fix paced 1000 chunks total loop time dropped from 2649 ms to 2330 ms (less blocking between sleeps). These are synthetic fixture timings on one machine, not production latency guarantees.
+
+- **Changed contracts:**
+  - Added `TurnEngine.configureStreamBatching(opts: { intervalMs?: number })` (clamped 10–2000 ms, default 80 ms) and `TurnEngine.flushPendingStreams(): void`; `RepositoryStore.appendTextToMessageById(id: string, text: string): Message | null`. No IPC schema, `ProviderEvent`, `UiStreamEvent`, SQLite schema/migration or renderer changes. `TurnEngine` `text_delta` still ignores `meta.replay` (unchanged behavior — previously unreachable because replay `text_delta` returned earlier at the replay block; explicit guard added for clarity).
+
+- **Exact commands & observed outcomes (macOS arm64, Node v26.15.1, npm 11.21.3, Electron 45.8.2):**
+  - Pre-fix failing baseline: temporarily restored `turn-engine.ts`, `repositories.ts`, `orchestrator.ts` to `8fbd9d8` and ran `node node_modules/vitest/vitest.mjs run test/integration/stream-persistence.test.ts --maxWorkers=2 --reporter=dot` → **3 failed / 2 passed** (burst produced 1000 rows instead of ≤4; thought buffers remained size 1 after `turn_finished`; end-to-end `BURST_STREAM` ACP turn emitted 200 `message_upsert` rows instead of <60). Fixed files then restored.
+  - Focused suites (`stream-persistence.test.ts` + `adapter.test.ts` + `orchestrator.test.ts` + `acp-turn-lifecycle.test.ts` + `premerge-hardening.test.ts`) with `--maxWorkers=3 --reporter=dot` → **5 files / 32 tests PASS**.
+  - External provider & security suites: `node node_modules/vitest/vitest.mjs run test/integration/universal-providers.test.ts test/integration/universal-providers-extended.test.ts test/integration/universal-agent-tools.test.ts test/integration/security-fixes.test.ts --maxWorkers=3 --reporter=dot` → **4 files / 24 tests PASS** (`test/unit/storage.test.ts` also passed within full suite).
+  - `npm run lint` → **PASS**; `npm run typecheck` → **PASS**; `npm run build` → **PASS**; `npm run secret:scan` → **PASS (365 files, 0 hits)**; `git diff --check` → **PASS**.
+  - Full unit/integration: `npm test -- --maxWorkers=2 --reporter=dot` → **36 files / 227 tests PASS** (zero flakes in that run).
+  - Electron E2E on macOS: `npm run build && KIMI_BOT_NO_LIVE_PROVIDER=1 node scripts/run-e2e.mjs` → **PASS=52 FAIL=0**, `Zero renderer page errors` (includes real streaming, cancel, permission, reload/resume and v0.7.0 plugin steps; regenerated tracked screenshots restored with `git restore --worktree docs/validation`).
+- **Remaining gaps / handoff to Phases 08 & 09:**
+  - `message_upsert` payload still carries full cumulative message text on each coalesced flush (kept compatible with current renderer). With 80 ms window, a ~1 s high-rate stream emits ~12 snapshots instead of every token; Phase 09 can further reduce renderer cost or add delta-aware handling safely.
+  - Hard OS kill/power loss of Kimia (not a normal process exit/session close, which flush) can lose up to one unflushed window (≤80 ms default) of buffered text not yet written to `messages`; activity rows also lag by ≤80 ms during active thought streaming. Accepted trade-off for bounded write amplification.
+  - `configureStreamBatching` interval is clamped to [10, 2000] ms; production default 80 ms is fixed (not user-exposed in Settings).
+# Implementation Status — Kimia
+
+## 2027-01-01 — PR 02: Cancel stalled HTTP streams and bound parsing (baseline `main@a332fd2`, merged `origin/main`)
+
+- **Before / Baseline:**
+  - `openSsePost` removed the caller's `abort` listener as soon as HTTP headers arrived, disconnecting `fetch`'s `AbortController` during body reads.
+  - `readSseStream` and `streamOllamaChat` / `createOllamaToolProvider` awaited `reader.read()` without racing against `AbortSignal` or a stream deadline; `probe.ts` confirmed an idle stream remained `pending` 150 ms after `abort()` and resolved `done` on EOF.
+  - `readSseStream` truncated oversized buffers (`> 4,000,000` chars) to the last `100,000` chars, risking event-boundary corruption, and left a stray `\r` prefix when `\r\n\r\n` split across chunks.
+  - `streamOpenAiChat` retried *any* HTTP 400 after stripping `stream_options`, even on unrelated validation errors.
+- **Changes (`packages/core/src/providers/api-clients.ts`, `packages/core/src/providers/tool-clients.ts`, `test/unit/provider-api-clients.test.ts`):**
+  - Kept the parent `AbortSignal` connected across the full response body lifetime via `WeakMap` cleanup consumed in `readSseStream` `finally` (zero listener leaks across success, error, and cancel paths).
+  - Added `readNextChunk()` racing `reader.read()` against `AbortSignal` and separate stream deadlines (`streamTimeoutMs`, distinct from `timeoutMs` connect deadline), rejecting with `TURN_CANCELLED` or `PROVIDER_NETWORK_ERROR` before calling `reader.cancel()` and releasing locks in `finally`.
+  - Normalized split CRLF (`\r\n`, `\r`, `\n`) across chunk boundaries via `pendingCr`, preserved split UTF-8 sequences via streaming `TextDecoder`, checked `signal?.aborted` at EOF and before returning completion/tool calls, and failed explicitly with `PROVIDER_INVALID_RESPONSE` on frames exceeding `4,000,000` chars.
+  - Restricted `streamOpenAiChat` HTTP 400 fallback to errors explicitly mentioning `stream_options` or `include_usage` when not aborted.
+  - Applied identical pre-fetch abort, `readNextChunk`, EOF abort check, buffer bound, and cleanup fixes to `streamOllamaChat` and `createOllamaToolProvider` (plus post-stream abort guards in `createOpenAiToolProvider`, `createAnthropicToolProvider`, and `createGeminiToolProvider`).
+- **Verification observed (local macOS arm64, synthetic/in-memory & loopback fixtures, no live paid inference):**
+  - `probe.ts`: `abort while idle` now settles immediately with `TURN_CANCELLED` and `closed = true`.
+  - `test/unit/provider-api-clients.test.ts`: **18/18 PASS**.
+  - Focused suites (`provider-api-clients`, `universal-agent-tools`, `universal-providers`, `ai-insights` with `--maxWorkers=2`): **4 files / 50 tests PASS**.
+  - `npm test -- --maxWorkers=3`: **32/33 files (215/216 tests) PASS** in parallel; the 1 timing-sensitive test (`ai-insights.test.ts` 800ms app-server timeout under parallel load) passed **23/23** when run standalone.
+  - `npm run lint`, `npm run typecheck`, `npm run build`, `npm run secret:scan` (354 files, 0 hits), and `git diff --check`: **PASS**.
+  - **Limits:** No live paid external API calls were made; Electron E2E (`npm run test:e2e`) was not run in this PR.
 
 ---
 
