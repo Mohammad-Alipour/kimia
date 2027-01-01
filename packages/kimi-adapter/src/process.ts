@@ -290,7 +290,11 @@ export class AcpProcess {
       return await Promise.race([
         p,
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+          timer = setTimeout(() => {
+            const err = new Error(`${label} timed out after ${ms}ms`) as Error & { code?: string };
+            err.code = 'ACP_TIMEOUT';
+            reject(err);
+          }, ms);
         }),
       ]);
     } finally {

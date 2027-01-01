@@ -666,5 +666,42 @@ async function dispatch(
         return { text, usage, durationMs: Date.now() - t0 };
       });
     }
+
+    // Kimia v0.7.0 Universal Plugins (independent of Kimi Code CLI)
+    case 'universalPluginsCatalog':
+      return orch.universalPlugins.listCatalog(p as { query?: string; category?: string });
+    case 'universalPluginsInstalled':
+      return orch.universalPlugins.listInstalled();
+    case 'universalPluginGet':
+      return orch.universalPlugins.getPlugin(String(p.id));
+    case 'universalPluginInstall':
+      return orch.universalPlugins.install({
+        id: String(p.id),
+        config: p.config as Record<string, unknown> | undefined,
+        secrets: p.secrets as Record<string, string> | undefined,
+      });
+    case 'universalPluginConfigure':
+      return orch.universalPlugins.configure({
+        id: String(p.id),
+        config: (p.config ?? {}) as Record<string, unknown>,
+        secrets: p.secrets as Record<string, string> | undefined,
+        allowedAgentIds: p.allowedAgentIds as string[] | null | undefined,
+        allowedProjectIds: p.allowedProjectIds as string[] | null | undefined,
+      });
+    case 'universalPluginSetEnabled':
+      return orch.universalPlugins.setEnabled(String(p.id), Boolean(p.enabled));
+    case 'universalPluginTestConnection':
+      return orch.universalPlugins.testConnection(String(p.id));
+    case 'universalPluginDisconnect':
+      return orch.universalPlugins.disconnect(String(p.id));
+    case 'universalPluginUpdate': {
+      const existing = orch.universalPlugins.getPlugin(String(p.id));
+      if (!existing) throw new AppError('NOT_FOUND', 'Plugin not installed');
+      return orch.universalPlugins.configure({ id: existing.id, config: existing.config });
+    }
+    case 'universalPluginUninstall':
+      return orch.universalPlugins.uninstall(String(p.id));
+    case 'universalPluginImportLocal':
+      return orch.universalPlugins.importLocal(String(p.manifestPath));
   }
 }

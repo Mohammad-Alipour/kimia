@@ -43,6 +43,8 @@ export interface ExternalTurnInput {
   emitEvent: (ev: ProviderEvent) => void;
   requestApproval: (req: ToolApprovalRequest) => Promise<{ approved: boolean }>;
   emitNotice: (text: string) => void;
+  promptTimeoutMs?: number;
+  cancelGraceMs?: number;
 }
 
 export interface ExternalTurnResult {
@@ -76,6 +78,8 @@ interface PooledAcpSession {
   cwd: string;
   connectionId: string;
   currentTurnId: string | null;
+  emitEvent: (ev: ProviderEvent) => void;
+  quarantined: boolean;
 }
 
 function mergeConsecutiveRoles(messages: Array<{ role: 'user' | 'assistant'; content: string }>): Array<{ role: 'user' | 'assistant'; content: string }> {
@@ -201,7 +205,10 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
     const key = this.externalKeyToSessionKey.get(externalKey);
     if (key && key !== sessionKey) return false;
     const pooled = this.acpPool.get(sessionKey);
-    if (!pooled) return false;
+    if (!pooled || pooled.quarantined) {
+      if (key === sessionKey) this.externalKeyToSessionKey.delete(externalKey);
+      return false;
+    }
     this.externalKeyToSessionKey.delete(externalKey);
     return pooled.proc.resolvePermission(externalKey, optionId);
   }
@@ -210,7 +217,13 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
     const pooled = this.acpPool.get(sessionKey);
     this.acpPool.delete(sessionKey);
     if (pooled) {
-      try { await pooled.proc.conn.closeSession({ sessionId: pooled.externalSessionId }); } catch { /* optional capability */ }
+      pooled.quarantined = true;
+      pooled.currentTurnId = null;
+      pooled.proc.cancelPermissionsForSession(pooled.externalSessionId);
+      for (const [k, v] of this.externalKeyToSessionKey) if (v === sessionKey) this.externalKeyToSessionKey.delete(k);
+      try {
+        await pooled.proc.withTimeout(pooled.proc.conn.closeSession({ sessionId: pooled.externalSessionId }), 5000, 'external ACP session/close').catch(() => undefined);
+      } catch { /* optional capability */ }
       await pooled.proc.stop().catch(() => undefined);
     }
   }
@@ -668,17 +681,20 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
         hooks: {
           onSessionUpdate: (params) => {
             const poolEntry = this.acpPool.get(sessionKey);
-            const turnId = poolEntry?.currentTurnId || input.turnId;
+            if (!poolEntry || poolEntry.proc !== procRef.current || poolEntry.quarantined || !poolEntry.currentTurnId) return;
+            if (params.sessionId !== poolEntry.externalSessionId) return;
+            const turnId = poolEntry.currentTurnId;
+            const emitEvent = poolEntry.emitEvent;
             const u = params.update as Record<string, unknown>;
             const kind = u.sessionUpdate;
             if (kind === 'agent_message_chunk') {
               const text = extractAcpText(u.content);
-              if (text) input.emitEvent({ type: 'text_delta', text, messageId: null, turnId, externalTurnId: params.sessionId });
+              if (text) emitEvent({ type: 'text_delta', text, messageId: null, turnId, externalTurnId: params.sessionId });
             } else if (kind === 'agent_thought_chunk') {
               const text = extractAcpText(u.content);
-              if (text) input.emitEvent({ type: 'thought_delta', text, turnId, messageId: null });
+              if (text) emitEvent({ type: 'thought_delta', text, turnId, messageId: null });
             } else if (kind === 'tool_call') {
-              input.emitEvent({
+              emitEvent({
                 type: 'tool_call',
                 toolCallId: String(u.toolCallId || randomUUID()),
                 title: String(u.title || 'Tool call'),
@@ -689,7 +705,7 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
                 content: u.content ?? null,
               });
             } else if (kind === 'tool_call_update') {
-              input.emitEvent({
+              emitEvent({
                 type: 'tool_update',
                 toolCallId: String(u.toolCallId || ''),
                 title: typeof u.title === 'string' ? u.title : null,
@@ -701,6 +717,11 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
             }
           },
           onPermissionRequest: (externalKey, params) => {
+            const poolEntry = this.acpPool.get(sessionKey);
+            if (!poolEntry || poolEntry.proc !== procRef.current || poolEntry.quarantined || !poolEntry.currentTurnId || params.sessionId !== poolEntry.externalSessionId) {
+              procRef.current?.resolvePermission(externalKey, null);
+              return;
+            }
             this.externalKeyToSessionKey.set(externalKey, sessionKey);
             this.permissionBridge({
               externalKey,
@@ -717,6 +738,7 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
           onProcessExit: () => {
             const poolEntry = this.acpPool.get(sessionKey);
             if (poolEntry && poolEntry.proc === procRef.current) this.acpPool.delete(sessionKey);
+            for (const [k, v] of this.externalKeyToSessionKey) if (v === sessionKey) this.externalKeyToSessionKey.delete(k);
           },
         },
       });
@@ -736,7 +758,16 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
       }
 
       const externalSessionId = sessionRes.sessionId;
-      const newPooled: PooledAcpSession = { sessionKey, proc, externalSessionId, cwd: input.cwd, connectionId: record.id, currentTurnId: input.turnId };
+      const newPooled: PooledAcpSession = {
+        sessionKey,
+        proc,
+        externalSessionId,
+        cwd: input.cwd,
+        connectionId: record.id,
+        currentTurnId: null,
+        emitEvent: input.emitEvent,
+        quarantined: false,
+      };
       this.acpPool.set(sessionKey, newPooled);
       pooled = newPooled;
 
@@ -753,22 +784,55 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
       }
     }
 
+    pooled.quarantined = false;
     pooled.currentTurnId = input.turnId;
+    pooled.emitEvent = input.emitEvent;
     const activePooled = pooled;
     const onAbort = () => { activePooled.proc.conn.cancel({ sessionId: activePooled.externalSessionId }).catch(() => undefined); };
     input.signal.addEventListener('abort', onAbort, { once: true });
+    if (input.signal.aborted) onAbort();
 
-    const promptText = systemPreamble ? `${systemPreamble}\n\n---\n\n${input.promptText}` : input.promptText;
+    const timeoutMs = input.promptTimeoutMs ?? 30 * 60_000;
+    const graceMs = input.cancelGraceMs ?? 3000;
+    let rpcSettled = false;
+    let notifyRpcSettled: (() => void) | null = null;
+    const promptRaw = activePooled.proc.conn.prompt({ sessionId: activePooled.externalSessionId, prompt: [{ type: 'text', text: systemPreamble ? `${systemPreamble}\n\n---\n\n${input.promptText}` : input.promptText }] });
+    void promptRaw.then(() => { rpcSettled = true; notifyRpcSettled?.(); }, () => { rpcSettled = true; notifyRpcSettled?.(); });
+
     try {
-      const res = await activePooled.proc.withTimeout(
-        activePooled.proc.conn.prompt({ sessionId: activePooled.externalSessionId, prompt: [{ type: 'text', text: promptText }] }),
-        30 * 60_000,
-        'ACP session/prompt',
-      );
+      const res = await activePooled.proc.withTimeout(promptRaw, timeoutMs, 'ACP session/prompt');
       return { externalSessionId: activePooled.externalSessionId, stopReason: res.stopReason || 'end_turn', error: null };
     } catch (err) {
+      if (input.signal.aborted && (err as { code?: unknown })?.code !== 'ACP_TIMEOUT') {
+        return { externalSessionId: activePooled.externalSessionId, stopReason: 'cancelled', error: null };
+      }
+      const code = (err as { code?: number | string })?.code;
+      if (code === 'ACP_TIMEOUT') {
+        activePooled.quarantined = true;
+        activePooled.currentTurnId = null;
+        activePooled.proc.cancelPermissionsForSession(activePooled.externalSessionId);
+        void activePooled.proc.withTimeout(activePooled.proc.conn.cancel({ sessionId: activePooled.externalSessionId }), 1000, 'external ACP session/cancel').catch(() => undefined);
+
+        const settledInGrace = rpcSettled || activePooled.proc.isClosed || await new Promise<boolean>((resolve) => {
+          const timer = setTimeout(() => { notifyRpcSettled = null; resolve(false); }, graceMs);
+          notifyRpcSettled = () => { clearTimeout(timer); notifyRpcSettled = null; resolve(true); };
+        });
+
+        // Never reuse an ACP process after a prompt timeout; retire it so late output cannot reach another turn.
+        if (this.acpPool.get(sessionKey) === activePooled) this.acpPool.delete(sessionKey);
+        for (const [k, v] of this.externalKeyToSessionKey) if (v === sessionKey) this.externalKeyToSessionKey.delete(k);
+        await activePooled.proc.stop().catch(() => undefined);
+
+        return {
+          externalSessionId: activePooled.externalSessionId,
+          stopReason: 'interrupted',
+          error: {
+            dataCode: 'TURN_TIMEOUT',
+            message: `External ACP prompt timed out after ${timeoutMs}ms (settled within grace: ${settledInGrace ? 'yes' : 'no'}); engine process retired and turn outcome is uncertain`,
+          },
+        };
+      }
       if (input.signal.aborted) return { externalSessionId: activePooled.externalSessionId, stopReason: 'cancelled', error: null };
-      const code = (err as { code?: number }).code;
       if (code === -32000) {
         return { externalSessionId: activePooled.externalSessionId, stopReason: 'error', error: { code: 401, dataCode: 'AUTH_REQUIRED', message: 'Agent session requires sign-in. Open Settings → Providers and click Reconnect.' } };
       }

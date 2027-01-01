@@ -150,6 +150,67 @@ describe('Routine cron & DST & timezone validation', () => {
     expect(new Set(keys).size).toBe(keys.length);
     db.close();
   });
+
+  it('does not start or claim while stopped and invalidates an in-flight tick after stop', async () => {
+    const db = new AppDatabase(':memory:');
+    const store = new RepositoryStore(db);
+    const p = store.createProject({ name: 'P', policy: ProjectPolicySchema.parse({}) });
+    const ag = store.createAgent({
+      projectId: p.id, name: 'A', role: 'general', avatarSeed: 'x', instructions: '',
+      modelPref: null, thinkingPref: null, modePref: null,
+      scope: { repoIds: [], allowDelegation: false, allowBrowser: false, allowTerminal: false, allowComputerUse: false, allowMemoryWrite: true, maxDelegationDepth: 2, maxFanOut: 4 },
+      toolSettings: { allowedMcpServerIds: [], enabledSkillIds: [], fsViaClient: false, terminalViaClient: false },
+    });
+    const nowMs = Date.parse('2026-12-24T09:00:01.000Z');
+    const r1 = store.createRoutine({
+      projectId: p.id, agentId: ag.id, name: 'R1', prompt: 'one', cron: '0 * * * *', timezone: 'UTC', enabled: true,
+      missedPolicy: 'catch_up_once', cooldownMinutes: 0, maxRunMinutes: 30, maxCostTokens: null, nextAt: '2026-12-24T09:00:00.000Z',
+    });
+    const r2 = store.createRoutine({
+      projectId: p.id, agentId: ag.id, name: 'R2', prompt: 'two', cron: '0 * * * *', timezone: 'UTC', enabled: true,
+      missedPolicy: 'catch_up_once', cooldownMinutes: 0, maxRunMinutes: 30, maxCostTokens: null, nextAt: '2026-12-24T09:00:00.000Z',
+    });
+
+    let stopped = true;
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>((res) => { releaseFirst = res; });
+    let enteredFirst!: () => void;
+    const firstEntered = new Promise<void>((res) => { enteredFirst = res; });
+    const triggered: string[] = [];
+    const sched = new RoutineScheduler(
+      store,
+      async (routine) => {
+        triggered.push(routine.id);
+        if (triggered.length === 1) {
+          enteredFirst();
+          await gate;
+        }
+        return `task-${routine.id}`;
+      },
+      undefined,
+      () => stopped,
+    );
+
+    sched.start(60_000);
+    expect((sched as unknown as { timer: unknown }).timer).toBeNull();
+    expect(triggered).toHaveLength(0);
+
+    stopped = false;
+    const running = sched.tickAt(nowMs);
+    await firstEntered;
+    stopped = true;
+    sched.stop();
+    releaseFirst();
+    await running;
+
+    expect(triggered).toEqual([r1.id]);
+    const runs1 = store.listRoutineRuns({ routineId: r1.id });
+    expect(runs1).toHaveLength(1);
+    expect(runs1[0].status).toBe('cancelled');
+    expect(store.listRoutineRuns({ routineId: r2.id })).toHaveLength(0);
+    expect(store.getRoutine(r2.id)!.nextAt).toBe('2026-12-24T09:00:00.000Z');
+    db.close();
+  });
 });
 
 describe('Skills frontmatter & staging safety', () => {

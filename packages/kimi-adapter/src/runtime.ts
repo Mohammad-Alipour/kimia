@@ -66,6 +66,9 @@ export interface OpenSessionInput {
   terminalCapable?: boolean;
   elicitationCapable?: boolean;
   initializeTimeoutMs?: number;
+  promptTimeoutMs?: number;
+  cancelGraceMs?: number;
+  extraEnv?: Record<string, string>;
 }
 
 export interface LiveSessionInfo {
@@ -79,6 +82,7 @@ export interface LiveSessionInfo {
   currentModeId: string | null;
   capabilities: ProviderCapabilitiesSummary;
   activeTurnId: string | null;
+  recoveryRequired: boolean;
   queuedCount: number;
   authMethods: Array<Record<string, unknown>>;
   agentInfo?: Record<string, unknown> | null;
@@ -88,6 +92,10 @@ export interface LiveSessionInfo {
 interface ActiveTurn {
   turnId: string;
   startedAt: string;
+  settled: boolean;
+  timedOut: boolean;
+  rpcSettled: boolean;
+  notifyRpcSettled?: () => void;
 }
 
 interface QueuedTurn {
@@ -110,11 +118,16 @@ interface LiveSession {
   defaultMcpServers: McpServer[];
   additionalDirectories: string[];
   closed: boolean;
+  recoveryRequired: boolean;
+  promptTimeoutMs: number;
+  cancelGraceMs: number;
   loadingReplay?: boolean;
   closeNotified?: boolean;
 }
 
 const MAX_QUEUE_PER_SESSION = 20;
+const DEFAULT_PROMPT_TIMEOUT_MS = 30 * 60 * 1000;
+const DEFAULT_CANCEL_GRACE_MS = 5000;
 const SAFE_MODES = new Set(['default', 'plan']);
 
 export class KimiRuntime {
@@ -173,7 +186,10 @@ export class KimiRuntime {
       onFsWrite: input.fsCapable
         ? async (params) => {
             const sessionKey = this.byExternalId.get(params.sessionId);
-            if (!sessionKey || !this.hooks.onFsWrite) throw new Error('Filesystem access denied: unregistered session');
+            const session = sessionKey ? this.sessions.get(sessionKey) : undefined;
+            if (!sessionKey || !session || session.closed || session.recoveryRequired || !this.hooks.onFsWrite) {
+              throw new Error('Filesystem access denied: session turn inactive or quarantined');
+            }
             await this.hooks.onFsWrite(sessionKey, params.path, params.content);
             return {};
           }
@@ -181,7 +197,10 @@ export class KimiRuntime {
       onTerminalCreate: input.terminalCapable
         ? async (params) => {
             const sessionKey = this.byExternalId.get(params.sessionId);
-            if (!sessionKey || !this.hooks.onTerminalCreate) throw new Error('Terminal access denied: unregistered session');
+            const session = sessionKey ? this.sessions.get(sessionKey) : undefined;
+            if (!sessionKey || !session || session.closed || session.recoveryRequired || !this.hooks.onTerminalCreate) {
+              throw new Error('Terminal access denied: session turn inactive or quarantined');
+            }
             const terminalId = await this.hooks.onTerminalCreate(sessionKey, {
               command: params.command,
               args: params.args ?? [],
@@ -223,6 +242,7 @@ export class KimiRuntime {
     const proc = await AcpProcess.start({
       binaryPath: input.binaryPath,
       cwd: input.cwd,
+      extraEnv: input.extraEnv,
       fsCapable: input.fsCapable,
       terminalCapable: input.terminalCapable,
       elicitationCapable: input.elicitationCapable ?? true,
@@ -278,12 +298,17 @@ export class KimiRuntime {
 
     const existing = this.sessions.get(input.sessionKey);
     if (existing && !existing.closed && !existing.process.isClosed) {
-      if (input.externalSessionId && input.externalSessionId !== existing.externalSessionId) {
-        throw new AppError('SESSION_CONFLICT', 'Session key is already bound to a different engine session');
+      if (existing.recoveryRequired) {
+        // Explicit openSession is the recovery boundary for a quarantined session.
+        await this.closeSession(existing.sessionKey).catch(() => undefined);
+      } else {
+        if (input.externalSessionId && input.externalSessionId !== existing.externalSessionId) {
+          throw new AppError('SESSION_CONFLICT', 'Session key is already bound to a different engine session');
+        }
+        return this.info(existing);
       }
-      return this.info(existing);
     }
-    if (existing) this.removeSessionRecord(existing);
+    if (existing && this.sessions.get(input.sessionKey) === existing) this.removeSessionRecord(existing);
 
     if (!this.sessions.has(input.sessionKey) && this.sessions.size >= 8) {
       const idleEntry = [...this.sessions.values()].find((x) => !x.activeTurn && !x.closed);
@@ -339,6 +364,9 @@ export class KimiRuntime {
             defaultMcpServers: mcpServers,
             additionalDirectories: addDirs,
             closed: false,
+            recoveryRequired: false,
+            promptTimeoutMs: input.promptTimeoutMs ?? DEFAULT_PROMPT_TIMEOUT_MS,
+            cancelGraceMs: input.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS,
             loadingReplay: true,
           };
           this.sessions.set(input.sessionKey, preSession);
@@ -413,6 +441,9 @@ export class KimiRuntime {
         defaultMcpServers: mcpServers,
         additionalDirectories: addDirs,
         closed: false,
+        recoveryRequired: false,
+        promptTimeoutMs: input.promptTimeoutMs ?? DEFAULT_PROMPT_TIMEOUT_MS,
+        cancelGraceMs: input.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS,
       };
 
       // CRITICAL (observed on Kimi CLI 2.11.0): session/new may report currentModeId 'default'
@@ -481,6 +512,7 @@ export class KimiRuntime {
       currentModeId: session.currentModeId,
       capabilities: session.capabilities,
       activeTurnId: session.activeTurn?.turnId ?? null,
+      recoveryRequired: session.recoveryRequired,
       queuedCount: session.queue.length,
       authMethods: (session.process.initResponse?.authMethods ?? []) as Array<Record<string, unknown>>,
       agentInfo: (session.process.initResponse?.agentInfo ?? null) as Record<string, unknown> | null,
@@ -505,6 +537,9 @@ export class KimiRuntime {
   submitPrompt(sessionKey: string, input: { text: string; blocks?: ContentBlock[]; turnId?: string }): { turnId: string; queued: boolean; position: number } {
     const s = this.sessions.get(sessionKey);
     if (!s || s.closed) throw new AppError('SESSION_NOT_OPEN', 'Engine session is not open');
+    if (s.recoveryRequired) {
+      throw new AppError('SESSION_RECOVERY_REQUIRED', 'A previous turn on this session timed out with uncertain outcome. Recover the session explicitly before sending new prompts.');
+    }
     if (!this.getProcess(s)) throw new AppError('ENGINE_DISCONNECTED', 'Kimi ACP process is not running');
     const turnId = input.turnId ?? randomUUID();
     const text = input.text;
@@ -519,6 +554,7 @@ export class KimiRuntime {
   }
 
   private startTurn(s: LiveSession, turnId: string, blocks: ContentBlock[]): void {
+    if (s.closed || s.recoveryRequired) return;
     const proc = this.getProcess(s);
     if (!proc) {
       this.emit(s.sessionKey, {
@@ -529,7 +565,14 @@ export class KimiRuntime {
       });
       return;
     }
-    s.activeTurn = { turnId, startedAt: new Date().toISOString() };
+    const active: ActiveTurn = {
+      turnId,
+      startedAt: new Date().toISOString(),
+      settled: false,
+      timedOut: false,
+      rpcSettled: false,
+    };
+    s.activeTurn = active;
     let finalBlocks = blocks;
     if (s.contextPreamble) {
       const pre = s.contextPreamble;
@@ -537,29 +580,103 @@ export class KimiRuntime {
       finalBlocks = [{ type: 'text', text: pre }, ...blocks];
     }
 
-    proc.withTimeout(
-      proc.conn.prompt({ sessionId: s.externalSessionId, prompt: finalBlocks }),
-      30 * 60 * 1000,
-      'session/prompt',
-    )
-      .then((res) => {
-        this.emit(s.sessionKey, { type: 'turn_finished', turnId, stopReason: res.stopReason, error: null });
-      })
-      .catch((err: unknown) => {
-        const e = err as { code?: number; message?: string; data?: unknown };
-        const dataCode = e?.data && typeof e.data === 'object' ? String((e.data as Record<string, unknown>).code ?? '') : '';
-        this.emit(s.sessionKey, {
-          type: 'turn_finished',
-          turnId,
-          stopReason: 'error',
-          error: { code: e?.code, message: e?.message ?? String(err), dataCode: dataCode || undefined },
+    const promptPromise = proc.conn.prompt({ sessionId: s.externalSessionId, prompt: finalBlocks });
+    const timer = setTimeout(() => {
+      void this.handleTurnTimeout(s, active, proc);
+    }, s.promptTimeoutMs);
+
+    const finishTurn = (fn: () => void) => {
+      clearTimeout(timer);
+      active.rpcSettled = true;
+      active.notifyRpcSettled?.();
+      active.notifyRpcSettled = undefined;
+      if (active.settled) return;
+      active.settled = true;
+      try {
+        fn();
+      } finally {
+        this.advanceQueueAfterTurn(s, active);
+      }
+    };
+
+    void promptPromise.then(
+      (res) => {
+        finishTurn(() => {
+          this.emit(s.sessionKey, { type: 'turn_finished', turnId, stopReason: res.stopReason, error: null });
         });
-      })
-      .finally(() => {
-        if (s.activeTurn?.turnId === turnId) s.activeTurn = null;
-        const next = s.queue.shift();
-        if (next && !s.closed && !s.process.isClosed) this.startTurn(s, next.turnId, next.blocks);
-      });
+      },
+      (err: unknown) => {
+        finishTurn(() => {
+          const e = err as { code?: number; message?: string; data?: unknown };
+          const dataCode = e?.data && typeof e.data === 'object' ? String((e.data as Record<string, unknown>).code ?? '') : '';
+          this.emit(s.sessionKey, {
+            type: 'turn_finished',
+            turnId,
+            stopReason: 'error',
+            error: { code: typeof e?.code === 'number' ? e.code : undefined, message: e?.message ?? String(err), dataCode: dataCode || undefined },
+          });
+        });
+      },
+    );
+  }
+
+  private advanceQueueAfterTurn(s: LiveSession, active: ActiveTurn): void {
+    if (s.activeTurn === active) s.activeTurn = null;
+    // A timed-out or quarantined session must never auto-dispatch queued prompts.
+    if (active.timedOut || s.closed || s.recoveryRequired || s.process.isClosed) return;
+    const next = s.queue.shift();
+    if (next) this.startTurn(s, next.turnId, next.blocks);
+  }
+
+  private async handleTurnTimeout(s: LiveSession, active: ActiveTurn, proc: AcpProcess): Promise<void> {
+    if (active.settled || s.closed) return;
+    active.timedOut = true;
+    active.settled = true;
+    s.recoveryRequired = true;
+    if (s.activeTurn === active) s.activeTurn = null;
+    proc.cancelPermissionsForSession(s.externalSessionId);
+
+    this.emit(s.sessionKey, {
+      type: 'turn_finished',
+      turnId: active.turnId,
+      stopReason: 'interrupted',
+      error: {
+        message: `session/prompt timed out after ${s.promptTimeoutMs}ms; outcome and side effects are uncertain and new dispatch on this session is stopped until explicit recovery`,
+        dataCode: 'TURN_TIMEOUT',
+      },
+    });
+
+    // Bounded cancel grace: give the engine a chance to prove prompt settlement before retiring the process.
+    void Promise.resolve(proc.conn.cancel({ sessionId: s.externalSessionId })).catch(() => undefined);
+
+    const graceMs = s.cancelGraceMs;
+    const settledInGrace = active.rpcSettled || proc.isClosed || await new Promise<boolean>((resolve) => {
+      let done = false;
+      const finish = (val: boolean) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        active.notifyRpcSettled = undefined;
+        resolve(val);
+      };
+      const timer = setTimeout(() => finish(false), graceMs);
+      active.notifyRpcSettled = () => finish(true);
+      proc.onExit(() => finish(false));
+    });
+
+    if (proc.isClosed || s.closed) {
+      if (this.sessions.get(s.sessionKey) === s && proc.isClosed) {
+        // Process exited without prompt settlement proof; drop quarantined queue and mark closed.
+        this.removeSessionRecord(s);
+      }
+      return;
+    }
+    if (!settledInGrace) {
+      if (this.sessions.get(s.sessionKey) === s) this.removeSessionRecord(s);
+      this.processes.delete(proc);
+      this.processHooks.delete(proc);
+      await proc.stop().catch(() => undefined);
+    }
   }
 
   async cancelTurn(sessionKey: string, opts?: { clearQueue?: boolean }): Promise<void> {
@@ -579,6 +696,7 @@ export class KimiRuntime {
   async steer(sessionKey: string, text: string): Promise<{ mode: 'steered' | 'queued' }> {
     const s = this.sessions.get(sessionKey);
     if (!s || !this.getProcess(s)) throw new AppError('SESSION_NOT_OPEN', 'Engine session is not open');
+    if (s.recoveryRequired) throw new AppError('SESSION_RECOVERY_REQUIRED', 'Session requires explicit recovery after timeout before steering or new prompts');
     if (!s.capabilities.steering || !s.activeTurn) {
       this.submitPrompt(sessionKey, { text });
       return { mode: 'queued' };
@@ -709,11 +827,11 @@ export class KimiRuntime {
 
   private handleSessionUpdate(params: SessionNotification): void {
     const s = this.findSessionByExternal(params.sessionId);
-    if (!s) return;
+    if (!s || s.closed || s.recoveryRequired) return;
     const u = params.update;
     const kind = updateKind(u);
     const replayMeta = s.loadingReplay ? { replay: true } : undefined;
-    const turnId = s.activeTurn?.turnId ?? 'replay';
+    const turnId = s.loadingReplay ? 'replay' : s.activeTurn?.turnId ?? 'background';
     const isBackground = !s.activeTurn && !s.loadingReplay;
     switch (kind) {
       case 'agent_message_chunk': {
@@ -812,9 +930,10 @@ export class KimiRuntime {
 
   private handlePermissionRequest(externalKey: string, params: RequestPermissionRequest): void {
     const s = this.findSessionByExternal(params.sessionId);
-    if (!s) {
-      // Unmapped session: never approve.
-      for (const p of this.processes) if (p.resolvePermission(externalKey, null)) break;
+    if (!s || s.closed || s.recoveryRequired || !s.activeTurn || s.activeTurn.timedOut) {
+      // Unmapped, quarantined or idle session: never surface to user or approve.
+      if (s) s.process.resolvePermission(externalKey, null);
+      else for (const p of this.processes) if (p.resolvePermission(externalKey, null)) break;
       return;
     }
     const tc = params.toolCall;
@@ -840,14 +959,18 @@ export class KimiRuntime {
     for (const s of [...this.sessions.values()]) {
       if (s.process === proc) {
         affectedKeys.push(s.sessionKey);
-        if (s.activeTurn) {
+        const active = s.activeTurn;
+        s.activeTurn = null;
+        if (active && !active.settled) {
+          active.settled = true;
+          active.notifyRpcSettled?.();
+          active.notifyRpcSettled = undefined;
           this.emit(s.sessionKey, {
             type: 'turn_finished',
-            turnId: s.activeTurn.turnId,
+            turnId: active.turnId,
             stopReason: 'interrupted',
             error: { message: `Kimi ACP process exited (code=${info.code}, signal=${info.signal})` },
           });
-          s.activeTurn = null;
         }
         this.emit(s.sessionKey, { type: 'process_exit', code: info.code, signal: info.signal, expected: info.expected });
         this.removeSessionRecord(s);
