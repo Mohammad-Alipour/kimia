@@ -154,7 +154,7 @@ describe('AI Insights v0.6.0 — token accounting & precision pricing', () => {
 describe('AI Insights v0.6.0 — SQLite migration v5, UsageLedger, Budgets & Export', () => {
   it('migrates to schema v5, deduplicates late events, preserves historical cost, and exports privacy-safe reports', () => {
     const appDb = new AppDatabase(':memory:');
-    expect(appDb.schemaVersion).toBe(5);
+    expect(appDb.schemaVersion).toBe(6);
     const svc = new InsightsService(appDb.db);
     svc.upsertPricingRule(sampleOpenAiRule);
 
@@ -706,6 +706,33 @@ describe('AI Insights v0.6.0 — Release Hardening (pre-request budget, blocked 
     );
     expect(calls).toBe(0);
     expect(run.status).toBe('budget_stopped');
+
+    // Unknown pricing MUST also stop when maxBudgetNusd is set (never assume $0!)
+    let unpricedCalls = 0;
+    const runUnpriced = await svc.createAndRunBenchmark(
+      {
+        targets: [{ connectionId: 'conn-1', providerId: 'openai', modelId: 'unpriced-model' }],
+        categories: ['mathematics'],
+        trials: 1,
+        maxBudgetNusd: '1000000000',
+        maxRequests: 10,
+        maxTotalTokens: 10000,
+        timeoutMs: 10000,
+        concurrency: 1,
+        temperature: 0,
+        reasoningEffort: null,
+        judgeConnectionId: null,
+        judgeModelId: null,
+        confirmedCost: true,
+      },
+      async () => {
+        unpricedCalls++;
+        return { text: '11', usage: null, durationMs: 10 };
+      },
+    );
+    expect(unpricedCalls).toBe(0);
+    expect(runUnpriced.status).toBe('budget_stopped');
+    expect(runUnpriced.error).toMatch(/pricing is unavailable/i);
   });
 
   it('refuses flipping a blocked code-execution case via human review and preserves cancelled terminal status', async () => {

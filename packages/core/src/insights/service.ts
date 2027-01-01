@@ -1056,10 +1056,15 @@ export class InsightsService {
               break;
             }
             if (budgetLimit !== null) {
-              // Pre-request budget guard: estimate cost of the NEXT request before sending it!
+              // Pre-request budget guard: NEVER assume unknown pricing costs $0!
               const rule = this.lookupPricingRule(target.providerId, target.modelId);
+              if (!rule || (!rule.isFreeTier && !rule.inputNusdPer1M && !rule.outputNusdPer1M)) {
+                terminalStatus = 'budget_stopped';
+                runError = `Cannot guarantee maxBudgetNusd: pricing is unavailable for ${target.providerId}:${target.modelId}. Remove budget cap or sync pricing first.`;
+                break;
+              }
               let nextEst = 0n;
-              if (rule && !rule.isFreeTier && (rule.inputNusdPer1M || rule.outputNusdPer1M)) {
+              if (!rule.isFreeTier) {
                 const inCost = (BigInt(benchCase.estimatedInputTokens) * BigInt(rule.inputNusdPer1M ?? '0')) / 1_000_000n;
                 const outCost = (BigInt(benchCase.estimatedMaxOutputTokens) * BigInt(rule.outputNusdPer1M ?? '0')) / 1_000_000n;
                 nextEst = inCost + outCost;
@@ -1238,12 +1243,13 @@ export class InsightsService {
   }): void {
     const evalRes = evaluateBenchmarkResponse(opts.benchCase, opts.responseText);
     const status = opts.benchCase.requiresCodeExecution ? 'blocked' : (evalRes.passed === true ? 'passed' : evalRes.passed === false ? 'failed' : 'awaiting_review');
+    const storedResponse = opts.benchCase.requiresCodeExecution ? null : (opts.responseText || '').slice(0, 4000);
     this.db.prepare(
       `INSERT INTO benchmark_case_results (
         id, run_id, case_id, category, provider_id, connection_id, model_id, trial_index,
         status, passed, quality_score, input_tokens, output_tokens, reasoning_tokens,
-        cost_nusd, duration_ms, ttft_ms, tokens_per_second, failure_reason, eval_method, eval_note, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        cost_nusd, duration_ms, ttft_ms, tokens_per_second, failure_reason, eval_method, eval_note, response_text, rubric, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       `bcr_${crypto.randomUUID().slice(0, 12)}`,
       opts.runId,
@@ -1266,6 +1272,8 @@ export class InsightsService {
       evalRes.passed === false ? evalRes.note : null,
       opts.benchCase.evalMethod,
       evalRes.note,
+      storedResponse,
+      opts.benchCase.rubric ?? null,
       new Date().toISOString(),
     );
   }

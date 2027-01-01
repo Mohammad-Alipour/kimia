@@ -1055,7 +1055,15 @@ export function InsightsView(): React.ReactElement {
                               <td>{String(cr.model_id)}</td>
                               <td>{st}</td>
                               <td>{cr.quality_score !== null && cr.quality_score !== undefined ? String(cr.quality_score) : '—'}</td>
-                              <td className="ins-sub-cell">{String(cr.eval_note ?? '')}</td>
+                              <td className="ins-sub-cell">
+                                <div>{String(cr.eval_note ?? '')}</div>
+                                {cr.rubric ? <div style={{ marginTop: 4 }}><strong>Rubric:</strong> {String(cr.rubric)}</div> : null}
+                                {cr.response_text ? (
+                                  <pre dir="auto" style={{ margin: '4px 0 0', padding: '6px 8px', background: 'var(--base)', border: '1px solid var(--line)', borderRadius: 6, maxHeight: 120, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 11.5 }}>
+                                    {String(cr.response_text)}
+                                  </pre>
+                                ) : null}
+                              </td>
                               <td>
                                 {st === 'blocked' ? (
                                   <span className="ins-muted-sm">Blocked</span>

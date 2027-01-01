@@ -510,4 +510,12 @@ CREATE TABLE IF NOT EXISTS benchmark_case_results (
 CREATE INDEX IF NOT EXISTS idx_bench_case_run ON benchmark_case_results(run_id, category, model_id);
 `,
   },
+  {
+    version: 6,
+    name: 'benchmark_review_response_rubric',
+    sql: `
+ALTER TABLE benchmark_case_results ADD COLUMN response_text TEXT;
+ALTER TABLE benchmark_case_results ADD COLUMN rubric TEXT;
+`,
+  },
 ];
