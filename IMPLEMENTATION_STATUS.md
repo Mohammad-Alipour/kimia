@@ -117,6 +117,62 @@
 
 ---
 
+# Implementation Status — Phase 17: Make performance and regression evidence reproducible
+
+**2027-01-01 · `fix/fixture-evidence` · based on fresh `origin/main` `a3c1d825aa9a9234315d67a85e4994f04a93b8c8` (PR #24 merged; `package.json` version `0.7.0`)** · Prerequisite: Independent. No merge or release. CI permissions (`contents: read`) and CI `KIMI_BOT_NO_LIVE_PROVIDER: '1'` default in `.github/workflows/ci.yml` are unchanged.
+
+- **Verified release state & documentation reconciliation (point 4):**
+  - Queried GitHub Releases directly (`gh release list --repo Mohammad-Alipour/kimia`) on 2027-01-01: **`v0.6.1` is `Latest`** (published `2027-01-01T09:31:34Z`; note `main` `package.json` is already `0.7.0` and tag `v0.7.0` exists on GitHub while `v0.7.0` Release was not yet published at check time — release state verified from `gh release list`, never package version); `v0.6.0`, `v0.5.0`, `v0.4.0` are also published releases. Updated `README.md` and `README.fa.md` stale claims (`0.4.0` as latest release and `v0.5.0` as unreleased PR) to the verified published state, and updated provider count to 14 grouped providers (includes GapCode). Publication was confirmed from GitHub Releases, not inferred from `package.json`.
+  - Historical ledger entries below are kept verbatim; earlier `unreleased / NOT released` statements in older dated entries are historical snapshots, not current GitHub release state (`v0.6.1` is latest published).
+  - **Settings section count conflict raised for owner decision (not resolved in code here):** `AGENTS.md` and older changelog/ledger text state **9 Settings sections** (and forbid a Language section as "9 sections only"), while `main@a332fd2` code renders **10 Settings sections** including `usage` (Usage added in v0.6.0). Observed nav IDs in E2E step 49 trace: `general`, `appearance`, `providers`, `usage`, `agents`, `permissions`, `memory`, `plugins`, `updates`, `about` = 10. Per brief this PR does not modify Settings code or `AGENTS.md` contract; owner must decide whether to update contract/docs to 10 sections or relocate Usage.
+- **Benchmark reliability (`scripts/perf-baseline.mjs`):**
+  - Monotonic `performance.now()` timings; exact trimmed assistant message match (`Fixture reply: <exact text>`, avoiding `perf-1` matching `perf-10`); bounded polling deadline (`KIMIA_PERF_PROMPT_TIMEOUT_MS`, default 10 000 ms); verified 2 warmups (excluded from samples) + 12 measured samples; explicit nearest-rank percentile definition (`sorted_ascending[ceil(p*n)-1]`, implemented in `scripts/fixture-evidence-lib.mjs`).
+  - Timeouts recorded in `timeouts` and failures in `failures` separately; **fail-fast on first timeout** so no fake timeout sample is appended and remaining prompts are not wasted. On any failure or incomplete sample count, `fixturePromptToPersistedMs` publishes `ok: false` and `p50Ms: null`, `p95Ms: null` (never a fabricated successful latency) and script exits with code **1**. Report JSON is still written for evidence with `status: 'FAIL'`.
+  - Memory samples: RSS measured via live **PID tree** rooted at this Electron instance's main PID (`app.process().pid`, `ps -axo pid=,ppid=,rss=` — never matches command strings or paths, never counts another run, never logs arguments). Session labels `sessions_1`, `sessions_3`, `sessions_5` (and `idle`) are published **only** after expected persisted replies exist, `activeRuns === 0`, and observed non-disconnected `engine_sessions` rows (read via `node:sqlite` read-only inside Electron main) equal `expectedSessions` (plus `processTreeFound`).
+  - Report explicitly separates evidence categories under `evidence`: `fixture` (`measured: true` only after successful launch, kind + sha256 + repo-relative fixture path), `liveProvider` (`measured: false` with explicit note), `packaged` (`measured: false` with explicit note). Machine details (`platform`, `arch`, `cpuModel`, Node/Electron versions) reported; temporary `dataDir` and workspace removed in `finally`.
+- **Isolated output paths & scenario selection (`scripts/run-e2e.mjs`):**
+  - Both `run-e2e.mjs` and `perf-baseline.mjs` default to **new temporary directories under `os.tmpdir()`** via `resolveEvidencePaths` (`scripts/fixture-evidence-lib.mjs` + `.d.mts` types). All screenshots (both `evidence/` and Usage step-51 screenshots now under isolated `usage/` subdir — previously wrote into tracked `docs/validation/v0.6-ai-insights` even when main evidence was redirected) and results JSON (`e2e-fixture-results.json`, `perf-baseline.json`) go there.
+  - Explicit selection: `--output-dir=<dir>` (or `KIMIA_E2E_OUTPUT_DIR` / `--out-dir=` / `KIMIA_PERF_OUT_DIR`) writes to that chosen directory without touching `docs/validation`. Writing reviewed tracked evidence requires **explicit opt-in**: `--reviewed-evidence` or `KIMIA_E2E_REVIEWED_EVIDENCE=1` / `KIMIA_PERF_REVIEWED_EVIDENCE=1`.
+  - Scenario selection: `--scenario=<selector>` (repeatable/comma-separated) or `KIMIA_E2E_SCENARIOS`. Selectors match exact numeric step ID (`35`), full step name, or substring ≥ non-numeric names (`Emergency Stop`). Steps `01`–`03` (`BOOTSTRAP_STEP_IDS`, which establish `projectId`, `leadId`, `leadConvId`) always run as prerequisites in scenario mode; non-matching steps are **skipped (recorded in `skipped`/`scenarioFilter.skippedScenarios`, never counted as PASS)**. Full default coverage unchanged when no selector is passed; step retries were not added (existing failure recovery reload only).
+  - Missing/unknown scenario selectors are validated against the static `step('...')` catalog from the script source **before launching Electron**: they exit with code **2** immediately and print the unmatched selectors and available scenario names. Additionally, any selector matched statically but not executed (e.g. due to fatal harness abort) is recorded as a **FAIL** entry so it can never silently pass. Disposal in `finally` now removes disposable `dataDir`, `workspace`, `pluginFixtureDir` and attachment temp dirs and closes HTTP server connections; results/report payloads do not log command arguments or personal user paths.
+- **Baseline measurements observed (macOS arm64 Apple M5, Node v26.15.1, Electron 45.8.2 — fixture numbers only, not LLM guarantees):**
+  - Pre-fix script run: `threeSessionsApprox` labeled after only 1 extra conversation, `electronProcesses` reported `4` for `three`/`four`/`five` samples (path-based filter missed helpers), and `git status` became dirty on tracked `docs/validation/perf-baseline.json` (restored).
+  - Post-fix two runs of `npm run perf:baseline` (after `npm run build`): both **exit 0 / PASS**, `coldStartMs` 710 and 610 ms; fixture `p50Ms` 61.4 and 62.8 ms, `p95Ms` 69.3 and 66.3 ms (12/12 samples each). Verified memory samples: `sessions_1` (`observedSessions: 1`, `processCount: 5`, RSS 575.1/574.9 MB), `sessions_3` (`observedSessions: 3`, `processCount: 7`, RSS 667.4/667.3 MB), `sessions_5` (`observedSessions: 5`, `processCount: 9`, RSS 759.3/759.6 MB) — process count now scales +2 per fake CLI session pair as expected, and `idle` had `observedSessions: 0`. Zero tracked files changed across both runs.
+- **Exact commands & acceptance outcomes (macOS 26.6 arm64, Node v26.15.1, npm 11.21.3, Electron 45.8.2):**
+  - `node node_modules/vitest/vitest.mjs run test/unit/fixture-evidence.test.ts --maxWorkers=1` → **4/4 tests PASS** (selector matching, 50+ static catalog extraction, temp default vs explicit reviewed opt-in paths, nearest-rank percentiles & null-on-incomplete samples).
+  - Silent fixture gate: copied `test/helpers/fake-kimi-cli.mjs` to temp with `Fixture reply:` replaced by `SilentFixture:` (mode `0755`), ran `env KIMIA_PERF_ENGINE_PATH=<silent.mjs> KIMIA_PERF_PROMPT_TIMEOUT_MS=1200 node scripts/perf-baseline.mjs` → **exit code 1**, report `status: 'FAIL'`, `ok: false`, `p50Ms: null`, `p95Ms: null`, `timeouts: 1`, `failures: 1` (~2.8 s, cleaned temp dir).
+  - Scenario selection: `KIMI_BOT_NO_LIVE_PROVIDER=1 node scripts/run-e2e.mjs --scenario=11 --scenario=35 --scenario=45` → **exit 0, PASS=7 FAIL=0 SKIPPED=44** (bootstrap 01–03 + selected 11, 35, 45 + zero-page-errors check; results JSON `scenarioFilter` populated and isolated temp output). Missing selector `node scripts/run-e2e.mjs --scenario=999` → **exit code 2 in <0.2s**, clear error `No scenario matches selector(s): 999` + available list, no Electron launched. Neither modified tracked files.
+  - Two consecutive full runs `KIMI_BOT_NO_LIVE_PROVIDER=1 npm run test:e2e` → both **PASS=51 FAIL=0** (exit 0); **zero tracked files changed** across both runs and **zero new leaked temp profile directories** (`kb-e2e-data-*`/`kb-e2e-ws-*` count unchanged before/after each run).
+  - `npm run lint` → **PASS**; `npm run typecheck` → **PASS**; `npm test -- --maxWorkers=3` → **34 files / 216 tests PASS (exit 0)** (other parallel invocations earlier in this pass hit the previously documented pre-existing 800 ms `ai-insights` app-server child-spawn flake 1/216 times; sequential runs also observed both a pass 216/216 and that flake, unchanged from `main`); `npm run build` → **PASS**; `npm run secret:scan` → **PASS (357 files, 0 hits)**; `git diff --check` → **PASS**.
+- **Remaining gaps / limitations:**
+  - Scenario selection guarantees static catalog match and runs bootstrap `01`–`03`; scenarios that depend on bespoke data created inside non-bootstrap earlier steps (e.g. group created in step 09 or task created in step 10) may still need their domain setup or should be run together (default full E2E unaffected). Selected scenarios intentionally do not retry failures.
+  - `getIconCacheStats`-style contract note: existing tracked historical `docs/validation/*.json` and PNGs are left as historical evidence (not regenerated or deleted); new runs do not modify them by default.
+  - Fixture latencies measure local ACP fake process roundtrip + persistence, not model inference latency; live-provider and packaged performance remain `measured: false` here. The Settings 9-vs-10 section policy conflict remains open for owner decision (above).
+
+---
+
+- **Re-verification on fresh   (after owner merged PR #24 v0.7.0 while this slice ran):** slice was rebased cleanly in an isolated git worktree onto  (which added E2E step 52; step 52's  screenshots are also redirected by this PR into isolated output). On this rebased commit: 
+> kimi-bot@0.7.0 lint
+> eslint packages apps scripts PASS, 
+> kimi-bot@0.7.0 typecheck
+> tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit PASS, 
+> kimi-bot@0.7.0 build
+> node scripts/build.mjs PASS, 
+> kimi-bot@0.7.0 secret:scan
+> node scripts/secret-scan.mjs
+
+Secret scan PASS (366 files checked, 0 credential patterns found) PASS (366 files, 0 hits),  4/4 PASS,  PASS (exit 0;  62.7,  69, session labels 1/3/5 verified), scenario subset  PASS=6 FAIL=0 SKIPPED=46 (exit 0, step 52 screenshot isolation confirmed), full 
+> kimi-bot@0.7.0 test:e2e
+> npm run build && node scripts/run-e2e.mjs
+
+
+> kimi-bot@0.7.0 build
+> node scripts/build.mjs **PASS=52 FAIL=0** (exit 0, zero tracked file modifications). 
+> kimi-bot@0.7.0 test
+> vitest run --maxWorkers=3 on  reported the same pre-existing  app-server stall flake ( on v0.7.0, failing 1/215 under parallel load); targeted  +  +  passed **33/33**.
+
+---
+
 # Implementation Status — Kimia v0.5.0 Universal AI Connectivity (branch `feat/v0.5-universal-connectivity`, PR #19, unreleased)
 
 - **2026-12-31 final pass (GapCode + hardening + arm64/x64 Release Readiness on `feat/v0.5-universal-connectivity`):**
