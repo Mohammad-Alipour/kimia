@@ -139,6 +139,7 @@ export interface UpdateState {
 
 export * from './update-policy.js';
 export * from './release-manifest.js';
+export * from './insights.js';
 
 export type ProviderCapabilitiesSummary = z.infer<typeof ProviderCapabilitiesSummarySchema>;
 

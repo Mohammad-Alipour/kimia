@@ -54,11 +54,14 @@ describe('English-only UI contract with full multilingual RTL content preservati
     expect(systemNotificationTitle('Approval needed', 'approval')).toBe('Approval needed');
   });
 
-  it('removes Language section from Settings and maps legacy language tab safely to General', () => {
-    expect(SETTINGS_SECTION_IDS.length).toBe(9);
+  it('removes Language section from Settings, keeps Usage right after Providers, and maps legacy language tab safely to General', () => {
+    expect(SETTINGS_SECTION_IDS.length).toBe(10);
     expect(SETTINGS_SECTION_IDS).not.toContain('language');
+    expect(SETTINGS_SECTION_IDS.indexOf('usage')).toBe(SETTINGS_SECTION_IDS.indexOf('providers') + 1);
     expect(isSettingsSection('language')).toBe(false);
+    expect(isSettingsSection('usage')).toBe(true);
     expect(mapLegacySettingsTab('language')).toBe('general');
+    expect(mapLegacySettingsTab('insights')).toBe('usage');
     expect(mapLegacySettingsTab('security')).toBe('permissions');
     for (const id of SETTINGS_SECTION_IDS) expect(settingsSectionLabel(id).length).toBeGreaterThan(2);
 

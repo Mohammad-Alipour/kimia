@@ -1011,7 +1011,7 @@ try {
     assert(ui.toggleTitle === 'Hide Sidebar', `sidebar toggle tooltip English 'Hide Sidebar': ${ui.toggleTitle}`);
     await openSettingsNav('general');
     const navIds = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="settings-sidebar-nav"] .kb-settings-nav-item')).map((b) => b.getAttribute('data-testid')));
-    assert(navIds.length === 9 && !navIds.includes('settings-nav-language'), `9 settings sections without Language: ${JSON.stringify(navIds)}`);
+    assert(navIds.length === 10 && !navIds.includes('settings-nav-language') && navIds.includes('settings-nav-usage'), `10 settings sections including Usage without Language: ${JSON.stringify(navIds)}`);
     assert((await page.locator('[data-testid="ui-language-select"]').count()) === 0, 'no UI language selector rendered');
     const menuLabels = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map((i) => i.label));
     assert(menuLabels.includes('File') && menuLabels.includes('Edit') && menuLabels.includes('View') && menuLabels.includes('Window') && menuLabels.includes('Help'), 'native macOS application menus English');
@@ -1303,10 +1303,10 @@ try {
     }));
     assert(geo.sideLeft === 0, `settings navigation is inside leftmost sidebar: ${JSON.stringify(geo)}`);
     assert(geo.innerTabs === 0, 'settings have no horizontal inner tab bar');
-    assert(geo.rosterInSettings === 0 && geo.navCount === 9, `sidebar switches to 9 settings sections (no Language) without extra sidebar: ${JSON.stringify(geo)}`);
+    assert(geo.rosterInSettings === 0 && geo.navCount === 10, `sidebar switches to 10 settings sections (Usage after Providers, no Language) without extra sidebar: ${JSON.stringify(geo)}`);
 
     assert(!(await page.locator('[data-testid="settings-nav-language"]').count()), 'settings-nav-language absent');
-    for (const sec of ['general', 'appearance', 'providers', 'agents', 'permissions', 'memory', 'plugins', 'updates', 'about']) {
+    for (const sec of ['general', 'appearance', 'providers', 'usage', 'agents', 'permissions', 'memory', 'plugins', 'updates', 'about']) {
       await page.click(`[data-testid="settings-nav-${sec}"]`);
       await page.waitForTimeout(200);
       const attr = await page.locator('[data-testid="settings-view"]').getAttribute('data-section');
@@ -2373,7 +2373,7 @@ try {
     assert(bg === 'rgb(0, 0, 0)', `Dark background is pure black #000000 after restore: ${bg}`);
   });
 
-  await step('49 Settings pages vertical scrolling: all 9 settings sections scroll via real mouse wheel on full-width scroll host (scrollbar flush at right edge)', async () => {
+  await step('49 Settings pages vertical scrolling: all 10 settings sections scroll via real mouse wheel on full-width scroll host (scrollbar flush at right edge)', async () => {
     await closeOverlays();
     const sz = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 800));
@@ -2381,7 +2381,7 @@ try {
     await openSettingsNav('general');
     await page.waitForSelector('[data-testid="section-general"]');
     const results = [];
-    for (const sec of ['general', 'appearance', 'providers', 'agents', 'permissions', 'memory', 'plugins', 'updates', 'about']) {
+    for (const sec of ['general', 'appearance', 'providers', 'usage', 'agents', 'permissions', 'memory', 'plugins', 'updates', 'about']) {
       await page.click(`[data-testid="settings-nav-${sec}"]`);
       await page.waitForTimeout(200);
       const host = page.locator('.kb-overlay-body.settings-scroll-body');
@@ -2476,6 +2476,58 @@ try {
     await page.waitForSelector('[data-testid="theme-select-popover"]', { state: 'detached' });
     await invoke('settingsUpdate', { patch: { theme: 'dark' } });
     await closeOverlays();
+  });
+
+  await step('51 Settings → Usage (v0.6.0): removed from main sidebar & Compact Rail, 4 tabs (Accounts default), zero native select & Dark/Light screenshots', async () => {
+    const outDir = path.join(root, 'docs/validation/v0.6-ai-insights');
+    fs.mkdirSync(outDir, { recursive: true });
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await closeOverlays();
+    await ensureExpandedSidebar();
+    assert((await page.locator('[data-testid="open-insights-btn"]').count()) === 0, 'Standalone AI Insights sidebar button must be removed');
+    await openSettingsNav('usage');
+    await page.waitForSelector('[data-testid="section-usage"]');
+    await page.waitForSelector('[data-testid="insights-accounts"]');
+    await page.waitForTimeout(300);
+
+    // Pure #000000 dark background and zero native <select>
+    const darkCheck = await page.evaluate(() => ({
+      bg: getComputedStyle(document.querySelector('[data-testid="insights-page"]')).backgroundColor,
+      nativeSelects: document.querySelectorAll('[data-testid="insights-page"] select').length,
+      tabs: Array.from(document.querySelectorAll('[data-testid="insights-page"] [role="tab"]')).map((b) => b.getAttribute('data-testid')),
+    }));
+    assert(darkCheck.bg === 'rgb(0, 0, 0)', `Settings → Usage dark bg must be pure #000000, got ${darkCheck.bg}`);
+    assert(darkCheck.nativeSelects === 0, `Settings → Usage must use AppSelect (0 native <select>), got ${darkCheck.nativeSelects}`);
+    assert(JSON.stringify(darkCheck.tabs) === JSON.stringify(['insights-tab-accounts', 'insights-tab-usage', 'insights-tab-benchmarks', 'insights-tab-compare']), `Expected 4 Usage tabs, got ${JSON.stringify(darkCheck.tabs)}`);
+    await page.screenshot({ path: path.join(outDir, '01-usage-accounts-dark.png') });
+
+    for (const [tabKey, shot] of [
+      ['usage', '02-usage-activity-dark.png'],
+      ['benchmarks', '03-usage-benchmarks-dark.png'],
+      ['compare', '04-usage-compare-dark.png'],
+    ]) {
+      await page.click(`[data-testid="insights-tab-${tabKey}"]`);
+      await page.waitForSelector(`[data-testid="insights-${tabKey}"]`);
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: path.join(outDir, shot) });
+    }
+
+    // Light mode verification on default Accounts tab
+    await invoke('settingsUpdate', { patch: { theme: 'light' } });
+    await page.click('[data-testid="insights-tab-accounts"]');
+    await page.waitForSelector('[data-testid="insights-accounts"]');
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'light', null, { timeout: 8000 });
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: path.join(outDir, '05-usage-accounts-light.png') });
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await closeOverlays();
+
+    // Compact Rail must NOT contain standalone Insights button
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForTimeout(200);
+    assert((await page.locator('[data-testid="rail-insights-btn"]').count()) === 0, 'Compact Rail AI Insights button must be removed');
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await ensureExpandedSidebar();
   });
 
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Search, Plus, Plug, ChevronRight, Settings2, Layers3, Activity,
+  Search, Plus, Plug, BarChart3, ChevronRight, Settings2, Layers3, Activity,
   PanelLeft, Pencil, Pin, ArrowUp, ArrowDown, EyeOff, Users, Trash2, ShieldCheck, Terminal, Cpu, ListChecks, ShieldAlert, Database, Download, Palette, Bot, Info, MoreHorizontal,
 } from 'lucide-react';
 import type { Agent, Conversation, Project } from '../types.js';
@@ -275,6 +275,7 @@ export function MessengerSidebar(): React.ReactElement {
     general: Settings2,
     appearance: Palette,
     providers: Cpu,
+    usage: BarChart3,
     agents: Bot,
     permissions: ShieldCheck,
     memory: Database,

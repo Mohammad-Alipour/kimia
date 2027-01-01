@@ -4,6 +4,7 @@ export type SettingsSection =
   | 'general'
   | 'appearance'
   | 'providers'
+  | 'usage'
   | 'agents'
   | 'permissions'
   | 'memory'
@@ -15,6 +16,7 @@ export const SETTINGS_SECTION_IDS: readonly SettingsSection[] = [
   'general',
   'appearance',
   'providers',
+  'usage',
   'agents',
   'permissions',
   'memory',
@@ -36,6 +38,8 @@ export function mapLegacySettingsTab(tab: string): SettingsSection | null {
     appearance: 'appearance',
     language: 'general',
     providers: 'providers',
+    usage: 'usage',
+    insights: 'usage',
     agents: 'agents',
     permissions: 'permissions',
     memory: 'memory',
@@ -53,6 +57,7 @@ export function settingsSectionLabel(id: SettingsSection): string {
     general: 'setSecGeneral',
     appearance: 'setSecAppearance',
     providers: 'setSecProviders',
+    usage: 'setSecUsage',
     agents: 'setSecAgents',
     permissions: 'setSecPermissions',
     memory: 'setSecMemory',
@@ -68,6 +73,7 @@ export function settingsSectionSubtitle(id: SettingsSection): string {
     general: 'setSubGeneral',
     appearance: 'setSubAppearance',
     providers: 'setSubProviders',
+    usage: 'setSubUsage',
     agents: 'setSubAgents',
     permissions: 'setSubPermissions',
     memory: 'setSubMemory',

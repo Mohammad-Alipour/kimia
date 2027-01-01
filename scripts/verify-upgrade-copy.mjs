@@ -6,6 +6,7 @@
 
 import { _electron as electron } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -61,8 +62,21 @@ function tableCounts(dbPath) {
   return out;
 }
 
+function hashTableContents(dbPath, tableName) {
+  try {
+    const exists = execFileSync('sqlite3', [dbPath, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='${tableName}';`], { encoding: 'utf8' }).trim();
+    if (exists !== '1') return null;
+    const dump = execFileSync('sqlite3', [dbPath, '-json', `SELECT * FROM "${tableName}" ORDER BY 1;`], { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 });
+    return crypto.createHash('sha256').update(dump).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+const CONTENT_TABLES = ['projects', 'agents', 'conversations', 'messages', 'secret_blobs'];
 const schemaBefore = Number(execFileSync('sqlite3', [cleanDb, 'SELECT COALESCE(MAX(version), 0) FROM schema_migrations;'], { encoding: 'utf8' }).trim());
 const beforeCounts = tableCounts(cleanDb);
+const beforeContentHashes = Object.fromEntries(CONTENT_TABLES.map((t) => [t, hashTableContents(cleanDb, t)]));
 
 let app = null;
 const summary = {
@@ -130,9 +144,17 @@ try {
   }
 
   const srcStatAfter = fs.statSync(path.join(sourceDataDir, 'kimi-bot.sqlite'));
+  const expectedSchemaArg = Number(arg('--expected-schema', String(schemaBefore)));
+  const integrity = execFileSync('sqlite3', [cleanDb, 'PRAGMA integrity_check;'], { encoding: 'utf8' }).trim();
+  const afterContentHashes = Object.fromEntries(CONTENT_TABLES.map((t) => [t, hashTableContents(cleanDb, t)]));
+  const contentMismatches = CONTENT_TABLES.filter((t) => beforeContentHashes[t] !== null && beforeContentHashes[t] !== afterContentHashes[t]);
+  summary.integrityCheck = integrity;
+  summary.contentHashesMatch = contentMismatches.length === 0;
+  summary.contentMismatches = contentMismatches;
   summary.sourceMtimeUnchanged = srcStatBefore.mtimeMs === srcStatAfter.mtimeMs;
-  summary.schemaPreserved = schemaBefore === schemaAfter;
-  if (summary.sourceMtimeUnchanged && summary.schemaPreserved && summary.dataLossTables.length === 0 && summary.hasBuiltinKimiConnection) {
+  summary.expectedSchema = expectedSchemaArg;
+  summary.schemaValid = schemaAfter === expectedSchemaArg && schemaAfter >= schemaBefore;
+  if (summary.sourceMtimeUnchanged && summary.schemaValid && integrity === 'ok' && summary.contentHashesMatch && summary.dataLossTables.length === 0 && summary.hasBuiltinKimiConnection) {
     summary.status = 'PASS';
   }
   fs.writeFileSync(outJson, JSON.stringify(summary, null, 2) + '\n');

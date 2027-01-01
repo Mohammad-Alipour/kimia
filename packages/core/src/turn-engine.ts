@@ -123,6 +123,28 @@ export class TurnEngine {
   private externalTurnExecutor: ExternalTurnExecutor | null = null;
   private externalAborts = new Map<string, AbortController>();
   private toolLoopApprovalResolvers = new Map<string, (res: { approved: boolean; optionId: string | null }) => void>();
+  private usageRecorder: ((ev: {
+    requestId: string;
+    attemptId: string;
+    turnId: string | null;
+    sessionId: string | null;
+    conversationId: string;
+    projectId: string;
+    agentId: string;
+    providerId: string;
+    connectionId: string | null;
+    requestedModel: string | null;
+    servedModel: string | null;
+    status: 'completed' | 'failed' | 'cancelled' | 'rate_limited' | 'timeout';
+    usage: Record<string, unknown>;
+    durationMs: number | null;
+    apiStyle?: 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'acp' | 'cli';
+    isFinal?: boolean;
+  }) => void) | null = null;
+
+  setUsageRecorder(fn: TurnEngine['usageRecorder']): void {
+    this.usageRecorder = fn;
+  }
 
   setExternalTurnExecutor(executor: ExternalTurnExecutor | null): void {
     this.externalTurnExecutor = executor;
@@ -1134,8 +1156,60 @@ export class TurnEngine {
         break;
       }
       case 'usage': {
-        // Real context usage values only; surfaced via conversation metadata event.
+        // Real context usage values only; surfaced via conversation metadata event and persisted to UsageLedger.
         this.emitStream({ kind: 'run_event', projectId, conversationId, data: { type: 'usage', conversationId, usage: event.usage } });
+        if (this.usageRecorder) {
+          const u = event.usage as Record<string, unknown>;
+          // Do NOT confuse ACP context-window snapshots ({ used, size }) with billable token consumption!
+          const isContextWindowOnly =
+            (u.used !== undefined || u.size !== undefined) &&
+            u.input_tokens === undefined &&
+            u.prompt_tokens === undefined &&
+            u.output_tokens === undefined &&
+            u.completion_tokens === undefined &&
+            u.promptTokenCount === undefined &&
+            u.prompt_eval_count === undefined &&
+            u.cost === undefined &&
+            u.total_cost_usd === undefined;
+          if (isContextWindowOnly) break;
+
+          const active = this.activeBySession.get(sessionKey);
+          const sessionRow = this.store.getEngineSessionById(sessionKey);
+          const agentId = sessionRow ? String(sessionRow.agent_id ?? '') : '';
+          const agentRow = agentId ? this.store.getAgent(agentId) : null;
+          const externalConnId = this.externalTurnExecutor?.getConnectionIdForAgent(agentId) ?? null;
+          const isExternal = Boolean(externalConnId && externalConnId !== 'default-kimi');
+          const providerId = isExternal
+            ? (String(this.externalTurnExecutor?.getProviderLabelForAgent?.(agentId) || externalConnId || 'custom').toLowerCase())
+            : 'moonshot';
+          const servedModel = typeof u._model === 'string' && u._model ? u._model : null;
+          const requestedModel = (isExternal ? this.externalTurnExecutor?.getModelForAgent(agentId) : agentRow?.modelPref) ?? servedModel;
+          const apiStyle = (typeof u._apiStyle === 'string' ? u._apiStyle : 'acp') as 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'acp' | 'cli';
+          // Stable Request ID & Attempt ID per real request/tool-loop step (duplicates/partial/final share the same ID!)
+          const reqId = active?.jobId ?? `${sessionKey}:untracked`;
+          const attemptId = typeof u._attemptId === 'string' && u._attemptId ? u._attemptId : '1';
+          const status = (typeof u._status === 'string' && ['completed', 'failed', 'cancelled', 'rate_limited', 'timeout'].includes(u._status))
+            ? (u._status as 'completed' | 'failed' | 'cancelled' | 'rate_limited' | 'timeout')
+            : 'completed';
+          this.usageRecorder({
+            requestId: reqId,
+            attemptId,
+            turnId: active?.jobId ?? null,
+            sessionId: sessionKey,
+            conversationId,
+            projectId,
+            agentId,
+            providerId: typeof u._providerId === 'string' && u._providerId ? u._providerId : providerId,
+            connectionId: isExternal ? externalConnId : 'default-kimi',
+            requestedModel,
+            servedModel,
+            status,
+            usage: event.usage,
+            durationMs: typeof u._durationMs === 'number' ? Math.round(u._durationMs) : null,
+            apiStyle,
+            isFinal: u._isFinal !== false,
+          });
+        }
         break;
       }
       case 'commands':

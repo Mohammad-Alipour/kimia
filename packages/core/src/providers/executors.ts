@@ -147,6 +147,7 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
       locations: string[];
       options: ApprovalOption[];
     }) => void,
+    private onRateLimitHeaders?: (connectionId: string, providerId: string, headers: Headers) => void,
   ) {}
 
   handlesAgent(agentId: string): boolean {
@@ -314,6 +315,8 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
           readOnlyPolicy: input.readOnlyPolicy,
           maxSteps: 12,
           turnId: input.turnId,
+          providerId: record.providerId,
+          apiStyle: style,
           signal: input.signal,
           onEvent: input.emitEvent,
           requestApproval: input.requestApproval,
@@ -340,19 +343,35 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
         ...history.map((m) => ({ role: m.role, content: m.content } as ChatMessageInput)),
         { role: 'user', content: input.promptText },
       ];
-      await streamOllamaChat({ baseUrl, model, messages, signal: input.signal, onText: emitDelta });
+      const t0 = Date.now();
+      const sr = await streamOllamaChat({ baseUrl, model, messages, signal: input.signal, onText: emitDelta });
+      if (sr.usage) input.emitEvent({ type: 'usage', usage: { ...sr.usage, _providerId: record.providerId, _model: model, _apiStyle: 'ollama', _durationMs: Date.now() - t0 } });
       return { externalSessionId: null, stopReason: input.signal.aborted ? 'cancelled' : 'end_turn' };
     }
     if (style === 'anthropic') {
       if (!key) throw new AppError('AUTH_REQUIRED', 'Anthropic API key missing for this connection');
       const conv = mergeConsecutiveRoles([...history, { role: 'user', content: input.promptText }]);
-      await streamAnthropicChat({ baseUrl, apiKey: key, model, system: systemPreamble, messages: conv, signal: input.signal, onText: emitDelta, onReasoning: emitThought });
+      const t0 = Date.now();
+      const sr = await streamAnthropicChat({
+        baseUrl,
+        apiKey: key,
+        model,
+        system: systemPreamble,
+        messages: conv,
+        signal: input.signal,
+        onText: emitDelta,
+        onReasoning: emitThought,
+        onHeaders: (h) => this.onRateLimitHeaders?.(record.id, record.providerId, h),
+      });
+      if (sr.usage) input.emitEvent({ type: 'usage', usage: { ...sr.usage, _providerId: record.providerId, _model: sr.model || model, _apiStyle: 'anthropic', _durationMs: Date.now() - t0 } });
       return { externalSessionId: null, stopReason: input.signal.aborted ? 'cancelled' : 'end_turn' };
     }
     if (style === 'gemini') {
       if (!key) throw new AppError('AUTH_REQUIRED', 'Gemini API key missing for this connection');
       const conv = mergeConsecutiveRoles([...history, { role: 'user', content: input.promptText }]);
-      await streamGeminiChat({ baseUrl, apiKey: key, model, system: systemPreamble, messages: conv, signal: input.signal, onText: emitDelta, onReasoning: emitThought });
+      const t0 = Date.now();
+      const sr = await streamGeminiChat({ baseUrl, apiKey: key, model, system: systemPreamble, messages: conv, signal: input.signal, onText: emitDelta, onReasoning: emitThought });
+      if (sr.usage) input.emitEvent({ type: 'usage', usage: { ...sr.usage, _providerId: record.providerId, _model: sr.model || model, _apiStyle: 'gemini', _durationMs: Date.now() - t0 } });
       return { externalSessionId: null, stopReason: input.signal.aborted ? 'cancelled' : 'end_turn' };
     }
 
@@ -361,7 +380,18 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
       ...history.map((m) => ({ role: m.role, content: m.content } as ChatMessageInput)),
       { role: 'user', content: input.promptText },
     ];
-    await streamOpenAiChat({ baseUrl, apiKey: key, model, messages, signal: input.signal, onText: emitDelta, onReasoning: emitThought });
+    const t0 = Date.now();
+    const sr = await streamOpenAiChat({
+      baseUrl,
+      apiKey: key,
+      model,
+      messages,
+      signal: input.signal,
+      onText: emitDelta,
+      onReasoning: emitThought,
+      onHeaders: (h) => this.onRateLimitHeaders?.(record.id, record.providerId, h),
+    });
+    if (sr.usage) input.emitEvent({ type: 'usage', usage: { ...sr.usage, _providerId: record.providerId, _model: sr.model || model, _apiStyle: 'openai', _durationMs: Date.now() - t0 } });
     return { externalSessionId: null, stopReason: input.signal.aborted ? 'cancelled' : 'end_turn' };
   }
 
@@ -491,6 +521,20 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
             }
           } else if (ev.type === 'result') {
             if (typeof ev.session_id === 'string') capturedSessionId = ev.session_id;
+            const rawUsage = (ev.usage && typeof ev.usage === 'object') ? (ev.usage as Record<string, unknown>) : {};
+            const totalCostUsd = typeof ev.total_cost_usd === 'number' ? ev.total_cost_usd : undefined;
+            if (Object.keys(rawUsage).length > 0 || totalCostUsd !== undefined) {
+              input.emitEvent({
+                type: 'usage',
+                usage: {
+                  ...rawUsage,
+                  ...(totalCostUsd !== undefined ? { total_cost_usd: totalCostUsd } : {}),
+                  _providerId: record.providerId,
+                  _model: model || undefined,
+                  _apiStyle: 'cli',
+                },
+              });
+            }
             if (ev.is_error === true) resultError = String(ev.result || 'Claude Code turn returned an error').slice(0, 500);
             else if (typeof ev.result === 'string' && !fullAssistant.trim() && ev.result) {
               fullAssistant = ev.result;
@@ -514,6 +558,17 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
             const errObj = (ev.error && typeof ev.error === 'object' ? ev.error : {}) as Record<string, unknown>;
             resultError = String(errObj.message || ev.message || 'Agent turn failed').slice(0, 500);
           } else if (ev.type === 'turn.completed') {
+            if (ev.usage && typeof ev.usage === 'object') {
+              input.emitEvent({
+                type: 'usage',
+                usage: {
+                  ...(ev.usage as Record<string, unknown>),
+                  _providerId: record.providerId,
+                  _model: model || undefined,
+                  _apiStyle: 'cli',
+                },
+              });
+            }
             resultError = null;
           } else if (ev.type === 'error' && typeof ev.message === 'string' && !/^reconnecting/i.test(ev.message)) {
             resultError = ev.message.slice(0, 500);

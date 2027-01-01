@@ -534,5 +534,119 @@ async function dispatch(
       shell.showItemInFolder(canonical);
       return { ok: true };
     }
+
+    // AI Insights & Model Intelligence (v0.6.0)
+    case 'insightsOverview':
+      return orch.insights.getOverview(orch.providers.listConnections());
+    case 'insightsUsageAnalytics':
+      return orch.insights.getUsageAnalytics((p ?? { preset: 'last_30_days' }) as never);
+    case 'insightsUsageAttempts':
+      return orch.insights.listUsageAttempts((p ?? { preset: 'last_30_days' }) as never, (p?.limit as number | undefined) ?? 200);
+    case 'insightsExportUsage': {
+      const data = orch.insights.exportUsage(p as never, p.format as 'csv' | 'json');
+      const r = await dialog.showSaveDialog(win, {
+        title: 'Export AI Insights Usage',
+        defaultPath: `kimia-usage-${new Date().toISOString().slice(0, 10)}.${p.format}`,
+      });
+      if (r.canceled || !r.filePath) return { exported: false, count: 0 };
+      fs.writeFileSync(r.filePath, data, 'utf8');
+      return { exported: true, path: r.filePath };
+    }
+    case 'insightsDeleteUsage':
+      return orch.insights.deleteUsageData({ beforeIso: p.beforeIso as string | undefined });
+    case 'insightsCapabilityMatrix':
+      return orch.insights.getCapabilityMatrix();
+    case 'insightsAccountsAndLimits':
+      return orch.insights.getAccountsAndLimits(orch.providers.listConnections());
+    case 'insightsModelCatalog':
+      return orch.insights.getModelCatalog(orch.providers.listConnections());
+    case 'insightsPricingList':
+      return orch.insights.listPricingRules(p?.providerId as string | undefined);
+    case 'insightsSyncOpenRouterPricing':
+      return orch.insights.syncOpenRouterPricing();
+    case 'insightsBudgetsList':
+      return orch.insights.evaluateBudgets();
+    case 'insightsBudgetUpsert':
+      return orch.insights.upsertBudget(p as never);
+    case 'insightsBudgetDelete':
+      return { deleted: orch.insights.deleteBudget(String(p.id)) };
+    case 'insightsExternalBenchmarks':
+      return { sources: orch.insights.getExternalSources(), results: orch.insights.listExternalBenchmarkResults() };
+    case 'insightsBenchmarkLabCases':
+      return { suiteVersion: orch.insights.getBenchmarkSuiteVersion(), cases: orch.insights.getBenchmarkLabCases() };
+    case 'insightsBenchmarkRunsList':
+      return orch.insights.listBenchmarkRuns();
+    case 'insightsBenchmarkEstimate':
+      return orch.insights.estimateBenchmarkRun(p as never);
+    case 'insightsRecommendModels':
+      return orch.insights.getRecommendations(p as never, orch.providers.listConnections());
+    case 'insightsRefreshAccountQuota': {
+      const connId = String(p.connectionId);
+      const stored = orch.providers.getStoredInternal(connId);
+      if (!stored) throw new AppError('NOT_FOUND', 'Provider connection not found');
+      const key = orch.providers.getDecryptedKeyForExecution(stored.secretRef);
+      let extraEnv: Record<string, string> | undefined;
+      if (stored.cliKind === 'gapcode') {
+        try {
+          const gp = await orch.providers.prepareGapCodeRuntime(stored);
+          extraEnv = gp.extraEnv;
+        } catch {
+          extraEnv = undefined;
+        }
+      }
+      return orch.insights.refreshAccountQuota({
+        connectionId: stored.id,
+        providerId: stored.providerId,
+        apiKey: key,
+        baseUrl: stored.baseUrl,
+        binaryPath: stored.binaryPath,
+        cliKind: stored.cliKind ?? null,
+        extraEnv,
+        expectedAccountId: typeof p.expectedAccountId === 'string' && p.expectedAccountId ? p.expectedAccountId : null,
+      });
+    }
+    case 'insightsImportExternalBenchmarks':
+      return orch.insights.importExternalBenchmarkResults(p.results as never);
+    case 'insightsDeleteExternalBenchmark':
+      return { deleted: orch.insights.deleteExternalBenchmarkResult(String(p.id)) };
+    case 'insightsBenchmarkRunCancel':
+      return { cancelled: orch.insights.cancelBenchmarkRun(String(p.runId)) };
+    case 'insightsBenchmarkRunDetails':
+      return orch.insights.getBenchmarkRunDetails(String(p.runId));
+    case 'insightsBenchmarkHumanReview':
+      return { updated: orch.insights.reviewBenchmarkCase(String(p.caseResultId), { passed: Boolean(p.passed), score: Number(p.score), note: p.note as string | undefined }) };
+    case 'insightsBenchmarkStart': {
+      const cfg = p as never;
+      return orch.insights.startBenchmarkRunAsync(cfg, async (target, prompt, signal, maxOutputTokens) => {
+        const stored = orch.providers.getStoredInternal(target.connectionId);
+        if (!stored) throw new Error('Connection not found');
+        if (stored.transportKind !== 'api' && stored.transportKind !== 'local') {
+          throw new Error('Automated Benchmark Lab execution currently supports API and Local connections.');
+        }
+        const { streamOpenAiChat, streamAnthropicChat, streamGeminiChat, streamOllamaChat } = await import('@kimi-bot/core');
+        const key = orch.providers.getDecryptedKeyForExecution(stored.secretRef);
+        const t0 = Date.now();
+        let text = '';
+        let usage: Record<string, unknown> | null = null;
+        const onText = (c: string) => { text += c; };
+        const msgs = [{ role: 'user' as const, content: prompt }];
+        if (stored.apiStyle === 'ollama') {
+          const sr = await streamOllamaChat({ baseUrl: stored.baseUrl!, model: target.modelId, messages: msgs, signal, onText });
+          usage = sr.usage ?? null;
+        } else if (stored.apiStyle === 'anthropic') {
+          if (!key) throw new Error('Anthropic API key missing');
+          const sr = await streamAnthropicChat({ baseUrl: stored.baseUrl!, apiKey: key, model: target.modelId, messages: msgs, signal, maxTokens: maxOutputTokens, onText });
+          usage = sr.usage ?? null;
+        } else if (stored.apiStyle === 'gemini') {
+          if (!key) throw new Error('Gemini API key missing');
+          const sr = await streamGeminiChat({ baseUrl: stored.baseUrl!, apiKey: key, model: target.modelId, messages: msgs, signal, maxTokens: maxOutputTokens, onText });
+          usage = sr.usage ?? null;
+        } else {
+          const sr = await streamOpenAiChat({ baseUrl: stored.baseUrl!, apiKey: key, model: target.modelId, messages: msgs, signal, maxTokens: maxOutputTokens, onText });
+          usage = sr.usage ?? null;
+        }
+        return { text, usage, durationMs: Date.now() - t0 };
+      });
+    }
   }
 }

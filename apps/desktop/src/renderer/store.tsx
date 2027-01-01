@@ -21,7 +21,7 @@ import { isSettingsSection, mapLegacySettingsTab, type SettingsSection } from '.
 export type { SettingsSection } from './settings-sections.js';
 export type PluginsTab = 'discover' | 'installed' | 'skills' | 'mcp';
 
-export type ViewKey = 'chat' | 'tasks' | 'approvals' | 'routines' | 'memory' | 'browser' | 'terminal' | 'tools' | 'plugins' | 'cu' | 'settings';
+export type ViewKey = 'chat' | 'tasks' | 'approvals' | 'routines' | 'memory' | 'browser' | 'terminal' | 'tools' | 'plugins' | 'insights' | 'cu' | 'settings';
 export type DetailPanelKind = 'computer' | 'profile' | null;
 
 interface AppContextValue {

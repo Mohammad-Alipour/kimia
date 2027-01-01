@@ -1,0 +1,1459 @@
+import crypto from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type {
+  AccountQuotaSnapshot,
+  AnalyticsFilter,
+  BenchmarkCase,
+  BenchmarkCostEstimate,
+  BenchmarkRunConfig,
+  BenchmarkRunSummary,
+  BreakdownRow,
+  BudgetEvaluation,
+  BudgetRule,
+  DataCoverageSummary,
+  ExternalBenchmarkResult,
+  ExternalBenchmarkSource,
+  InsightsOverview,
+  ModelCatalogEntry,
+  PricingRule,
+  ProviderConnectionPublic,
+  ProviderUsageCapability,
+  QuotaWindow,
+  RecommendationRequest,
+  RecommendationResponse,
+  TimelineBucket,
+  UsageAnalyticsSummary,
+  UsageAttemptRecord,
+  UsageIngestionInput,
+} from '@kimi-bot/protocol';
+import { PROVIDER_USAGE_CAPABILITY_MATRIX, getProviderUsageCapability } from './capability-matrix.js';
+import { EXTERNAL_BENCHMARK_SOURCES } from './external-benchmarks.js';
+import {
+  KIMIA_BENCHMARK_CASES,
+  KIMIA_BENCHMARK_SUITE_VERSION,
+  estimateBenchmarkRunCost,
+  evaluateBenchmarkResponse,
+} from './benchmark-lab.js';
+import { addNusd, nusdToUsdNumber, parseOpenRouterPricingCatalog } from './pricing.js';
+import { buildAttemptRecord, mergeAttemptRecords } from './usage-ledger.js';
+import { recommendModels, type ModelEvidencePoint } from './recommendation-engine.js';
+import { fetchOfficialAccountQuota, type LiveQuotaSyncResult } from './quota-service.js';
+
+function rowToAttempt(r: Record<string, unknown>): UsageAttemptRecord {
+  return {
+    id: String(r.id),
+    requestId: String(r.request_id),
+    attemptId: String(r.attempt_id),
+    turnId: r.turn_id ? String(r.turn_id) : null,
+    sessionId: r.session_id ? String(r.session_id) : null,
+    conversationId: r.conversation_id ? String(r.conversation_id) : null,
+    projectId: r.project_id ? String(r.project_id) : null,
+    agentId: r.agent_id ? String(r.agent_id) : null,
+    providerId: String(r.provider_id),
+    connectionId: r.connection_id ? String(r.connection_id) : null,
+    accountId: r.account_id ? String(r.account_id) : null,
+    requestedModel: r.requested_model ? String(r.requested_model) : null,
+    servedModel: r.served_model ? String(r.served_model) : null,
+    timestamp: String(r.timestamp),
+    inputTokens: r.input_tokens === null || r.input_tokens === undefined ? null : Number(r.input_tokens),
+    outputTokens: r.output_tokens === null || r.output_tokens === undefined ? null : Number(r.output_tokens),
+    cachedInputTokens: r.cached_input_tokens === null || r.cached_input_tokens === undefined ? null : Number(r.cached_input_tokens),
+    cacheWriteTokens: r.cache_write_tokens === null || r.cache_write_tokens === undefined ? null : Number(r.cache_write_tokens),
+    reasoningTokens: r.reasoning_tokens === null || r.reasoning_tokens === undefined ? null : Number(r.reasoning_tokens),
+    totalTokens: r.total_tokens === null || r.total_tokens === undefined ? null : Number(r.total_tokens),
+    toolCalls: Number(r.tool_calls ?? 0),
+    durationMs: r.duration_ms === null || r.duration_ms === undefined ? null : Number(r.duration_ms),
+    ttftMs: r.ttft_ms === null || r.ttft_ms === undefined ? null : Number(r.ttft_ms),
+    tokensPerSecond: r.tokens_per_second === null || r.tokens_per_second === undefined ? null : Number(r.tokens_per_second),
+    status: String(r.status) as UsageAttemptRecord['status'],
+    retryCount: Number(r.retry_count ?? 0),
+    actualReportedCostNusd: r.actual_reported_cost_nusd ? String(r.actual_reported_cost_nusd) : null,
+    estimatedApiCostNusd: r.estimated_api_cost_nusd ? String(r.estimated_api_cost_nusd) : null,
+    costKind: String(r.cost_kind || 'unknown') as UsageAttemptRecord['costKind'],
+    currency: String(r.currency || 'USD'),
+    pricingVersion: r.pricing_version ? String(r.pricing_version) : null,
+    usageSource: String(r.usage_source || 'unavailable') as UsageAttemptRecord['usageSource'],
+    verificationLevel: String(r.verification_level || 'unavailable') as UsageAttemptRecord['verificationLevel'],
+    isFinal: Number(r.is_final ?? 1) === 1,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+function localDayKey(iso: string, timeZone?: string): string {
+  try {
+    const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const d = new Date(iso);
+    const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+    return fmt.format(d);
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
+function resolveDateBounds(filter: AnalyticsFilter, now = new Date(), timeZone?: string): { fromIso: string; toIso: string } {
+  const end = filter.toIso ? new Date(filter.toIso) : now;
+  const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const todayStr = localDayKey(now.toISOString(), tz);
+  const startOfLocalToday = new Date(`${todayStr}T00:00:00.000Z`);
+  let start: Date;
+  switch (filter.preset) {
+    case 'today':
+      start = startOfLocalToday;
+      break;
+    case 'last_7_days':
+      start = new Date(end.getTime() - 7 * 86_400_000);
+      break;
+    case 'this_week': {
+      const s = new Date(startOfLocalToday.getTime());
+      const day = s.getUTCDay() || 7;
+      s.setUTCDate(s.getUTCDate() - (day - 1));
+      start = s;
+      break;
+    }
+    case 'this_month': {
+      const [y, m] = todayStr.split('-').map(Number);
+      start = new Date(Date.UTC(y || now.getUTCFullYear(), (m || now.getUTCMonth() + 1) - 1, 1));
+      break;
+    }
+    case 'custom':
+      start = filter.fromIso ? new Date(filter.fromIso) : new Date(end.getTime() - 30 * 86_400_000);
+      break;
+    case 'last_30_days':
+    default:
+      start = new Date(end.getTime() - 30 * 86_400_000);
+      break;
+  }
+  return { fromIso: start.toISOString(), toIso: end.toISOString() };
+}
+
+function buildWhereClause(filter: AnalyticsFilter, fromIso: string, toIso: string): { sql: string; params: Array<string | number> } {
+  const clauses: string[] = ['timestamp >= ?', 'timestamp <= ?'];
+  const params: Array<string | number> = [fromIso, toIso];
+  if (filter.providerId) { clauses.push('provider_id = ?'); params.push(filter.providerId); }
+  if (filter.connectionId) { clauses.push('connection_id = ?'); params.push(filter.connectionId); }
+  if (filter.modelId) { clauses.push('(served_model = ? OR requested_model = ?)'); params.push(filter.modelId, filter.modelId); }
+  if (filter.agentId) { clauses.push('agent_id = ?'); params.push(filter.agentId); }
+  if (filter.projectId) { clauses.push('project_id = ?'); params.push(filter.projectId); }
+  if (filter.sessionId) { clauses.push('session_id = ?'); params.push(filter.sessionId); }
+  if (filter.conversationId) { clauses.push('conversation_id = ?'); params.push(filter.conversationId); }
+  return { sql: clauses.join(' AND '), params };
+}
+
+function sumNullable(values: Array<number | null>): number | null {
+  let any = false;
+  let total = 0;
+  for (const v of values) {
+    if (v !== null && Number.isFinite(v)) {
+      any = true;
+      total += v;
+    }
+  }
+  return any ? total : null;
+}
+
+function avgNullable(values: Array<number | null>): number | null {
+  let count = 0;
+  let total = 0;
+  for (const v of values) {
+    if (v !== null && Number.isFinite(v)) {
+      count++;
+      total += v;
+    }
+  }
+  return count > 0 ? Math.round((total / count) * 100) / 100 : null;
+}
+
+function sumNusdNullable(values: Array<string | null>): string | null {
+  let any = false;
+  let total = 0n;
+  for (const v of values) {
+    if (v !== null && v !== '') {
+      any = true;
+      try { total += BigInt(v); } catch { /* ignore malformed */ }
+    }
+  }
+  return any ? total.toString() : null;
+}
+
+function csvEscape(v: unknown): string {
+  const s = v === null || v === undefined ? '' : String(v);
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+export class InsightsService {
+  private readonly activeBenchmarkAborts = new Map<string, AbortController>();
+
+  constructor(private readonly db: DatabaseSync) {}
+
+  getCapabilityMatrix(): readonly ProviderUsageCapability[] {
+    return PROVIDER_USAGE_CAPABILITY_MATRIX;
+  }
+
+  getExternalSources(): readonly ExternalBenchmarkSource[] {
+    return EXTERNAL_BENCHMARK_SOURCES;
+  }
+
+  getBenchmarkLabCases(): readonly BenchmarkCase[] {
+    return KIMIA_BENCHMARK_CASES;
+  }
+
+  getBenchmarkSuiteVersion(): string {
+    return KIMIA_BENCHMARK_SUITE_VERSION;
+  }
+
+  lookupPricingRule(providerId: string, modelId: string | null | undefined, atIso?: string): PricingRule | null {
+    if (!modelId) return null;
+    const targetIso = atIso ?? new Date().toISOString();
+    const row = this.db.prepare(
+      `SELECT rule_json FROM pricing_versions
+       WHERE provider_id = ? AND model_id = ? AND effective_from <= ?
+       ORDER BY effective_from DESC LIMIT 1`,
+    ).get(providerId, modelId, targetIso) as { rule_json?: string } | undefined;
+    if (!row?.rule_json) return null;
+    try {
+      return JSON.parse(row.rule_json) as PricingRule;
+    } catch {
+      return null;
+    }
+  }
+
+  upsertPricingRule(rule: PricingRule): void {
+    this.db.prepare(
+      `INSERT INTO pricing_versions (id, version, provider_id, model_id, rule_json, effective_from, last_verified)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(provider_id, model_id, version) DO UPDATE SET
+         rule_json = excluded.rule_json,
+         effective_from = excluded.effective_from,
+         last_verified = excluded.last_verified`,
+    ).run(rule.id, rule.version, rule.providerId, rule.modelId, JSON.stringify(rule), rule.effectiveFrom, rule.lastVerified);
+  }
+
+  listPricingRules(providerId?: string): PricingRule[] {
+    const rows = providerId
+      ? (this.db.prepare('SELECT rule_json FROM pricing_versions WHERE provider_id = ? ORDER BY effective_from DESC LIMIT 500').all(providerId) as Array<{ rule_json: string }>)
+      : (this.db.prepare('SELECT rule_json FROM pricing_versions ORDER BY effective_from DESC LIMIT 500').all() as Array<{ rule_json: string }>);
+    const out: PricingRule[] = [];
+    for (const r of rows) {
+      try { out.push(JSON.parse(r.rule_json) as PricingRule); } catch { /* ignore */ }
+    }
+    return out;
+  }
+
+  async syncOpenRouterPricing(fetchFn: typeof fetch = fetch): Promise<{ synced: number; version: string }> {
+    const res = await fetchFn('https://openrouter.ai/api/v1/models', {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) throw new Error(`OpenRouter pricing catalog HTTP ${res.status}`);
+    const json = await res.json();
+    const now = new Date().toISOString();
+    const rules = parseOpenRouterPricingCatalog(json, now);
+    for (const rule of rules) this.upsertPricingRule(rule);
+    return { synced: rules.length, version: `openrouter-${now.slice(0, 10)}` };
+  }
+
+  recordAttempt(
+    input: UsageIngestionInput,
+    opts?: { billingModel?: 'pay_as_you_go' | 'subscription' | 'free_tier' | 'credits' | 'local' | 'unknown' },
+  ): UsageAttemptRecord {
+    const modelForPricing = input.servedModel ?? input.requestedModel ?? null;
+    const rule = this.lookupPricingRule(input.providerId, modelForPricing, input.timestamp);
+    const incoming = buildAttemptRecord(input, rule, { billingModel: opts?.billingModel });
+
+    const existingRow = this.db.prepare(
+      'SELECT * FROM usage_attempts WHERE request_id = ? AND attempt_id = ?',
+    ).get(incoming.requestId, incoming.attemptId) as Record<string, unknown> | undefined;
+
+    const finalRecord = existingRow
+      ? mergeAttemptRecords(rowToAttempt(existingRow), incoming)
+      : incoming;
+
+    this.db.prepare(
+      `INSERT INTO usage_attempts (
+        id, request_id, attempt_id, turn_id, session_id, conversation_id, project_id, agent_id,
+        provider_id, connection_id, account_id, requested_model, served_model, timestamp,
+        input_tokens, output_tokens, cached_input_tokens, cache_write_tokens, reasoning_tokens, total_tokens,
+        tool_calls, duration_ms, ttft_ms, tokens_per_second, status, retry_count,
+        actual_reported_cost_nusd, estimated_api_cost_nusd, cost_kind, currency, pricing_version,
+        usage_source, verification_level, is_final, created_at, updated_at
+      ) VALUES (
+        ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?
+      )
+      ON CONFLICT(request_id, attempt_id) DO UPDATE SET
+        served_model = excluded.served_model,
+        input_tokens = excluded.input_tokens,
+        output_tokens = excluded.output_tokens,
+        cached_input_tokens = excluded.cached_input_tokens,
+        cache_write_tokens = excluded.cache_write_tokens,
+        reasoning_tokens = excluded.reasoning_tokens,
+        total_tokens = excluded.total_tokens,
+        tool_calls = excluded.tool_calls,
+        duration_ms = excluded.duration_ms,
+        ttft_ms = excluded.ttft_ms,
+        tokens_per_second = excluded.tokens_per_second,
+        status = excluded.status,
+        retry_count = excluded.retry_count,
+        actual_reported_cost_nusd = excluded.actual_reported_cost_nusd,
+        estimated_api_cost_nusd = excluded.estimated_api_cost_nusd,
+        cost_kind = excluded.cost_kind,
+        pricing_version = excluded.pricing_version,
+        usage_source = excluded.usage_source,
+        verification_level = excluded.verification_level,
+        is_final = excluded.is_final,
+        updated_at = excluded.updated_at`,
+    ).run(
+      finalRecord.id,
+      finalRecord.requestId,
+      finalRecord.attemptId,
+      finalRecord.turnId,
+      finalRecord.sessionId,
+      finalRecord.conversationId,
+      finalRecord.projectId,
+      finalRecord.agentId,
+      finalRecord.providerId,
+      finalRecord.connectionId,
+      finalRecord.accountId,
+      finalRecord.requestedModel,
+      finalRecord.servedModel,
+      finalRecord.timestamp,
+      finalRecord.inputTokens,
+      finalRecord.outputTokens,
+      finalRecord.cachedInputTokens,
+      finalRecord.cacheWriteTokens,
+      finalRecord.reasoningTokens,
+      finalRecord.totalTokens,
+      finalRecord.toolCalls,
+      finalRecord.durationMs,
+      finalRecord.ttftMs,
+      finalRecord.tokensPerSecond,
+      finalRecord.status,
+      finalRecord.retryCount,
+      finalRecord.actualReportedCostNusd,
+      finalRecord.estimatedApiCostNusd,
+      finalRecord.costKind,
+      finalRecord.currency,
+      finalRecord.pricingVersion,
+      finalRecord.usageSource,
+      finalRecord.verificationLevel,
+      finalRecord.isFinal ? 1 : 0,
+      finalRecord.createdAt,
+      finalRecord.updatedAt,
+    );
+    return finalRecord;
+  }
+
+  /**
+   * Captures official rate-limit headers from live HTTP responses without any probing call.
+   */
+  recordRateLimitHeaders(connectionId: string, providerId: string, headers: Headers): void {
+    const parseIntOrNull = (v: string | null): number | null => {
+      if (!v) return null;
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : null;
+    };
+    const remReq = parseIntOrNull(headers.get('x-ratelimit-remaining-requests') ?? headers.get('anthropic-ratelimit-requests-remaining'));
+    const limReq = parseIntOrNull(headers.get('x-ratelimit-limit-requests') ?? headers.get('anthropic-ratelimit-requests-limit'));
+    const resetReq = headers.get('x-ratelimit-reset-requests') ?? headers.get('anthropic-ratelimit-requests-reset');
+    const remTok = parseIntOrNull(headers.get('x-ratelimit-remaining-tokens') ?? headers.get('anthropic-ratelimit-tokens-remaining'));
+    const limTok = parseIntOrNull(headers.get('x-ratelimit-limit-tokens') ?? headers.get('anthropic-ratelimit-tokens-limit'));
+    const resetTok = headers.get('x-ratelimit-reset-tokens') ?? headers.get('anthropic-ratelimit-tokens-reset');
+
+    const windows: QuotaWindow[] = [];
+    if (remReq !== null || limReq !== null) {
+      windows.push({
+        kind: 'rolling',
+        label: 'Request limit',
+        used: limReq !== null && remReq !== null ? Math.max(0, limReq - remReq) : null,
+        limit: limReq,
+        remaining: remReq,
+        unit: 'requests',
+        resetAt: resetReq || null,
+        source: 'provider_reported',
+      });
+    }
+    if (remTok !== null || limTok !== null) {
+      windows.push({
+        kind: 'rolling',
+        label: 'Token limit',
+        used: limTok !== null && remTok !== null ? Math.max(0, limTok - remTok) : null,
+        limit: limTok,
+        remaining: remTok,
+        unit: 'tokens',
+        resetAt: resetTok || null,
+        source: 'provider_reported',
+      });
+    }
+    if (windows.length === 0) return;
+
+    const now = new Date().toISOString();
+    this.db.prepare(
+      `INSERT INTO account_quota_snapshots (connection_id, provider_id, snapshot_json, last_synced_at, last_error, updated_at)
+       VALUES (?, ?, ?, ?, NULL, ?)
+       ON CONFLICT(connection_id) DO UPDATE SET
+         snapshot_json = excluded.snapshot_json,
+         last_synced_at = excluded.last_synced_at,
+         last_error = NULL,
+         updated_at = excluded.updated_at`,
+    ).run(connectionId, providerId, JSON.stringify({ windows }), now, now);
+  }
+
+  listUsageAttempts(filter: AnalyticsFilter, limit = 200): UsageAttemptRecord[] {
+    const { fromIso, toIso } = resolveDateBounds(filter);
+    const { sql, params } = buildWhereClause(filter, fromIso, toIso);
+    const rows = this.db.prepare(
+      `SELECT * FROM usage_attempts WHERE ${sql} ORDER BY timestamp DESC LIMIT ?`,
+    ).all(...params, Math.max(1, Math.min(1000, limit))) as Array<Record<string, unknown>>;
+    return rows.map(rowToAttempt);
+  }
+
+  getUsageAnalytics(filter: AnalyticsFilter): UsageAnalyticsSummary {
+    const { fromIso, toIso } = resolveDateBounds(filter);
+    const { sql, params } = buildWhereClause(filter, fromIso, toIso);
+    const rows = this.db.prepare(
+      `SELECT * FROM usage_attempts WHERE ${sql} ORDER BY timestamp ASC`,
+    ).all(...params) as Array<Record<string, unknown>>;
+    const records = recordsFromRows(rows);
+
+    const agentNames = new Map<string, string>();
+    for (const r of this.db.prepare('SELECT id, name FROM agents').all() as Array<{ id: string; name: string }>) {
+      agentNames.set(r.id, r.name);
+    }
+    const projectNames = new Map<string, string>();
+    for (const r of this.db.prepare('SELECT id, name FROM projects').all() as Array<{ id: string; name: string }>) {
+      projectNames.set(r.id, r.name);
+    }
+
+    const coverage: DataCoverageSummary = {
+      totalRequests: records.length,
+      withTokens: records.filter((r) => r.totalTokens !== null).length,
+      withoutTokens: records.filter((r) => r.totalTokens === null).length,
+      withActualCost: records.filter((r) => r.actualReportedCostNusd !== null).length,
+      withEstimatedCost: records.filter((r) => r.estimatedApiCostNusd !== null).length,
+      unpricedRequests: records.filter((r) => r.actualReportedCostNusd === null && r.estimatedApiCostNusd === null).length,
+      providerReportedCount: records.filter((r) => r.usageSource === 'provider_reported').length,
+      locallyMeasuredCount: records.filter((r) => r.usageSource === 'locally_measured').length,
+      estimatedCount: records.filter((r) => r.usageSource === 'estimated').length,
+      unavailableCount: records.filter((r) => r.usageSource === 'unavailable').length,
+    };
+
+    const timelineMap = new Map<string, TimelineBucket>();
+    for (const r of records) {
+      const day = r.timestamp.slice(0, 10);
+      const b = timelineMap.get(day) ?? {
+        date: day,
+        requests: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedInputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 0,
+        actualCostNusd: '0',
+        estimatedCostNusd: '0',
+        failedRequests: 0,
+      };
+      b.requests++;
+      if (r.status === 'failed' || r.status === 'rate_limited' || r.status === 'timeout') b.failedRequests++;
+      b.inputTokens += r.inputTokens ?? 0;
+      b.outputTokens += r.outputTokens ?? 0;
+      b.cachedInputTokens += r.cachedInputTokens ?? 0;
+      b.reasoningTokens += r.reasoningTokens ?? 0;
+      b.totalTokens += r.totalTokens ?? 0;
+      if (r.actualReportedCostNusd) b.actualCostNusd = addNusd(b.actualCostNusd, r.actualReportedCostNusd);
+      if (r.estimatedApiCostNusd) b.estimatedCostNusd = addNusd(b.estimatedCostNusd, r.estimatedApiCostNusd);
+      timelineMap.set(day, b);
+    }
+
+    const groupBy = (
+      keyFn: (r: UsageAttemptRecord) => string,
+      labelFn: (key: string, sample: UsageAttemptRecord) => { label: string; sublabel?: string },
+    ): BreakdownRow[] => {
+      const m = new Map<string, UsageAttemptRecord[]>();
+      for (const r of records) {
+        const k = keyFn(r);
+        const list = m.get(k) ?? [];
+        list.push(r);
+        m.set(k, list);
+      }
+      const out: BreakdownRow[] = [];
+      for (const [k, list] of m) {
+        const info = labelFn(k, list[0]!);
+        out.push({
+          key: k,
+          label: info.label,
+          sublabel: info.sublabel,
+          requests: list.length,
+          sessions: new Set(list.map((r) => r.sessionId).filter(Boolean)).size,
+          successfulRequests: list.filter((r) => r.status === 'completed').length,
+          failedRequests: list.filter((r) => r.status === 'failed' || r.status === 'rate_limited' || r.status === 'timeout').length,
+          inputTokens: sumNullable(list.map((r) => r.inputTokens)),
+          outputTokens: sumNullable(list.map((r) => r.outputTokens)),
+          cachedInputTokens: sumNullable(list.map((r) => r.cachedInputTokens)),
+          reasoningTokens: sumNullable(list.map((r) => r.reasoningTokens)),
+          totalTokens: sumNullable(list.map((r) => r.totalTokens)),
+          actualCostNusd: sumNusdNullable(list.map((r) => r.actualReportedCostNusd)),
+          estimatedCostNusd: sumNusdNullable(list.map((r) => r.estimatedApiCostNusd)),
+          avgDurationMs: avgNullable(list.map((r) => r.durationMs)),
+          avgTtftMs: avgNullable(list.map((r) => r.ttftMs)),
+          avgTokensPerSecond: avgNullable(list.map((r) => r.tokensPerSecond)),
+          unpricedRequests: list.filter((r) => r.actualReportedCostNusd === null && r.estimatedApiCostNusd === null).length,
+        });
+      }
+      out.sort((a, b) => (b.totalTokens ?? 0) - (a.totalTokens ?? 0) || b.requests - a.requests);
+      return out;
+    };
+
+    return {
+      filter,
+      fromIso,
+      toIso,
+      totalRequests: records.length,
+      totalSessions: new Set(records.map((r) => r.sessionId).filter(Boolean)).size,
+      successfulRequests: records.filter((r) => r.status === 'completed').length,
+      failedRequests: records.filter((r) => r.status === 'failed' || r.status === 'rate_limited' || r.status === 'timeout').length,
+      cancelledRequests: records.filter((r) => r.status === 'cancelled').length,
+      totalInputTokens: sumNullable(records.map((r) => r.inputTokens)),
+      totalOutputTokens: sumNullable(records.map((r) => r.outputTokens)),
+      totalCachedInputTokens: sumNullable(records.map((r) => r.cachedInputTokens)),
+      totalCacheWriteTokens: sumNullable(records.map((r) => r.cacheWriteTokens)),
+      totalReasoningTokens: sumNullable(records.map((r) => r.reasoningTokens)),
+      totalTokens: sumNullable(records.map((r) => r.totalTokens)),
+      actualReportedCostNusd: sumNusdNullable(records.map((r) => r.actualReportedCostNusd)),
+      estimatedApiCostNusd: sumNusdNullable(records.map((r) => r.estimatedApiCostNusd)),
+      avgDurationMs: avgNullable(records.map((r) => r.durationMs)),
+      avgTtftMs: avgNullable(records.map((r) => r.ttftMs)),
+      avgTokensPerSecond: avgNullable(records.map((r) => r.tokensPerSecond)),
+      coverage,
+      timeline: Array.from(timelineMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
+      byProvider: groupBy((r) => r.providerId, (k) => ({ label: k })),
+      byModel: groupBy((r) => `${r.providerId}:${r.servedModel ?? r.requestedModel ?? 'unknown'}`, (_, s) => ({
+        label: s.servedModel ?? s.requestedModel ?? 'Unknown',
+        sublabel: s.providerId,
+      })),
+      byAgent: groupBy((r) => r.agentId ?? 'unassigned', (k) => ({
+        label: k === 'unassigned' ? 'Unassigned' : (agentNames.get(k) ?? k.slice(0, 8)),
+      })),
+      byProject: groupBy((r) => r.projectId ?? 'unassigned', (k) => ({
+        label: k === 'unassigned' ? 'Unassigned' : (projectNames.get(k) ?? k.slice(0, 8)),
+      })),
+      bySession: groupBy((r) => r.sessionId ?? r.conversationId ?? 'unknown', (k, s) => ({
+        label: k === 'unknown' ? 'Unknown' : k.slice(0, 12),
+        sublabel: s.providerId,
+      })),
+    };
+  }
+
+  exportUsage(filter: AnalyticsFilter, format: 'csv' | 'json'): string {
+    const { fromIso, toIso } = resolveDateBounds(filter);
+    const { sql, params } = buildWhereClause(filter, fromIso, toIso);
+    const pageSize = 500;
+    const headers = [
+      'timestamp', 'providerId', 'connectionId', 'requestedModel', 'servedModel',
+      'agentId', 'projectId', 'sessionId', 'turnId', 'requestId', 'attemptId',
+      'status', 'inputTokens', 'outputTokens', 'cachedInputTokens', 'reasoningTokens',
+      'totalTokens', 'toolCalls', 'durationMs', 'ttftMs', 'tokensPerSecond',
+      'actualReportedCostNusd', 'estimatedApiCostNusd', 'costKind', 'pricingVersion',
+      'usageSource', 'verificationLevel',
+    ];
+    if (format === 'json') {
+      const all: UsageAttemptRecord[] = [];
+      let offset = 0;
+      while (true) {
+        const rows = this.db.prepare(
+          `SELECT * FROM usage_attempts WHERE ${sql} ORDER BY timestamp DESC LIMIT ? OFFSET ?`,
+        ).all(...params, pageSize, offset) as Array<Record<string, unknown>>;
+        if (rows.length === 0) break;
+        for (const r of rows) all.push(rowToAttempt(r));
+        if (rows.length < pageSize) break;
+        offset += pageSize;
+      }
+      return JSON.stringify({ exportedAt: new Date().toISOString(), filter, count: all.length, records: all }, null, 2);
+    }
+    const lines = [headers.join(',')];
+    let offset = 0;
+    while (true) {
+      const rows = this.db.prepare(
+        `SELECT * FROM usage_attempts WHERE ${sql} ORDER BY timestamp DESC LIMIT ? OFFSET ?`,
+      ).all(...params, pageSize, offset) as Array<Record<string, unknown>>;
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        const r = rowToAttempt(row);
+        lines.push(headers.map((h) => csvEscape((r as unknown as Record<string, unknown>)[h])).join(','));
+      }
+      if (rows.length < pageSize) break;
+      offset += pageSize;
+    }
+    return lines.join('\n') + '\n';
+  }
+
+  async refreshAccountQuota(opts: {
+    connectionId: string;
+    providerId: string;
+    apiKey: string | null;
+    baseUrl?: string | null;
+    binaryPath?: string | null;
+    cliKind?: string | null;
+    extraEnv?: Record<string, string>;
+    expectedAccountId?: string | null;
+    fetchFn?: typeof fetch;
+  }): Promise<LiveQuotaSyncResult> {
+    let expectedAccountId = opts.expectedAccountId ?? null;
+    if (!expectedAccountId) {
+      const prevRow = this.db.prepare(
+        'SELECT snapshot_json FROM account_quota_snapshots WHERE connection_id = ?',
+      ).get(opts.connectionId) as { snapshot_json?: string } | undefined;
+      if (prevRow?.snapshot_json) {
+        try {
+          const prev = JSON.parse(prevRow.snapshot_json) as { accountId?: string | null };
+          if (typeof prev.accountId === 'string' && prev.accountId) expectedAccountId = prev.accountId;
+        } catch { /* ignore */ }
+      }
+    }
+    const res = await fetchOfficialAccountQuota({ ...opts, expectedAccountId });
+    const now = new Date().toISOString();
+    if (res.error) {
+      // Preserve last valid snapshot on transient failure; record last_error so UI shows Stale.
+      this.db.prepare(
+        `INSERT INTO account_quota_snapshots (connection_id, provider_id, snapshot_json, last_synced_at, last_error, updated_at)
+         VALUES (?, ?, '{}', NULL, ?, ?)
+         ON CONFLICT(connection_id) DO UPDATE SET
+           last_error = excluded.last_error,
+           updated_at = excluded.updated_at`,
+      ).run(opts.connectionId, opts.providerId, res.error, now);
+      return res;
+    }
+    this.db.prepare(
+      `INSERT INTO account_quota_snapshots (connection_id, provider_id, snapshot_json, last_synced_at, last_error, updated_at)
+       VALUES (?, ?, ?, ?, NULL, ?)
+       ON CONFLICT(connection_id) DO UPDATE SET
+         snapshot_json = excluded.snapshot_json,
+         last_synced_at = excluded.last_synced_at,
+         last_error = NULL,
+         updated_at = excluded.updated_at`,
+    ).run(
+      opts.connectionId,
+      opts.providerId,
+      JSON.stringify({
+        accountId: res.accountId ?? null,
+        balanceNusd: res.balanceNusd,
+        remainingCredits: res.remainingCredits,
+        currency: res.currency,
+        subscriptionPlan: res.subscriptionPlan,
+        windows: res.windows,
+        lifetimeTokens: res.lifetimeTokens ?? null,
+        peakDailyTokens: res.peakDailyTokens ?? null,
+        currentStreakDays: res.currentStreakDays ?? null,
+        longestStreakDays: res.longestStreakDays ?? null,
+        dashboardUrl: res.dashboardUrl ?? null,
+        syncMethod: res.syncMethod ?? (res.supported ? 'api' : 'unavailable'),
+      }),
+      now,
+      now,
+    );
+    return res;
+  }
+
+  importExternalBenchmarkResults(results: ExternalBenchmarkResult[]): { imported: number } {
+    const stmt = this.db.prepare(
+      `INSERT INTO benchmark_results_external (
+        id, source_id, benchmark_name, benchmark_version, provider_id, model_version,
+        score, score_unit, evaluation_date, evaluation_config, source_url, last_updated, verification_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        score = excluded.score,
+        evaluation_date = excluded.evaluation_date,
+        evaluation_config = excluded.evaluation_config,
+        last_updated = excluded.last_updated,
+        verification_status = excluded.verification_status`,
+    );
+    let count = 0;
+    for (const r of results) {
+      stmt.run(
+        r.id, r.sourceId, r.benchmarkName, r.benchmarkVersion ?? null, r.providerId ?? null,
+        r.modelVersion, r.score, r.scoreUnit ?? '%', r.evaluationDate ?? null,
+        r.evaluationConfig ?? null, r.sourceUrl, r.lastUpdated, r.verificationStatus,
+      );
+      count++;
+    }
+    return { imported: count };
+  }
+
+  deleteExternalBenchmarkResult(id: string): boolean {
+    const info = this.db.prepare('DELETE FROM benchmark_results_external WHERE id = ?').run(id);
+    return Number(info.changes ?? 0) > 0;
+  }
+
+  deleteUsageData(opts?: { beforeIso?: string }): { deleted: number } {
+    if (opts?.beforeIso) {
+      const info = this.db.prepare('DELETE FROM usage_attempts WHERE timestamp < ?').run(opts.beforeIso);
+      return { deleted: Number(info.changes ?? 0) };
+    }
+    const info = this.db.prepare('DELETE FROM usage_attempts').run();
+    return { deleted: Number(info.changes ?? 0) };
+  }
+
+  getAccountsAndLimits(connections: ProviderConnectionPublic[]): AccountQuotaSnapshot[] {
+    const now = Date.now();
+    return connections.map((conn) => {
+      const cap = getProviderUsageCapability(conn.providerId, conn.method);
+      const snapRow = this.db.prepare(
+        'SELECT snapshot_json, last_synced_at, last_error FROM account_quota_snapshots WHERE connection_id = ?',
+      ).get(conn.id) as { snapshot_json?: string; last_synced_at?: string | null; last_error?: string | null } | undefined;
+      let parsed: Partial<AccountQuotaSnapshot> = {};
+      if (snapRow?.snapshot_json) {
+        try { parsed = JSON.parse(snapRow.snapshot_json) as Partial<AccountQuotaSnapshot>; } catch { /* ignore */ }
+      }
+      const usageRows = this.db.prepare(
+        `SELECT COUNT(*) AS cnt, SUM(total_tokens) AS toks,
+                GROUP_CONCAT(estimated_api_cost_nusd) AS est_costs
+         FROM usage_attempts WHERE connection_id = ?`,
+      ).get(conn.id) as { cnt?: number; toks?: number | null; est_costs?: string | null } | undefined;
+      let estCost: string | null = null;
+      if (usageRows?.est_costs) {
+        const parts = usageRows.est_costs.split(',').filter(Boolean);
+        if (parts.length > 0) estCost = sumNusdNullable(parts);
+      }
+      const lastSyncedAt = snapRow?.last_synced_at ?? null;
+      const lastError = snapRow?.last_error ?? null;
+      const stale = Boolean(lastError && lastSyncedAt) || (lastSyncedAt ? now - new Date(lastSyncedAt).getTime() > 30 * 60_000 : false);
+      const totalUsageNote =
+        cap.accountQuota === 'provider_reported' || cap.accountBalance === 'provider_reported' || parsed.syncMethod === 'app-server'
+          ? 'Synced via official provider interface. Kimia activity is shown in the Activity tab.'
+          : (conn.providerId === 'moonshot' && !conn.hasSecret
+            ? 'Kimi Code CLI runs /usage only in its fullscreen TUI; no non-interactive quota API.'
+            : conn.providerId === 'anthropic'
+              ? 'Claude Code requires folder trust before /usage; no non-interactive quota flag.'
+              : 'No official non-interactive quota API exposed by this provider.');
+      const defaultDashboardUrl =
+        conn.providerId === 'openai' ? 'https://chatgpt.com/codex/settings/usage'
+          : conn.providerId === 'gapcode' ? 'https://gapgpt.ir/platform-v2/tokens'
+            : conn.providerId === 'moonshot' ? 'https://platform.kimi.ai'
+              : conn.providerId === 'anthropic' ? 'https://claude.ai/settings/usage'
+                : conn.providerId === 'cursor' ? 'https://www.cursor.com/settings'
+                  : null;
+      return {
+        connectionId: conn.id,
+        providerId: conn.providerId,
+        accountLabel: conn.accountLabel || conn.label,
+        accountStatus: conn.status,
+        subscriptionPlan: parsed.subscriptionPlan ?? null,
+        balanceNusd: parsed.balanceNusd ?? null,
+        remainingCredits: parsed.remainingCredits ?? null,
+        currency: parsed.currency ?? 'USD',
+        billingPeriodStart: parsed.billingPeriodStart ?? null,
+        billingPeriodEnd: parsed.billingPeriodEnd ?? null,
+        subscriptionExpiresAt: parsed.subscriptionExpiresAt ?? null,
+        windows: Array.isArray(parsed.windows) ? parsed.windows : [],
+        availableModelsCount: conn.models.length,
+        kimiaRecordedRequests: Number(usageRows?.cnt ?? 0),
+        kimiaRecordedTokens: usageRows?.toks === null || usageRows?.toks === undefined ? null : Number(usageRows.toks),
+        kimiaEstimatedCostNusd: estCost,
+        providerTotalUsageNote: totalUsageNote,
+        quotaSupport: cap.accountQuota,
+        stale,
+        lastSyncedAt,
+        lastError,
+        accountId: parsed.accountId ?? null,
+        lifetimeTokens: typeof parsed.lifetimeTokens === 'number' ? parsed.lifetimeTokens : null,
+        peakDailyTokens: typeof parsed.peakDailyTokens === 'number' ? parsed.peakDailyTokens : null,
+        currentStreakDays: typeof parsed.currentStreakDays === 'number' ? parsed.currentStreakDays : null,
+        longestStreakDays: typeof parsed.longestStreakDays === 'number' ? parsed.longestStreakDays : null,
+        dashboardUrl: parsed.dashboardUrl ?? defaultDashboardUrl,
+        syncMethod: parsed.syncMethod ?? null,
+      };
+    });
+  }
+
+  listBudgets(): BudgetRule[] {
+    const rows = this.db.prepare('SELECT * FROM insights_budgets ORDER BY created_at DESC').all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      scopeType: String(r.scope_type) as BudgetRule['scopeType'],
+      scopeId: r.scope_id ? String(r.scope_id) : null,
+      period: String(r.period) as BudgetRule['period'],
+      limitNusd: String(r.limit_nusd),
+      warningThresholdPct: Number(r.warning_threshold_pct ?? 80),
+      hardLimit: Number(r.hard_limit ?? 0) === 1,
+      enabled: Number(r.enabled ?? 1) === 1,
+      currency: String(r.currency || 'USD'),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    }));
+  }
+
+  upsertBudget(input: Omit<BudgetRule, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }): BudgetRule {
+    const now = new Date().toISOString();
+    const id = input.id || `bgt_${crypto.randomUUID().slice(0, 12)}`;
+    const existing = this.db.prepare('SELECT created_at FROM insights_budgets WHERE id = ?').get(id) as { created_at?: string } | undefined;
+    const createdAt = existing?.created_at ?? now;
+    this.db.prepare(
+      `INSERT INTO insights_budgets (id, name, scope_type, scope_id, period, limit_nusd, warning_threshold_pct, hard_limit, enabled, currency, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name, scope_type = excluded.scope_type, scope_id = excluded.scope_id,
+         period = excluded.period, limit_nusd = excluded.limit_nusd, warning_threshold_pct = excluded.warning_threshold_pct,
+         hard_limit = excluded.hard_limit, enabled = excluded.enabled, currency = excluded.currency, updated_at = excluded.updated_at`,
+    ).run(id, input.name, input.scopeType, input.scopeId ?? null, input.period, input.limitNusd, input.warningThresholdPct, input.hardLimit ? 1 : 0, input.enabled ? 1 : 0, input.currency, createdAt, now);
+    return { ...input, id, scopeId: input.scopeId ?? null, createdAt, updatedAt: now };
+  }
+
+  deleteBudget(id: string): boolean {
+    const info = this.db.prepare('DELETE FROM insights_budgets WHERE id = ?').run(id);
+    return Number(info.changes ?? 0) > 0;
+  }
+
+  evaluateBudgets(): BudgetEvaluation[] {
+    const rules = this.listBudgets().filter((r) => r.enabled);
+    return rules.map((rule) => {
+      const preset = rule.period === 'daily' ? 'today' : rule.period === 'weekly' ? 'this_week' : 'this_month';
+      const filter: AnalyticsFilter = {
+        preset,
+        agentId: rule.scopeType === 'agent' && rule.scopeId ? rule.scopeId : undefined,
+        projectId: rule.scopeType === 'project' && rule.scopeId ? rule.scopeId : undefined,
+      };
+      const { fromIso, toIso } = resolveDateBounds(filter);
+      const { sql, params } = buildWhereClause(filter, fromIso, toIso);
+      const rows = this.db.prepare(
+        `SELECT actual_reported_cost_nusd, estimated_api_cost_nusd, cost_kind
+         FROM usage_attempts WHERE ${sql}`,
+      ).all(...params) as Array<{ actual_reported_cost_nusd: string | null; estimated_api_cost_nusd: string | null; cost_kind: string }>;
+
+      // Effective per-request spend: actual_reported takes strict precedence over estimated_api.
+      // NEVER add both values from the same request (prevents double counting).
+      // Subscription and local_unpriced rows are excluded from billable API budget spend.
+      let actualAcc = 0n;
+      let estimatedOnlyAcc = 0n;
+      let effectiveAcc = 0n;
+      let unpricedRequests = 0;
+
+      for (const r of rows) {
+        if (r.cost_kind === 'subscription_included' || r.cost_kind === 'local_unpriced') continue;
+        if (r.actual_reported_cost_nusd !== null && r.actual_reported_cost_nusd !== '') {
+          try {
+            const v = BigInt(r.actual_reported_cost_nusd);
+            actualAcc += v;
+            effectiveAcc += v;
+          } catch {
+            unpricedRequests++;
+          }
+        } else if (r.estimated_api_cost_nusd !== null && r.estimated_api_cost_nusd !== '') {
+          try {
+            const v = BigInt(r.estimated_api_cost_nusd);
+            estimatedOnlyAcc += v;
+            effectiveAcc += v;
+          } catch {
+            unpricedRequests++;
+          }
+        } else {
+          unpricedRequests++;
+        }
+      }
+
+      const spent = effectiveAcc.toString();
+      const actual = actualAcc.toString();
+      const est = estimatedOnlyAcc.toString();
+      const limitNum = nusdToUsdNumber(rule.limitNusd) ?? 0;
+      const spentNum = nusdToUsdNumber(spent) ?? 0;
+      const pct = limitNum > 0 ? Math.round((spentNum / limitNum) * 1000) / 10 : null;
+      let status: BudgetEvaluation['status'] = 'ok';
+      let note = rule.hardLimit ? 'Advisory pre-check active (actual spend depends on provider billing).' : 'Advisory budget warning only.';
+      if (pct !== null && pct >= 100) {
+        status = 'exceeded';
+      } else if (pct !== null && pct >= rule.warningThresholdPct) {
+        status = 'warning';
+      } else if (unpricedRequests > 0) {
+        // Never declare a budget definitively OK when some requests have unknown cost.
+        status = 'indeterminate';
+        note = `Incomplete cost data: ${unpricedRequests} request(s) lack pricing data, so budget compliance cannot be guaranteed.`;
+      }
+      return {
+        rule,
+        spentNusd: spent,
+        actualSpentNusd: actual,
+        estimatedSpentNusd: est,
+        unpricedRequests,
+        percentUsed: pct,
+        status,
+        note,
+      };
+    });
+  }
+
+  getModelCatalog(connections: ProviderConnectionPublic[]): ModelCatalogEntry[] {
+    const map = new Map<string, ModelCatalogEntry>();
+    for (const conn of connections) {
+      for (const m of conn.models) {
+        const key = `${conn.providerId}:${m.id}`;
+        const existing = map.get(key);
+        if (existing) {
+          if (!existing.connectedConnectionIds.includes(conn.id)) existing.connectedConnectionIds.push(conn.id);
+          existing.isConnected = true;
+          continue;
+        }
+        const pricing = this.lookupPricingRule(conn.providerId, m.id);
+        const perf = this.db.prepare(
+          `SELECT AVG(duration_ms) AS dur, AVG(tokens_per_second) AS tps
+           FROM usage_attempts WHERE provider_id = ? AND (served_model = ? OR requested_model = ?)`,
+        ).get(conn.providerId, m.id, m.id) as { dur?: number | null; tps?: number | null } | undefined;
+        const extCount = this.db.prepare(
+          'SELECT COUNT(*) AS c FROM benchmark_results_external WHERE model_version = ?',
+        ).get(m.id) as { c?: number } | undefined;
+        const labCount = this.db.prepare(
+          'SELECT COUNT(*) AS c FROM benchmark_case_results WHERE provider_id = ? AND model_id = ?',
+        ).get(conn.providerId, m.id) as { c?: number } | undefined;
+
+        map.set(key, {
+          id: key,
+          providerId: conn.providerId,
+          modelId: m.id,
+          displayName: m.label || m.id,
+          exactVersion: null,
+          aliases: [],
+          releaseDate: null,
+          contextWindow: m.contextLength ?? null,
+          maxOutputTokens: null,
+          reasoningSupport: null,
+          toolCalling: typeof m.supportsTools === 'boolean' ? m.supportsTools : null,
+          structuredOutput: null,
+          vision: null,
+          audio: null,
+          multilingualSupport: null,
+          streaming: conn.capabilities.streaming,
+          pricing,
+          avgLatencyMs: perf?.dur === null || perf?.dur === undefined ? null : Math.round(Number(perf.dur)),
+          avgTokensPerSecond: perf?.tps === null || perf?.tps === undefined ? null : Number(Number(perf.tps).toFixed(2)),
+          connectedConnectionIds: [conn.id],
+          isConnected: conn.status === 'connected' || conn.status === 'ready',
+          isFree: typeof m.free === 'boolean' ? m.free : (pricing?.isFreeTier ?? null),
+          externalBenchmarksCount: Number(extCount?.c ?? 0),
+          kimiaBenchmarksCount: Number(labCount?.c ?? 0),
+          source: 'Connected account discovery',
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.providerId.localeCompare(b.providerId) || a.modelId.localeCompare(b.modelId));
+  }
+
+  listExternalBenchmarkResults(): ExternalBenchmarkResult[] {
+    const rows = this.db.prepare('SELECT * FROM benchmark_results_external ORDER BY benchmark_name, score DESC').all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      sourceId: String(r.source_id),
+      benchmarkName: String(r.benchmark_name),
+      benchmarkVersion: r.benchmark_version ? String(r.benchmark_version) : null,
+      providerId: r.provider_id ? String(r.provider_id) : null,
+      modelVersion: String(r.model_version),
+      score: Number(r.score),
+      scoreUnit: String(r.score_unit || '%'),
+      evaluationDate: r.evaluation_date ? String(r.evaluation_date) : null,
+      evaluationConfig: r.evaluation_config ? String(r.evaluation_config) : null,
+      sourceUrl: String(r.source_url),
+      lastUpdated: String(r.last_updated),
+      verificationStatus: String(r.verification_status) as ExternalBenchmarkResult['verificationStatus'],
+    }));
+  }
+
+  estimateBenchmarkRun(config: BenchmarkRunConfig): BenchmarkCostEstimate {
+    return estimateBenchmarkRunCost(config, (p, m) => this.lookupPricingRule(p, m));
+  }
+
+  listBenchmarkRuns(): BenchmarkRunSummary[] {
+    const rows = this.db.prepare('SELECT * FROM benchmark_runs ORDER BY started_at DESC LIMIT 100').all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      suiteVersion: String(r.suite_version),
+      status: String(r.status) as BenchmarkRunSummary['status'],
+      configJson: String(r.config_json),
+      totalCases: Number(r.total_cases ?? 0),
+      completedCases: Number(r.completed_cases ?? 0),
+      passedCases: Number(r.passed_cases ?? 0),
+      failedCases: Number(r.failed_cases ?? 0),
+      blockedCases: Number(r.blocked_cases ?? 0),
+      totalTokens: r.total_tokens === null || r.total_tokens === undefined ? null : Number(r.total_tokens),
+      totalCostNusd: r.total_cost_nusd ? String(r.total_cost_nusd) : null,
+      environmentNote: String(r.environment_note || ''),
+      startedAt: String(r.started_at),
+      finishedAt: r.finished_at ? String(r.finished_at) : null,
+      error: r.error ? String(r.error) : null,
+    }));
+  }
+
+  cancelBenchmarkRun(runId: string): boolean {
+    const ac = this.activeBenchmarkAborts.get(runId);
+    if (ac) {
+      ac.abort();
+      this.activeBenchmarkAborts.delete(runId);
+    }
+    const info = this.db.prepare(
+      `UPDATE benchmark_runs SET status = 'cancelled', finished_at = ? WHERE id = ? AND status IN ('pending', 'running')`,
+    ).run(new Date().toISOString(), runId);
+    return Number(info.changes ?? 0) > 0;
+  }
+
+  getBenchmarkRunDetails(runId: string): { run: BenchmarkRunSummary | null; cases: Array<Record<string, unknown>> } {
+    const run = this.listBenchmarkRuns().find((r) => r.id === runId) ?? null;
+    const rows = this.db.prepare(
+      'SELECT * FROM benchmark_case_results WHERE run_id = ? ORDER BY created_at ASC',
+    ).all(runId) as Array<Record<string, unknown>>;
+    return { run, cases: rows };
+  }
+
+  reviewBenchmarkCase(caseResultId: string, review: { passed: boolean; score: number; note?: string }): boolean {
+    const row = this.db.prepare('SELECT run_id, status FROM benchmark_case_results WHERE id = ?').get(caseResultId) as { run_id?: string; status?: string } | undefined;
+    if (!row?.run_id) return false;
+    // NEVER allow flipping a blocked (unsafe code-execution) case to passed/failed via human review!
+    if (row.status === 'blocked') return false;
+    const clampedScore = Math.max(0, Math.min(100, review.score));
+    const status = review.passed ? 'passed' : 'failed';
+    const info = this.db.prepare(
+      `UPDATE benchmark_case_results SET status = ?, passed = ?, quality_score = ?, eval_note = ? WHERE id = ?`,
+    ).run(status, review.passed ? 1 : 0, clampedScore, review.note ?? 'Human rubric review', caseResultId);
+    if (Number(info.changes ?? 0) > 0) {
+      const counts = this.db.prepare(
+        `SELECT
+           SUM(CASE WHEN status = 'passed' THEN 1 ELSE 0 END) AS p,
+           SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS f,
+           SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END) AS b
+         FROM benchmark_case_results WHERE run_id = ?`,
+      ).get(row.run_id) as { p?: number; f?: number; b?: number };
+      this.db.prepare(
+        `UPDATE benchmark_runs SET passed_cases = ?, failed_cases = ?, blocked_cases = ? WHERE id = ?`,
+      ).run(Number(counts.p ?? 0), Number(counts.f ?? 0), Number(counts.b ?? 0), row.run_id);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Non-blocking launcher: creates the benchmark run record, starts execution in the background,
+   * and returns immediately with the runId so the UI can show live progress and Cancel right away.
+   */
+  startBenchmarkRunAsync(
+    config: BenchmarkRunConfig,
+    executeCaseFn: (
+      target: { connectionId: string; providerId: string; modelId: string },
+      prompt: string,
+      signal: AbortSignal,
+      maxOutputTokens?: number,
+    ) => Promise<{ text: string; usage: Record<string, unknown> | null; durationMs: number }>,
+  ): BenchmarkRunSummary {
+    if (!config.confirmedCost) {
+      throw new Error('Benchmark execution requires explicit cost confirmation (confirmedCost: true).');
+    }
+    const run = this.createBenchmarkRunRecord(config);
+    const ac = new AbortController();
+    this.activeBenchmarkAborts.set(run.id, ac);
+    this.db.prepare(`UPDATE benchmark_runs SET status = 'running' WHERE id = ?`).run(run.id);
+    void this.runBenchmarkLoop(run.id, config, ac, executeCaseFn);
+    return { ...run, status: 'running' };
+  }
+
+  async createAndRunBenchmark(
+    config: BenchmarkRunConfig,
+    executeCaseFn: (
+      target: { connectionId: string; providerId: string; modelId: string },
+      prompt: string,
+      signal: AbortSignal,
+      maxOutputTokens?: number,
+    ) => Promise<{ text: string; usage: Record<string, unknown> | null; durationMs: number }>,
+  ): Promise<BenchmarkRunSummary> {
+    if (!config.confirmedCost) {
+      throw new Error('Benchmark execution requires explicit cost confirmation (confirmedCost: true).');
+    }
+    const run = this.createBenchmarkRunRecord(config);
+    const ac = new AbortController();
+    this.activeBenchmarkAborts.set(run.id, ac);
+    this.db.prepare(`UPDATE benchmark_runs SET status = 'running' WHERE id = ?`).run(run.id);
+    return this.runBenchmarkLoop(run.id, config, ac, executeCaseFn);
+  }
+
+  private async runBenchmarkLoop(
+    runId: string,
+    config: BenchmarkRunConfig,
+    ac: AbortController,
+    executeCaseFn: (
+      target: { connectionId: string; providerId: string; modelId: string },
+      prompt: string,
+      signal: AbortSignal,
+      maxOutputTokens?: number,
+    ) => Promise<{ text: string; usage: Record<string, unknown> | null; durationMs: number }>,
+  ): Promise<BenchmarkRunSummary> {
+    const cases = KIMIA_BENCHMARK_CASES.filter((c) => config.categories.includes(c.category));
+    let completed = 0;
+    let passed = 0;
+    let failed = 0;
+    let blocked = 0;
+    let totalTokensAcc = 0;
+    let anyTokens = false;
+    let totalCostAcc = 0n;
+    let requestsSent = 0;
+    let terminalStatus: BenchmarkRunSummary['status'] = 'completed';
+    let runError: string | null = null;
+    const budgetLimit = config.maxBudgetNusd ? BigInt(config.maxBudgetNusd) : null;
+
+    try {
+      for (const target of config.targets) {
+        for (const benchCase of cases) {
+          for (let trial = 0; trial < config.trials; trial++) {
+            if (ac.signal.aborted) { terminalStatus = 'cancelled'; break; }
+            if (requestsSent >= config.maxRequests) { terminalStatus = 'budget_stopped'; runError = 'Reached maxRequests limit.'; break; }
+            if (anyTokens && totalTokensAcc + benchCase.estimatedInputTokens > config.maxTotalTokens) {
+              terminalStatus = 'budget_stopped';
+              runError = 'Next case would exceed maxTotalTokens limit.';
+              break;
+            }
+            if (budgetLimit !== null) {
+              // Pre-request budget guard: NEVER assume unknown pricing costs $0!
+              const rule = this.lookupPricingRule(target.providerId, target.modelId);
+              if (!rule || (!rule.isFreeTier && !rule.inputNusdPer1M && !rule.outputNusdPer1M)) {
+                terminalStatus = 'budget_stopped';
+                runError = `Cannot guarantee maxBudgetNusd: pricing is unavailable for ${target.providerId}:${target.modelId}. Remove budget cap or sync pricing first.`;
+                break;
+              }
+              let nextEst = 0n;
+              if (!rule.isFreeTier) {
+                const inCost = (BigInt(benchCase.estimatedInputTokens) * BigInt(rule.inputNusdPer1M ?? '0')) / 1_000_000n;
+                const outCost = (BigInt(benchCase.estimatedMaxOutputTokens) * BigInt(rule.outputNusdPer1M ?? '0')) / 1_000_000n;
+                nextEst = inCost + outCost;
+              }
+              if (totalCostAcc >= budgetLimit || totalCostAcc + nextEst > budgetLimit) {
+                terminalStatus = 'budget_stopped';
+                runError = 'Next case would exceed maxBudgetNusd limit.';
+                break;
+              }
+            }
+
+            if (benchCase.requiresCodeExecution) {
+              this.recordBenchmarkCaseOutcome({
+                runId,
+                benchCase,
+                providerId: target.providerId,
+                connectionId: target.connectionId,
+                modelId: target.modelId,
+                trialIndex: trial,
+                responseText: '',
+                inputTokens: null,
+                outputTokens: null,
+                reasoningTokens: null,
+                costNusd: null,
+                durationMs: 0,
+                ttftMs: null,
+                tokensPerSecond: null,
+              });
+              blocked++;
+              completed++;
+              continue;
+            }
+
+            requestsSent++;
+            const caseController = new AbortController();
+            const onParentAbort = () => caseController.abort();
+            ac.signal.addEventListener('abort', onParentAbort, { once: true });
+            const timer = setTimeout(() => caseController.abort(), config.timeoutMs);
+            try {
+              const res = await executeCaseFn(target, benchCase.prompt, caseController.signal, benchCase.estimatedMaxOutputTokens);
+              if (ac.signal.aborted) { terminalStatus = 'cancelled'; break; }
+              const u = res.usage ?? {};
+              const inTok = typeof u.prompt_tokens === 'number' ? u.prompt_tokens : typeof u.input_tokens === 'number' ? u.input_tokens : typeof u.prompt_eval_count === 'number' ? u.prompt_eval_count : null;
+              const outTok = typeof u.completion_tokens === 'number' ? u.completion_tokens : typeof u.output_tokens === 'number' ? u.output_tokens : typeof u.eval_count === 'number' ? u.eval_count : null;
+              const reasTok = typeof u.reasoning_output_tokens === 'number' ? u.reasoning_output_tokens : null;
+              const rec = this.recordAttempt({
+                requestId: `${runId}:${benchCase.id}:${target.connectionId}:${target.modelId}:${trial}`,
+                attemptId: '1',
+                turnId: runId,
+                providerId: target.providerId,
+                connectionId: target.connectionId,
+                requestedModel: target.modelId,
+                servedModel: target.modelId,
+                status: 'completed',
+                usageSource: inTok !== null || outTok !== null ? 'provider_reported' : 'unavailable',
+                inputTokens: inTok,
+                outputTokens: outTok,
+                reasoningTokens: reasTok,
+                durationMs: res.durationMs,
+                isFinal: true,
+              });
+              if (rec.totalTokens !== null) { totalTokensAcc += rec.totalTokens; anyTokens = true; }
+              const costStr = rec.actualReportedCostNusd ?? rec.estimatedApiCostNusd;
+              if (costStr) totalCostAcc += BigInt(costStr);
+              const tps = res.durationMs > 0 && outTok !== null && outTok > 0 ? Number(((outTok / res.durationMs) * 1000).toFixed(2)) : null;
+
+              const evalRes = evaluateBenchmarkResponse(benchCase, res.text);
+              this.recordBenchmarkCaseOutcome({
+                runId,
+                benchCase,
+                providerId: target.providerId,
+                connectionId: target.connectionId,
+                modelId: target.modelId,
+                trialIndex: trial,
+                responseText: res.text,
+                inputTokens: inTok,
+                outputTokens: outTok,
+                reasoningTokens: reasTok,
+                costNusd: costStr,
+                durationMs: res.durationMs,
+                ttftMs: null,
+                tokensPerSecond: tps,
+              });
+              completed++;
+              if (evalRes.passed === true) passed++;
+              else if (evalRes.passed === false) failed++;
+            } catch (err) {
+              completed++;
+              failed++;
+              if (ac.signal.aborted) { terminalStatus = 'cancelled'; break; }
+              this.recordBenchmarkCaseOutcome({
+                runId,
+                benchCase,
+                providerId: target.providerId,
+                connectionId: target.connectionId,
+                modelId: target.modelId,
+                trialIndex: trial,
+                responseText: '',
+                inputTokens: null,
+                outputTokens: null,
+                reasoningTokens: null,
+                costNusd: null,
+                durationMs: null,
+                ttftMs: null,
+                tokensPerSecond: null,
+              });
+              runError = (err as Error).message.slice(0, 300);
+            } finally {
+              clearTimeout(timer);
+              ac.signal.removeEventListener('abort', onParentAbort);
+              this.db.prepare(
+                `UPDATE benchmark_runs SET completed_cases = ?, passed_cases = ?, failed_cases = ?, blocked_cases = ?, total_tokens = ?, total_cost_nusd = ? WHERE id = ?`,
+              ).run(completed, passed, failed, blocked, anyTokens ? totalTokensAcc : null, totalCostAcc > 0n ? totalCostAcc.toString() : null, runId);
+            }
+          }
+          if (terminalStatus !== 'completed') break;
+        }
+        if (terminalStatus !== 'completed') break;
+      }
+    } finally {
+      this.activeBenchmarkAborts.delete(runId);
+      // NEVER overwrite a cancelled status back to completed!
+      const cur = this.db.prepare('SELECT status FROM benchmark_runs WHERE id = ?').get(runId) as { status?: string } | undefined;
+      if (cur?.status !== 'cancelled') {
+        const finalStatus = ac.signal.aborted ? 'cancelled' : terminalStatus;
+        this.db.prepare(
+          `UPDATE benchmark_runs SET status = ?, finished_at = ?, error = ? WHERE id = ?`,
+        ).run(finalStatus, new Date().toISOString(), runError, runId);
+      }
+    }
+    return this.listBenchmarkRuns().find((r) => r.id === runId)!;
+  }
+
+  recoverInterruptedBenchmarkRuns(): number {
+    const info = this.db.prepare(
+      `UPDATE benchmark_runs SET status = 'cancelled', finished_at = ?, error = 'Interrupted by application restart' WHERE status = 'running'`,
+    ).run(new Date().toISOString());
+    return Number(info.changes ?? 0);
+  }
+
+  createBenchmarkRunRecord(config: BenchmarkRunConfig): BenchmarkRunSummary {
+    const now = new Date().toISOString();
+    const id = `brun_${crypto.randomUUID().slice(0, 12)}`;
+    const cases = KIMIA_BENCHMARK_CASES.filter((c) => config.categories.includes(c.category));
+    const blockedCount = cases.filter((c) => c.requiresCodeExecution).length * config.targets.length * config.trials;
+    const totalCount = cases.length * config.targets.length * config.trials;
+    const name = config.name || `Benchmark Run (${config.targets.length} model(s), ${cases.length} case(s))`;
+    const envNote = 'Isolated temp workspace. Arbitrary code execution cases are blocked (macOS sandbox-exec deny-list is not a full VM/container sandbox).';
+    this.db.prepare(
+      `INSERT INTO benchmark_runs (id, name, suite_version, status, config_json, total_cases, completed_cases, passed_cases, failed_cases, blocked_cases, environment_note, started_at)
+       VALUES (?, ?, ?, 'pending', ?, ?, 0, 0, 0, ?, ?, ?)`,
+    ).run(id, name, KIMIA_BENCHMARK_SUITE_VERSION, JSON.stringify(config), totalCount, blockedCount, envNote, now);
+    return {
+      id, name, suiteVersion: KIMIA_BENCHMARK_SUITE_VERSION, status: 'pending',
+      configJson: JSON.stringify(config), totalCases: totalCount, completedCases: 0,
+      passedCases: 0, failedCases: 0, blockedCases: blockedCount, totalTokens: null,
+      totalCostNusd: null, environmentNote: envNote, startedAt: now, finishedAt: null, error: null,
+    };
+  }
+
+  recordBenchmarkCaseOutcome(opts: {
+    runId: string;
+    benchCase: BenchmarkCase;
+    providerId: string;
+    connectionId: string;
+    modelId: string;
+    trialIndex: number;
+    responseText: string;
+    inputTokens: number | null;
+    outputTokens: number | null;
+    reasoningTokens: number | null;
+    costNusd: string | null;
+    durationMs: number | null;
+    ttftMs: number | null;
+    tokensPerSecond: number | null;
+  }): void {
+    const evalRes = evaluateBenchmarkResponse(opts.benchCase, opts.responseText);
+    const status = opts.benchCase.requiresCodeExecution ? 'blocked' : (evalRes.passed === true ? 'passed' : evalRes.passed === false ? 'failed' : 'awaiting_review');
+    const storedResponse = opts.benchCase.requiresCodeExecution ? null : (opts.responseText || '').slice(0, 4000);
+    this.db.prepare(
+      `INSERT INTO benchmark_case_results (
+        id, run_id, case_id, category, provider_id, connection_id, model_id, trial_index,
+        status, passed, quality_score, input_tokens, output_tokens, reasoning_tokens,
+        cost_nusd, duration_ms, ttft_ms, tokens_per_second, failure_reason, eval_method, eval_note, response_text, rubric, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      `bcr_${crypto.randomUUID().slice(0, 12)}`,
+      opts.runId,
+      opts.benchCase.id,
+      opts.benchCase.category,
+      opts.providerId,
+      opts.connectionId,
+      opts.modelId,
+      opts.trialIndex,
+      status,
+      evalRes.passed === null ? null : (evalRes.passed ? 1 : 0),
+      evalRes.score,
+      opts.inputTokens,
+      opts.outputTokens,
+      opts.reasoningTokens,
+      opts.costNusd,
+      opts.durationMs,
+      opts.ttftMs,
+      opts.tokensPerSecond,
+      evalRes.passed === false ? evalRes.note : null,
+      opts.benchCase.evalMethod,
+      evalRes.note,
+      storedResponse,
+      opts.benchCase.rubric ?? null,
+      new Date().toISOString(),
+    );
+  }
+
+  getRecommendations(request: RecommendationRequest, connections: ProviderConnectionPublic[]): RecommendationResponse {
+    const TASK_CATEGORY_MAP: Record<RecommendationRequest['taskType'], string[]> = {
+      coding: ['software_implementation', 'debugging', 'code_review'],
+      complex_implementation: ['software_implementation', 'architecture', 'debugging'],
+      code_review: ['code_review', 'debugging'],
+      research: ['research', 'fact_checking', 'document_understanding'],
+      writing: ['professional_writing', 'creative_writing'],
+      translation: ['translation', 'persian_language'],
+      data_analysis: ['data_analysis', 'mathematics'],
+      reasoning: ['logical_reasoning', 'mathematics'],
+      everyday_chat: ['instruction_following', 'persian_language'],
+      creative_work: ['creative_writing'],
+      autonomous_agent_tasks: ['agentic_tool_use', 'structured_output', 'instruction_following'],
+    };
+    const EXTERNAL_SOURCE_MAP: Record<RecommendationRequest['taskType'], string[]> = {
+      coding: ['swe-bench-verified', 'livecodebench', 'terminal-bench'],
+      complex_implementation: ['swe-bench-verified', 'terminal-bench', 'livecodebench'],
+      code_review: ['swe-bench-verified', 'livecodebench'],
+      research: ['gpqa-diamond', 'gaia', 'mmlu-pro'],
+      writing: ['lmarena'],
+      translation: ['lmarena'],
+      data_analysis: ['aime', 'mmlu-pro', 'gpqa-diamond'],
+      reasoning: ['gpqa-diamond', 'mmlu-pro', 'aime'],
+      everyday_chat: ['lmarena'],
+      creative_work: ['lmarena'],
+      autonomous_agent_tasks: ['bfcl', 'terminal-bench', 'gaia'],
+    };
+    const matchingCats = TASK_CATEGORY_MAP[request.taskType] ?? [];
+    const matchingExtSources = EXTERNAL_SOURCE_MAP[request.taskType] ?? [];
+    const catPlaceholders = matchingCats.map(() => '?').join(',');
+    const extPlaceholders = matchingExtSources.map(() => '?').join(',');
+
+    const catalog = this.getModelCatalog(connections);
+    const points: ModelEvidencePoint[] = catalog.map((entry) => {
+      // Only average benchmarks from MATCHING task categories (never mix writing + math + coding!)
+      const labAgg = matchingCats.length > 0
+        ? (this.db.prepare(
+            `SELECT AVG(quality_score) AS q, AVG(passed) AS sr, AVG(tokens_per_second) AS tps
+             FROM benchmark_case_results
+             WHERE provider_id = ? AND model_id = ? AND category IN (${catPlaceholders}) AND quality_score IS NOT NULL`,
+          ).get(entry.providerId, entry.modelId, ...matchingCats) as { q?: number | null; sr?: number | null; tps?: number | null } | undefined)
+        : undefined;
+
+      const usageAgg = this.db.prepare(
+        `SELECT AVG(tokens_per_second) AS tps
+         FROM usage_attempts WHERE provider_id = ? AND (served_model = ? OR requested_model = ?)`,
+      ).get(entry.providerId, entry.modelId, entry.modelId) as { tps?: number | null } | undefined;
+
+      const sources: string[] = [];
+      let qualityScore = labAgg?.q !== null && labAgg?.q !== undefined ? Number(labAgg.q) : null;
+      if (qualityScore !== null) {
+        sources.push(`Kimia Benchmark Lab (${request.taskType.replace(/_/g, ' ')})`);
+      } else if (matchingExtSources.length > 0) {
+        // Use only verified external benchmarks relevant to this task type & comparable '%' scale
+        const extAgg = this.db.prepare(
+          `SELECT AVG(score) AS q, GROUP_CONCAT(DISTINCT source_id) AS srcs
+           FROM benchmark_results_external
+           WHERE model_version = ? AND score_unit = '%' AND source_id IN (${extPlaceholders})
+             AND verification_status IN ('independent_verified', 'community_leaderboard')`,
+        ).get(entry.modelId, ...matchingExtSources) as { q?: number | null; srcs?: string | null } | undefined;
+        if (extAgg?.q !== null && extAgg?.q !== undefined) {
+          qualityScore = Number(extAgg.q);
+          sources.push(`External: ${extAgg.srcs || 'verified benchmark'}`);
+        }
+      }
+
+      // NEVER treat technical HTTP 200 completion rate as task-solving success rate!
+      const successRate: number | null = labAgg?.sr !== null && labAgg?.sr !== undefined ? Number(labAgg.sr) : null;
+      const avgTps = usageAgg?.tps !== null && usageAgg?.tps !== undefined
+        ? Number(usageAgg.tps)
+        : (labAgg?.tps !== null && labAgg?.tps !== undefined ? Number(labAgg.tps) : null);
+      if (avgTps !== null) sources.push('Measured throughput');
+      let costPer1MNusd: string | null = null;
+      if (entry.pricing) {
+        if (entry.pricing.isFreeTier) costPer1MNusd = '0';
+        else if (entry.pricing.inputNusdPer1M || entry.pricing.outputNusdPer1M) {
+          costPer1MNusd = (((BigInt(entry.pricing.inputNusdPer1M ?? '0') * 7n) + (BigInt(entry.pricing.outputNusdPer1M ?? '0') * 3n)) / 10n).toString();
+          sources.push(entry.pricing.source);
+        }
+      }
+      return { entry, qualityScore, successRate, avgTps, costPer1MNusd, evidenceSources: sources };
+    });
+    return recommendModels(request, points);
+  }
+
+  getOverview(connections: ProviderConnectionPublic[]): InsightsOverview {
+    const summary = this.getUsageAnalytics({ preset: 'last_30_days' });
+    const accounts = this.getAccountsAndLimits(connections);
+    const activeAccounts = accounts.filter((a) => a.accountStatus === 'connected' || a.accountStatus === 'ready').length;
+    const accountsNearLimits = accounts.filter((a) =>
+      a.windows.some((w) => w.limit && w.remaining !== null && w.limit > 0 && w.remaining / w.limit <= 0.2),
+    ).length;
+    const topModel = summary.byModel[0]
+      ? { model: summary.byModel[0].label, providerId: summary.byModel[0].sublabel ?? '', requests: summary.byModel[0].requests, tokens: summary.byModel[0].totalTokens }
+      : null;
+    const topAgent = summary.byAgent.find((a) => a.key !== 'unassigned')
+      ? (() => {
+          const a = summary.byAgent.find((x) => x.key !== 'unassigned')!;
+          return { agentId: a.key, name: a.label, requests: a.requests, tokens: a.totalTokens };
+        })()
+      : null;
+    const rec = this.getRecommendations({ taskType: 'coding', priority: 'best_value', onlyConnected: true, requireTools: false, requireVision: false }, connections);
+
+    return {
+      totalTokens: summary.totalTokens,
+      totalRequests: summary.totalRequests,
+      actualReportedCostNusd: summary.actualReportedCostNusd,
+      estimatedCostNusd: summary.estimatedApiCostNusd,
+      activeAccounts,
+      accountsNearLimits,
+      mostUsedModel: topModel,
+      mostActiveAgent: topAgent,
+      trend: summary.timeline,
+      coverage: summary.coverage,
+      budgetAlerts: this.evaluateBudgets(),
+      recommendations: rec.recommendations.slice(0, 3),
+      preTrackingNote: 'Messages created before Kimia v0.6.0 do not include token usage and are reported as "Not recorded" (never backfilled).',
+    };
+  }
+}
+
+function recordsFromRows(rows: Array<Record<string, unknown>>): UsageAttemptRecord[] {
+  return rows.map(rowToAttempt);
+}

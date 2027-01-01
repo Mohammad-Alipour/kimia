@@ -361,4 +361,161 @@ CREATE TABLE IF NOT EXISTS secret_blobs (
 );
 `,
   },
+  {
+    version: 5,
+    name: 'ai_insights_v06',
+    sql: `
+CREATE TABLE IF NOT EXISTS usage_attempts (
+  id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL,
+  attempt_id TEXT NOT NULL,
+  turn_id TEXT,
+  session_id TEXT,
+  conversation_id TEXT,
+  project_id TEXT,
+  agent_id TEXT,
+  provider_id TEXT NOT NULL,
+  connection_id TEXT,
+  account_id TEXT,
+  requested_model TEXT,
+  served_model TEXT,
+  timestamp TEXT NOT NULL,
+  input_tokens INTEGER,
+  output_tokens INTEGER,
+  cached_input_tokens INTEGER,
+  cache_write_tokens INTEGER,
+  reasoning_tokens INTEGER,
+  total_tokens INTEGER,
+  tool_calls INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER,
+  ttft_ms INTEGER,
+  tokens_per_second REAL,
+  status TEXT NOT NULL,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  actual_reported_cost_nusd TEXT,
+  estimated_api_cost_nusd TEXT,
+  cost_kind TEXT NOT NULL DEFAULT 'unknown',
+  currency TEXT NOT NULL DEFAULT 'USD',
+  pricing_version TEXT,
+  usage_source TEXT NOT NULL,
+  verification_level TEXT NOT NULL,
+  is_final INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(request_id, attempt_id)
+);
+CREATE INDEX IF NOT EXISTS idx_usage_time ON usage_attempts(timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_usage_provider_model ON usage_attempts(provider_id, served_model, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_usage_agent ON usage_attempts(agent_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_usage_project ON usage_attempts(project_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_usage_session ON usage_attempts(session_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_usage_connection ON usage_attempts(connection_id, timestamp DESC);
+
+CREATE TABLE IF NOT EXISTS account_quota_snapshots (
+  connection_id TEXT PRIMARY KEY,
+  provider_id TEXT NOT NULL,
+  snapshot_json TEXT NOT NULL,
+  last_synced_at TEXT,
+  last_error TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pricing_versions (
+  id TEXT PRIMARY KEY,
+  version TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  rule_json TEXT NOT NULL,
+  effective_from TEXT NOT NULL,
+  last_verified TEXT NOT NULL,
+  UNIQUE(provider_id, model_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_pricing_lookup ON pricing_versions(provider_id, model_id, effective_from DESC);
+
+CREATE TABLE IF NOT EXISTS insights_budgets (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  scope_type TEXT NOT NULL,
+  scope_id TEXT,
+  period TEXT NOT NULL,
+  limit_nusd TEXT NOT NULL,
+  warning_threshold_pct INTEGER NOT NULL DEFAULT 80,
+  hard_limit INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  currency TEXT NOT NULL DEFAULT 'USD',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS benchmark_results_external (
+  id TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL,
+  benchmark_name TEXT NOT NULL,
+  benchmark_version TEXT,
+  provider_id TEXT,
+  model_version TEXT NOT NULL,
+  score REAL NOT NULL,
+  score_unit TEXT NOT NULL DEFAULT '%',
+  evaluation_date TEXT,
+  evaluation_config TEXT,
+  source_url TEXT NOT NULL,
+  last_updated TEXT NOT NULL,
+  verification_status TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ext_bench_model ON benchmark_results_external(model_version, benchmark_name);
+
+CREATE TABLE IF NOT EXISTS benchmark_runs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  suite_version TEXT NOT NULL,
+  status TEXT NOT NULL,
+  config_json TEXT NOT NULL,
+  total_cases INTEGER NOT NULL DEFAULT 0,
+  completed_cases INTEGER NOT NULL DEFAULT 0,
+  passed_cases INTEGER NOT NULL DEFAULT 0,
+  failed_cases INTEGER NOT NULL DEFAULT 0,
+  blocked_cases INTEGER NOT NULL DEFAULT 0,
+  total_tokens INTEGER,
+  total_cost_nusd TEXT,
+  environment_note TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS benchmark_case_results (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES benchmark_runs(id) ON DELETE CASCADE,
+  case_id TEXT NOT NULL,
+  category TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  connection_id TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  trial_index INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  passed INTEGER,
+  quality_score REAL,
+  input_tokens INTEGER,
+  output_tokens INTEGER,
+  reasoning_tokens INTEGER,
+  cost_nusd TEXT,
+  duration_ms INTEGER,
+  ttft_ms INTEGER,
+  tokens_per_second REAL,
+  failure_reason TEXT,
+  eval_method TEXT NOT NULL,
+  eval_note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bench_case_run ON benchmark_case_results(run_id, category, model_id);
+`,
+  },
+  {
+    version: 6,
+    name: 'benchmark_review_response_rubric',
+    sql: `
+ALTER TABLE benchmark_case_results ADD COLUMN response_text TEXT;
+ALTER TABLE benchmark_case_results ADD COLUMN rubric TEXT;
+`,
+  },
 ];
