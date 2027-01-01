@@ -478,6 +478,12 @@ export class RepositoryStore {
     }).message;
   }
 
+  appendTextToMessageById(id: string, text: string): Message | null {
+    if (!text) return this.getMessage(id);
+    this.db.run('UPDATE messages SET content = content || ?, updated_at = ? WHERE id = ?', text, nowIso(), id);
+    return this.getMessage(id);
+  }
+
   getMessage(id: string): Message | null {
     const r = this.db.get('SELECT * FROM messages WHERE id = ?', id);
     return r ? this.rowToMessage(r) : null;

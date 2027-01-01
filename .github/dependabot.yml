@@ -6,7 +6,7 @@ updates:
       interval: weekly
       day: monday
       timezone: UTC
-    open-pull-requests-limit: 8
+    open-pull-requests-limit: 0
     groups:
       production-minor-patch:
         dependency-type: production
@@ -27,4 +27,4 @@ updates:
       interval: weekly
       day: monday
       timezone: UTC
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0

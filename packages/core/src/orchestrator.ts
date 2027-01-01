@@ -759,10 +759,12 @@ ${input.description}`;
   }
 
   messagesGet(input: { conversationId: string; beforeCreatedAt?: string; limit?: number }) {
+    this.turnEngine.flushPendingStreams();
     return this.store.listMessages(input.conversationId, { beforeCreatedAt: input.beforeCreatedAt, limit: input.limit });
   }
 
   activitiesGet(input: { conversationId: string; limit?: number }) {
+    this.turnEngine.flushPendingStreams();
     return this.store.listActivities(input.conversationId, input.limit);
   }
 
