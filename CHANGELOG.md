@@ -15,7 +15,16 @@ Historical entries refer to the previous product name **Kimi Bot**; starting in 
   - **Playwright** (`kimia.playwright`, pinned `@playwright/mcp@0.0.28` stdio with mandatory `--isolated` profile and Node.js prerequisite check).
   - **Context7** (`kimia.context7`, official remote MCP for versioned library docs with optional Keychain API key).
 - **Security & lifecycle:** independent publisher trust (`trustLevel`) vs file integrity (`integrityStatus`), SSRF/non-HTTPS URL rejection, path traversal protection, untrusted executable refusal, SHA-256 pin verification, Keychain secret encryption (zero plaintext in renderer or DB), gateway session revocation on disable/disconnect/uninstall, and honest provider compatibility matrix.
-- **Testing & limitations:** unit/security tests (`test/unit/universal-plugins.test.ts`), E2E step 52 (`Discover` + `Superpowers` install/test/disable/uninstall + Dark/Light screenshots). Cloudflare, Supabase, GitHub, and Context7 remote MCP endpoints were **not** invoked with paid or mutating live account operations.
+- **Testing & limitations (per-plugin verification matrix):**
+  | Plugin | Unit / Security / E2E | Live Remote / Account Verified? | Known Limitations |
+  | --- | --- | --- | --- |
+  | **Cloudflare** (`kimia.cloudflare`) | Mock/Unit + E2E Discover | No (no paid/mutating calls sent) | `search`/`execute` tools are generic; keep token read-only & scoped |
+  | **Supabase** (`kimia.supabase`) | Mock/Unit + E2E Discover | No (no live DB mutations) | `read_only=true` & `project_ref` enforced by default |
+  | **Superpowers** (`kimia.superpowers`) | Unit + E2E full lifecycle (install/test/disable/uninstall) | Local `SKILL.md` install verified | Pure Markdown skills only; zero foreign agent hooks executed |
+  | **GitHub** (`kimia.github`) | Mock/Unit (401/offline) + E2E Discover | No (no live PR/repo mutations) | Read-only default; destructive ops require explicit approval |
+  | **Playwright** (`kimia.playwright`) | Mock/Unit + E2E Discover | Node prerequisite check only | Launches isolated profile (`--isolated`); pinned `@playwright/mcp@0.0.28` |
+  | **Context7** (`kimia.context7`) | Mock/Unit + E2E Discover | No (no live remote calls) | Public tier rate-limited; optional Keychain API key |
+  Fixture plugins (`Alpha Connector`, `Beta Workflow`, `Gamma CLI`, `Supabase v0.2.0`) exist strictly inside the E2E test harness and never appear in real app runs.
 
 ## [0.6.1] - 2027-01-01 (Patch — fix/v0.6-audit)
 
