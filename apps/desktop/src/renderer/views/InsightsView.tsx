@@ -29,6 +29,7 @@ import type {
   UsageAnalyticsSummary,
   UsageAttemptRecord,
 } from '@kimi-bot/protocol';
+import { parseBudgetUsdInputToNusd } from '@kimi-bot/protocol';
 import { api } from '../api.js';
 import { useApp } from '../store.js';
 import { AppSelect } from '../components/app-select.js';
@@ -265,6 +266,8 @@ export function InsightsView(): React.ReactElement {
   const [labCases, setLabCases] = useState<{ suiteVersion: string; cases: BenchmarkCase[] }>({ suiteVersion: '', cases: [] });
   const [labRuns, setLabRuns] = useState<BenchmarkRunSummary[]>([]);
   const [labEstimate, setLabEstimate] = useState<BenchmarkCostEstimate | null>(null);
+  const [labEstimateConfigKey, setLabEstimateConfigKey] = useState<string | null>(null);
+  const labEstimateSeqRef = useRef(0);
   const [labConfirmedCost, setLabConfirmedCost] = useState(false);
   const [labRunning, setLabRunning] = useState(false);
   const [labSelectedModels, setLabSelectedModels] = useState<string[]>([]);
@@ -415,9 +418,25 @@ export function InsightsView(): React.ReactElement {
       .filter((m) => labSelectedModels.includes(m.id) && m.connectedConnectionIds[0])
       .map((m) => ({ connectionId: m.connectedConnectionIds[0]!, providerId: m.providerId, modelId: m.modelId }));
 
+  const buildLabConfig = (maxBudgetNusd: string | null) => ({
+    targets: buildLabTargets(),
+    categories: [...labCategories],
+    trials: labTrials,
+    maxBudgetNusd,
+    maxRequests: labMaxRequests,
+  });
+
+  const currentBudgetParse = parseBudgetUsdInputToNusd(labMaxBudgetUsd);
+  const currentLabConfig = buildLabConfig(currentBudgetParse.ok ? currentBudgetParse.nusd : null);
+  // Cost confirmation is only valid for the exact configuration that produced labEstimate.
+  const labEstimateMatchesCurrent = Boolean(labEstimate && labEstimateConfigKey === JSON.stringify(currentLabConfig) && currentBudgetParse.ok);
+  const canRunBenchmark = Boolean(labConfirmedCost && labEstimateMatchesCurrent && currentBudgetParse.ok && !labRunning);
+
   const invalidateLabEstimate = () => {
+    labEstimateSeqRef.current += 1;
     setLabConfirmedCost(false);
     setLabEstimate(null);
+    setLabEstimateConfigKey(null);
   };
 
   const toggleLabModel = (id: string) => {
@@ -431,46 +450,55 @@ export function InsightsView(): React.ReactElement {
   };
 
   const handleEstimateLab = async () => {
+    const budgetParse = parseBudgetUsdInputToNusd(labMaxBudgetUsd);
+    if (!budgetParse.ok) {
+      invalidateLabEstimate();
+      setToast(budgetParse.error);
+      return;
+    }
     const targets = buildLabTargets();
     if (targets.length === 0 || labCategories.length === 0) {
       setToast('Select at least one connected model and one benchmark category.');
       return;
     }
+    const cfg = buildLabConfig(budgetParse.nusd);
+    const configKey = JSON.stringify(cfg);
+    const seq = ++labEstimateSeqRef.current;
     try {
-      const budgetNum = Number(labMaxBudgetUsd);
       const est = (await api('insightsBenchmarkEstimate', {
-        targets,
-        categories: labCategories,
-        trials: labTrials,
-        maxBudgetNusd: Number.isFinite(budgetNum) && budgetNum > 0 ? BigInt(Math.round(budgetNum * 1e9)).toString() : null,
-        maxRequests: labMaxRequests,
+        ...cfg,
         confirmedCost: false,
       })) as BenchmarkCostEstimate;
+      if (seq !== labEstimateSeqRef.current) return; // stale estimate for edited configuration
       setLabEstimate(est);
+      setLabEstimateConfigKey(configKey);
+      setLabConfirmedCost(false);
     } catch (err) {
+      if (seq !== labEstimateSeqRef.current) return;
       setToast(`Estimate failed: ${(err as Error).message}`);
     }
   };
 
   const handleRunLab = async () => {
+    const budgetParse = parseBudgetUsdInputToNusd(labMaxBudgetUsd);
+    if (!budgetParse.ok) {
+      setToast(budgetParse.error);
+      return;
+    }
     const targets = buildLabTargets();
     if (targets.length === 0 || labCategories.length === 0) {
       setToast('Select at least one connected model and one benchmark category.');
       return;
     }
-    if (!labConfirmedCost) {
-      setToast('Confirm estimated benchmark cost before running.');
+    const cfg = buildLabConfig(budgetParse.nusd);
+    if (!labConfirmedCost || !labEstimate || labEstimateConfigKey !== JSON.stringify(cfg)) {
+      setToast('Configuration changed or is unestimated — estimate cost and confirm again before running.');
       return;
     }
     setLabRunning(true);
     try {
-      const budgetNum = Number(labMaxBudgetUsd);
       const run = (await api('insightsBenchmarkStart', {
-        targets,
-        categories: labCategories,
-        trials: labTrials,
-        maxBudgetNusd: Number.isFinite(budgetNum) && budgetNum > 0 ? BigInt(Math.round(budgetNum * 1e9)).toString() : null,
-        maxRequests: labMaxRequests,
+        ...cfg,
         confirmedCost: true,
       })) as BenchmarkRunSummary;
       setToast(`Benchmark run started (${run.id.slice(0, 10)}) in background.`);
@@ -1043,7 +1071,7 @@ export function InsightsView(): React.ReactElement {
               </div>
               <div className="ins-note-box">
                 <ShieldAlert size={14} />
-                <span>Arbitrary code execution cases are blocked because macOS <code>sandbox-exec</code> is a filesystem deny-list, not a full VM/container sandbox. Paid benchmark runs require explicit cost confirmation.</span>
+                <span>Arbitrary code execution cases are blocked because macOS <code>sandbox-exec</code> is a filesystem deny-list, not a full VM/container sandbox, and cannot be manually reviewed to pass. Automated targets support connected API/Local endpoints only (CLI/ACP/Kimi CLI targets are rejected). Budget, token and request limits are pre-dispatch estimates (input + max output reservation, conservative reservation on missing usage); actual provider billing may differ. Leave budget blank for no dollar cap.</span>
               </div>
               <div className="ins-stack" style={{ gap: 8 }}>
                 <div className="ins-muted-sm">Select connected model(s) (automated lab currently supports API/Local endpoints):</div>
@@ -1066,9 +1094,9 @@ export function InsightsView(): React.ReactElement {
                     Trials:
                     <input type="number" min={1} max={3} value={labTrials} onChange={(e) => { invalidateLabEstimate(); setLabTrials(Math.max(1, Math.min(3, Number(e.target.value) || 1))); }} className="input ins-input-sm" />
                   </label>
-                  <label className="ins-check-label" title="Advisory pre-check only — final billing depends on the provider.">
+                  <label className="ins-check-label" title="Pre-dispatch estimate using catalog pricing; final provider billing and usage can differ. Blank = no dollar cap.">
                     Estimated budget limit ($):
-                    <input type="number" min={0} step="0.5" value={labMaxBudgetUsd} onChange={(e) => { invalidateLabEstimate(); setLabMaxBudgetUsd(e.target.value); }} className="input ins-input-sm" />
+                    <input data-testid="insights-budget-input" type="number" min={0} step="0.5" placeholder="Blank = no $ cap" value={labMaxBudgetUsd} onChange={(e) => { invalidateLabEstimate(); setLabMaxBudgetUsd(e.target.value); }} className="input ins-input-sm" />
                   </label>
                   <label className="ins-check-label" style={{ whiteSpace: 'nowrap' }}>
                     Max Req:
@@ -1094,13 +1122,16 @@ export function InsightsView(): React.ReactElement {
                   {labEstimate.warnings.map((w, i) => <div key={i} className="ins-sub-cell">⚠ {w}</div>)}
                   <div className="ins-filter-bar" style={{ marginTop: 6 }}>
                     <label className="ins-check-label">
-                      <input type="checkbox" checked={labConfirmedCost} onChange={(e) => setLabConfirmedCost(e.target.checked)} />
+                      <input data-testid="insights-confirm-cost" type="checkbox" checked={labConfirmedCost} disabled={!labEstimateMatchesCurrent} onChange={(e) => setLabConfirmedCost(e.target.checked)} />
                       I understand this sends real prompts and may incur provider cost
                     </label>
-                    <button className="btn btn-primary btn-sm" disabled={!labConfirmedCost || labRunning} onClick={() => void handleRunLab()} data-testid="insights-run-benchmark-btn">
+                    <button className="btn btn-primary btn-sm" disabled={!canRunBenchmark} onClick={() => void handleRunLab()} data-testid="insights-run-benchmark-btn">
                       {labRunning ? 'Running…' : 'Run Benchmark'}
                     </button>
                   </div>
+                  {labEstimate && !labEstimateMatchesCurrent && (
+                    <div className="ins-sub-cell" data-testid="insights-estimate-stale">Configuration changed — estimate cost and confirm again.</div>
+                  )}
                 </div>
               )}
               <div className="ins-table-scroll">
