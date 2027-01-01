@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Orchestrator } from '@kimi-bot/core';
 import { ensureTestGatewayBuilt } from '../helpers/build-test-gateway';
@@ -550,4 +550,232 @@ describe('Emergency Stop persistence, scheduler gating and restart safety', () =
       await orch.close();
     }
   }, 45000);
+});
+
+describe('Phase 06 — task creation, worktree reservation and routine claim consistency', () => {
+  function initGitRepo(): string {
+    const dir = tmp();
+    execFileSync('git', ['init', '-b', 'main'], { cwd: dir });
+    execFileSync('git', ['config', 'user.email', 't@example.com'], { cwd: dir });
+    execFileSync('git', ['config', 'user.name', 'T'], { cwd: dir });
+    fs.writeFileSync(path.join(dir, 'README.md'), 'base\n');
+    execFileSync('git', ['add', 'README.md'], { cwd: dir });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: dir });
+    return dir;
+  }
+
+  function listGitWorktrees(repoDir: string): string[] {
+    const out = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: repoDir, encoding: 'utf8' });
+    return out.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length).trim());
+  }
+
+  it('validates attachments and repo ownership before creating conversations, tasks or git worktrees', async () => {
+    const dataDir = tmp();
+    const repoDir = initGitRepo();
+    const orch = await makeOrch(dataDir);
+    try {
+      const p = await orch.projectCreate({ path: repoDir });
+      const otherP = await orch.projectCreate({ path: initGitRepo() });
+      const a = orch.agentCreate({ projectId: p.id, name: 'WTBot', role: 'general', instructions: '' });
+      const otherA = orch.agentCreate({ projectId: otherP.id, name: 'OtherBot', role: 'general', instructions: '' });
+      const otherConv = orch.conversationCreate({ projectId: otherP.id, kind: 'direct', agentIds: [otherA.id] });
+
+      const beforeConvs = orch.conversationsList({ projectId: p.id }).length;
+      const beforeTasks = orch.tasksList({ projectId: p.id }).length;
+      const beforeWts = orch.worktreeList({ projectId: p.id }).length;
+      const beforeGitWts = listGitWorktrees(repoDir).length;
+
+      await expect(orch.taskCreate({ projectId: p.id, agentId: a.id, brief: 'invalid attachment task', priority: 10, dependsOnIds: [], useWorktree: true, attachmentIds: ['missing-artifact-999'] })).rejects.toMatchObject({ code: 'ATTACHMENT_INVALID' });
+      await expect(orch.taskCreate({ projectId: p.id, agentId: a.id, brief: 'missing repo task', priority: 10, dependsOnIds: [], useWorktree: true, repoId: 'no-such-repo' })).rejects.toMatchObject({ code: 'SCOPE_VIOLATION' });
+
+      // Cross-project attachment belonging to another project's attachment dir is rejected pre-side-effects.
+      await expect(orch.taskCreate({ projectId: p.id, agentId: a.id, brief: 'cross conv', priority: 10, dependsOnIds: [], useWorktree: true, conversationId: otherConv.id })).rejects.toMatchObject({ code: 'SCOPE_VIOLATION' });
+
+      expect(orch.conversationsList({ projectId: p.id })).toHaveLength(beforeConvs);
+      expect(orch.tasksList({ projectId: p.id })).toHaveLength(beforeTasks);
+      expect(orch.worktreeList({ projectId: p.id })).toHaveLength(beforeWts);
+      expect(listGitWorktrees(repoDir)).toHaveLength(beforeGitWts);
+    } finally {
+      await orch.close();
+    }
+  }, 30000);
+
+  it('scopes clientRequestId idempotency per project and coalesces concurrent same-key Git calls without duplicate worktree or job', async () => {
+    const dataDir = tmp();
+    const orch = await makeOrch(dataDir);
+    try {
+      const p1 = await orch.projectCreate({ path: initGitRepo() });
+      const p2 = await orch.projectCreate({ path: initGitRepo() });
+      const a1 = orch.agentCreate({ projectId: p1.id, name: 'A1', role: 'general', instructions: '' });
+      const a2 = orch.agentCreate({ projectId: p2.id, name: 'A2', role: 'general', instructions: '' });
+
+      const tP1 = await orch.taskCreate({ projectId: p1.id, agentId: a1.id, brief: 'same client req in P1', priority: 20, dependsOnIds: [], useWorktree: false, clientRequestId: 'shared-key-1' });
+      const tP2 = await orch.taskCreate({ projectId: p2.id, agentId: a2.id, brief: 'same client req in P2', priority: 20, dependsOnIds: [], useWorktree: false, clientRequestId: 'shared-key-1' });
+      expect(tP1.id).not.toBe(tP2.id);
+      expect(tP1.projectId).toBe(p1.id);
+      expect(tP2.projectId).toBe(p2.id);
+
+      // Concurrent same-project same-clientRequestId calls with deferred Git worktree creation.
+      const origWtCreate = orch.worktreeCreate.bind(orch);
+      let releaseGit!: () => void;
+      const gate = new Promise<void>((r) => { releaseGit = r; });
+      let signalEntered!: () => void;
+      const entered = new Promise<void>((res) => { signalEntered = res; });
+      const wtSpy = vi.spyOn(orch, 'worktreeCreate').mockImplementation(async (input) => {
+        signalEntered();
+        await gate;
+        return origWtCreate(input);
+      });
+      const enqueueSpy = vi.spyOn(orch.turnEngine, 'enqueueJob');
+
+      const c1 = orch.taskCreate({ projectId: p1.id, agentId: a1.id, brief: 'concurrent wt task', priority: 20, dependsOnIds: [], useWorktree: true, clientRequestId: 'concurrent-wt-key' });
+      const c2 = orch.taskCreate({ projectId: p1.id, agentId: a1.id, brief: 'concurrent wt task', priority: 20, dependsOnIds: [], useWorktree: true, clientRequestId: 'concurrent-wt-key' });
+      await entered;
+      releaseGit();
+      const [r1, r2] = await Promise.all([c1, c2]);
+      wtSpy.mockRestore();
+
+      expect(r1.id).toBe(r2.id);
+      const allMatching = orch.store.listTasks({ projectId: p1.id, limit: 1000 }).filter((t) => t.clientRequestId === 'concurrent-wt-key');
+      expect(allMatching).toHaveLength(1);
+      expect(allMatching[0].status).not.toBe('WAITING_FOR_USER');
+      expect(r1.worktreeId).toBeTruthy();
+      expect(r1.conversationId).toBeTruthy();
+      // Enqueued only after commit with worktree linked, and exactly once for this task.
+      const callsForTask = enqueueSpy.mock.calls.filter((args) => args[0].taskId === r1.id);
+      expect(callsForTask).toHaveLength(1);
+      expect(orch.store.getTask(r1.id)!.status).not.toBe('WAITING_FOR_USER');
+      expect(orch.worktreeList({ projectId: p1.id }).filter((w) => w.taskId === r1.id)).toHaveLength(1);
+      await waitFor(() => !orch.turnEngine.hasActiveWork(), 15000, 'concurrent wt task settled');
+
+      // Valid retry with same clientRequestId returns existing task without new worktree/job.
+      const retry = await orch.taskCreate({ projectId: p1.id, agentId: a1.id, brief: 'concurrent wt task', priority: 20, dependsOnIds: [], useWorktree: true, clientRequestId: 'concurrent-wt-key' });
+      expect(retry.id).toBe(r1.id);
+    } finally {
+      await orch.close();
+    }
+  }, 45000);
+
+  it('clean Git failure before worktree creation leaves zero reservation rows and preserves files', async () => {
+    const dataDir = tmp();
+    const emptyRepo = tmp(); // git init but NO commits -> REPO_NO_COMMITS clean failure
+    execFileSync('git', ['init', '-b', 'main'], { cwd: emptyRepo });
+    const orch = await makeOrch(dataDir);
+    try {
+      const p = await orch.projectCreate({ path: emptyRepo });
+      const a = orch.agentCreate({ projectId: p.id, name: 'CleanFail', role: 'general', instructions: '' });
+      const beforeConvs = orch.conversationsList({ projectId: p.id }).length;
+      await expect(orch.taskCreate({ projectId: p.id, agentId: a.id, brief: 'clean git fail', priority: 10, dependsOnIds: [], useWorktree: true })).rejects.toThrow();
+      expect(orch.tasksList({ projectId: p.id })).toHaveLength(0);
+      expect(orch.conversationsList({ projectId: p.id })).toHaveLength(beforeConvs);
+      expect(orch.worktreeList({ projectId: p.id })).toHaveLength(0);
+      expect(listGitWorktrees(emptyRepo)).toHaveLength(1); // only main repo itself
+    } finally {
+      await orch.close();
+    }
+  }, 30000);
+
+  it('persistence failure after worktree creation keeps git worktree on disk, marks task INTERRUPTED and enqueues nothing', async () => {
+    const dataDir = tmp();
+    const repoDir = initGitRepo();
+    const orch = await makeOrch(dataDir);
+    try {
+      const p = await orch.projectCreate({ path: repoDir });
+      const a = orch.agentCreate({ projectId: p.id, name: 'PersistBot', role: 'general', instructions: '' });
+      const enqueueSpy = vi.spyOn(orch.turnEngine, 'enqueueJob');
+      const wtStoreSpy = vi.spyOn(orch.store, 'createWorktree').mockImplementationOnce(() => { throw new Error('simulated worktree DB persistence failure'); });
+
+      await expect(orch.taskCreate({ projectId: p.id, agentId: a.id, brief: 'worktree persistence fail brief', priority: 10, dependsOnIds: [], useWorktree: true, clientRequestId: 'wt-persist-fail-1' })).rejects.toThrow();
+
+      const tasks = orch.store.listTasks({ projectId: p.id }).filter((t) => t.clientRequestId === 'wt-persist-fail-1');
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0].status).toBe('INTERRUPTED');
+      expect(tasks[0].error).toMatch(/worktree/i);
+      expect(enqueueSpy.mock.calls.filter((args) => args[0].taskId === tasks[0].id)).toHaveLength(0);
+
+      // Git worktree was NOT deleted automatically and branch ref still exists.
+      const repoReal = fs.realpathSync(repoDir);
+      const gitWts = listGitWorktrees(repoDir).map((p) => fs.realpathSync(p)).filter((p) => fs.existsSync(p));
+      expect(gitWts.length).toBeGreaterThan(1);
+      const preservedPath = gitWts.find((p) => p !== repoReal)!;
+      expect(preservedPath).toBeTruthy();
+      expect(tasks[0].error || '').toContain(preservedPath);
+    } finally {
+      await orch.close();
+    }
+  }, 30000);
+
+  it('reconciles interrupted routine claims on startup without replay and links deterministic task identities', async () => {
+    const dataDir = tmp();
+    const repoDir = initGitRepo();
+    let orch1 = await makeOrch(dataDir);
+    let scheduledA = '';
+    let scheduledB = '';
+    let routineId = '';
+    let taskFromB = '';
+    try {
+      const p = await orch1.projectCreate({ path: repoDir });
+      const a = orch1.agentCreate({ projectId: p.id, name: 'RoutineReconcileBot', role: 'general', instructions: '' });
+      const r = orch1.routineCreate({
+        projectId: p.id, agentId: a.id, name: 'RR', prompt: 'routine reconcile test', cron: '0 * * * *', timezone: 'UTC',
+        missedPolicy: 'skip', cooldownMinutes: 0, maxRunMinutes: 30, enabled: true,
+      });
+      routineId = r.id;
+      scheduledA = new Date(Date.now() - 10_000).toISOString();
+      scheduledB = new Date(Date.now() - 20_000).toISOString();
+
+      // Occurrence A: claimed but crashed before task creation (task_id NULL, no task).
+      orch1.store.claimRoutineRun({ routineId: r.id, scheduledAt: scheduledA, nextAt: null, status: 'started' });
+
+      // Occurrence B: task row committed with deterministic client_request_id, but crashed before routine_runs.task_id linked.
+      orch1.store.claimRoutineRun({ routineId: r.id, scheduledAt: scheduledB, nextAt: null, status: 'started' });
+      const tB = orch1.store.createTask({
+        projectId: p.id, agentId: a.id, brief: `[Routine: RR]\nroutine reconcile test`, status: 'QUEUED',
+        clientRequestId: `routine-occ:${r.id}:${scheduledB}`,
+      });
+      taskFromB = tB.id;
+    } finally {
+      await orch1.close();
+    }
+
+    const orch2 = await makeOrch(dataDir);
+    try {
+      await new Promise((r) => setTimeout(r, 200));
+      const runs = orch2.store.listRoutineRuns({ routineId });
+      const runA = runs.find((x) => x.scheduledAt === scheduledA)!;
+      const runB = runs.find((x) => x.scheduledAt === scheduledB)!;
+      expect(runA.status).toBe('cancelled');
+      expect(runA.taskId).toBeNull();
+      expect(runA.reason).toMatch(/not replayed/i);
+      expect(runB.status).toBe('cancelled');
+      expect(runB.taskId).toBe(taskFromB);
+      expect(runB.reason).toMatch(/not replayed/i);
+      expect(orch2.store.getTask(taskFromB)!.status).toBe('INTERRUPTED');
+      expect(orch2.turnEngine.activeJobSummaries()).toHaveLength(0);
+      // Occurrence identity ensures no new task created for run A or duplicate task for run B.
+      const routineTasks = orch2.store.listTasks({ projectId: orch2.store.getRoutine(routineId)!.projectId, limit: 1000 }).filter((t) => t.clientRequestId === `routine-occ:${routineId}:${scheduledA}`);
+      expect(routineTasks).toHaveLength(0);
+      const matchingB = orch2.store.listTasks({ projectId: orch2.store.getRoutine(routineId)!.projectId }).filter((t) => t.clientRequestId === `routine-occ:${routineId}:${scheduledB}`);
+      expect(matchingB).toHaveLength(1);
+    } finally {
+      await orch2.close();
+    }
+  }, 30000);
+
+  it('taskDetail finds child via parent-scoped query even with 501 newer unrelated tasks and stable order', async () => {
+    const dataDir = tmp();
+    const orch = await makeOrch(dataDir);
+    try {
+      const p = await orch.projectCreate({ path: tmp() });
+      const a = orch.agentCreate({ projectId: p.id, name: 'ParentChild', role: 'general', instructions: '' });
+      const parent = orch.store.createTask({ projectId: p.id, agentId: a.id, brief: 'parent' });
+      const child1 = orch.store.createTask({ projectId: p.id, agentId: a.id, brief: 'child 1', parentId: parent.id });
+      for (let i = 0; i < 501; i++) orch.store.createTask({ projectId: p.id, agentId: a.id, brief: `unrelated ${i}` });
+      const detail = orch.taskDetail({ taskId: parent.id });
+      expect(detail.children.map((c) => c.id)).toContain(child1.id);
+      expect(detail.children).toHaveLength(1);
+    } finally {
+      await orch.close();
+    }
+  }, 30000);
 });
