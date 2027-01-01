@@ -68,7 +68,7 @@ export function SkillsPane(): React.ReactElement {
           <div className="row">
             <button className="btn btn-sm" onClick={() => { setAuthorOpen(true); }}>
               <Plus size={13} />{tr('authorSkillBtn')}</button>
-            <button className="btn btn-primary btn-sm" onClick={async () => { const r = await api('skillImport'); if (r) { showToast(tr('importedStagingToast', { name: r.name })); await load(); } }} data-testid="skill-import-btn">
+            <button className="btn btn-primary btn-sm" onClick={async () => { try { const r = await api('skillImport'); if (r) { showToast(tr('importedStagingToast', { name: r.name })); await load(); } } catch (e) { showToast((e as Error)?.message || 'Skill import failed'); } }} data-testid="skill-import-btn">
               <Upload size={13} />{tr('importSkillBtn')}</button>
           </div>
         </div>
