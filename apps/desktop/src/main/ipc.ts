@@ -649,6 +649,7 @@ async function dispatch(
       return orch.insights.startBenchmarkRunAsync(cfg, async (target, prompt, signal, maxOutputTokens) => {
         const stored = orch.providers.getStoredInternal(target.connectionId);
         if (!stored) throw new Error('Connection not found');
+        if (stored.providerId !== target.providerId) throw new Error(`Connection provider mismatch: expected ${stored.providerId}, got ${target.providerId}`);
         if (stored.transportKind !== 'api' && stored.transportKind !== 'local') {
           throw new Error('Automated Benchmark Lab execution currently supports API and Local connections.');
         }
@@ -660,7 +661,7 @@ async function dispatch(
         const onText = (c: string) => { text += c; };
         const msgs = [{ role: 'user' as const, content: prompt }];
         if (stored.apiStyle === 'ollama') {
-          const sr = await streamOllamaChat({ baseUrl: stored.baseUrl!, model: target.modelId, messages: msgs, signal, onText });
+          const sr = await streamOllamaChat({ baseUrl: stored.baseUrl!, model: target.modelId, messages: msgs, signal, maxTokens: maxOutputTokens, onText });
           usage = sr.usage ?? null;
         } else if (stored.apiStyle === 'anthropic') {
           if (!key) throw new Error('Anthropic API key missing');
