@@ -201,7 +201,20 @@ export class Orchestrator {
       emitStream: (ev) => this.turnEngine.emitStream(ev as Omit<Parameters<TurnEngine['emitStream']>[0], 'seq' | 'createdAt'>),
       onExternalSessionsCloseForConnection: (id) => { void this.turnEngine.closeExternalSessionsForConnection(id); },
     });
-    this.insights = new InsightsService(this.db.db);
+    this.insights = new InsightsService(this.db.db, {
+      getConnection: (connectionId) => {
+        const stored = this.providers.getStoredInternal(connectionId);
+        return stored ? {
+          id: stored.id,
+          providerId: stored.providerId,
+          transportKind: stored.transportKind,
+          apiStyle: stored.apiStyle,
+          models: stored.models,
+          defaultModel: stored.defaultModel,
+          customModelsText: stored.customModelsText,
+        } : null;
+      },
+    });
     this.insights.recoverInterruptedBenchmarkRuns();
     this.universalPlugins = new UniversalPluginManager({
       db: this.db.db,

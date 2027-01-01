@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PluginIdSchema } from './plugins.js';
+import { MAX_BUDGET_NUSD_RE } from './insights.js';
 import { ProviderMethodSchema } from './providers.js';
 import { AppIconModeSchema, partialPatchSchema } from './schemas.js';
 import {
@@ -372,7 +373,7 @@ export const IPC_CONTRACT = {
       targets: z.array(z.object({ connectionId: z.string().min(1), providerId: z.string().min(1), modelId: z.string().min(1) })).min(1),
       categories: z.array(z.string().min(1)).min(1),
       trials: z.number().int().min(1).max(5).default(1),
-      maxBudgetNusd: z.string().nullable().optional(),
+      maxBudgetNusd: z.string().regex(MAX_BUDGET_NUSD_RE, 'maxBudgetNusd must be a positive integer nanodollar string or null').nullable().optional(),
       maxRequests: z.number().int().min(1).max(500).default(100),
       maxTotalTokens: z.number().int().min(100).max(5_000_000).default(500_000),
       timeoutMs: z.number().int().min(5_000).max(300_000).default(60_000),
@@ -431,7 +432,7 @@ export const IPC_CONTRACT = {
       targets: z.array(z.object({ connectionId: z.string().min(1), providerId: z.string().min(1), modelId: z.string().min(1) })).min(1),
       categories: z.array(z.string().min(1)).min(1),
       trials: z.number().int().min(1).max(5).default(1),
-      maxBudgetNusd: z.string().nullable().optional(),
+      maxBudgetNusd: z.string().regex(MAX_BUDGET_NUSD_RE, 'maxBudgetNusd must be a positive integer nanodollar string or null').nullable().optional(),
       maxRequests: z.number().int().min(1).max(500).default(100),
       maxTotalTokens: z.number().int().min(100).max(5_000_000).default(500_000),
       timeoutMs: z.number().int().min(5_000).max(300_000).default(60_000),
