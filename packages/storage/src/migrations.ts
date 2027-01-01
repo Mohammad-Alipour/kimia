@@ -518,4 +518,34 @@ ALTER TABLE benchmark_case_results ADD COLUMN response_text TEXT;
 ALTER TABLE benchmark_case_results ADD COLUMN rubric TEXT;
 `,
   },
+  {
+    version: 7,
+    name: 'universal_plugins_v07',
+    sql: `
+CREATE TABLE IF NOT EXISTS universal_plugins (
+  id TEXT PRIMARY KEY,
+  version TEXT NOT NULL,
+  source_kind TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  trust_level TEXT NOT NULL,
+  integrity_status TEXT NOT NULL,
+  sha256 TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  install_state TEXT NOT NULL DEFAULT 'installed',
+  config_json TEXT NOT NULL DEFAULT '{}',
+  secret_refs_json TEXT NOT NULL DEFAULT '{}',
+  allowed_agent_ids_json TEXT,
+  allowed_project_ids_json TEXT,
+  owned_mcp_ids_json TEXT NOT NULL DEFAULT '[]',
+  owned_skills_json TEXT NOT NULL DEFAULT '[]',
+  metadata_json TEXT NOT NULL,
+  last_tested_at TEXT,
+  last_test_status TEXT NOT NULL DEFAULT 'never',
+  last_error TEXT,
+  installed_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_universal_plugins_state ON universal_plugins(install_state, enabled);
+`,
+  },
 ];

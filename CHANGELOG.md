@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning (`MAJOR.MINOR.PATCH`).
 Historical entries refer to the previous product name **Kimi Bot**; starting in `0.2.0` the display brand is **Kimia**.
 
+## [0.7.0] - Unreleased (PR, feat/v0.7-universal-plugins)
+
+- **Universal Plugin Ecosystem (independent of Kimi Code CLI):** extends the existing 4-tab `Plugins` page (`Discover`, `Installed`, `Skills`, `MCP Servers`) with a unified `UniversalPluginManager` (`packages/core/src/plugins/`) and SQLite migration `v7` (`universal_plugins_v07`), preserving all existing Kimi Code plugins, skills, MCP servers, and credentials.
+- **Six curated first-party plugins:**
+  - **Cloudflare** (`kimia.cloudflare`, official remote MCP, read-only default, Keychain API token, approval notice for generic `search`/`execute`).
+  - **Supabase** (`kimia.supabase`, official remote MCP, `read_only=true` default, explicit `project_ref` scoping, selectable feature groups).
+  - **Superpowers** (`kimia.superpowers`, pure-Markdown `SKILL.md` plugin adapted from `obra/superpowers` with MIT attribution; zero foreign hooks executed).
+  - **GitHub** (`kimia.github`, official remote MCP, read-only default, repository allow-list).
+  - **Playwright** (`kimia.playwright`, pinned `@playwright/mcp@0.0.28` stdio with mandatory `--isolated` profile and Node.js prerequisite check).
+  - **Context7** (`kimia.context7`, official remote MCP for versioned library docs with optional Keychain API key).
+- **Security & lifecycle:** independent publisher trust (`trustLevel`) vs file integrity (`integrityStatus`), SSRF/non-HTTPS URL rejection, path traversal protection, untrusted executable refusal, SHA-256 pin verification, Keychain secret encryption (zero plaintext in renderer or DB), gateway session revocation on disable/disconnect/uninstall, and honest provider compatibility matrix.
+- **Testing & limitations (per-plugin verification matrix):**
+  | Plugin | Unit / Security / E2E | Live Remote / Account Verified? | Known Limitations |
+  | --- | --- | --- | --- |
+  | **Cloudflare** (`kimia.cloudflare`) | Mock/Unit + E2E Discover | No (no paid/mutating calls sent) | `search`/`execute` tools are generic; keep token read-only & scoped |
+  | **Supabase** (`kimia.supabase`) | Mock/Unit + E2E Discover | No (no live DB mutations) | `read_only=true` & `project_ref` enforced by default |
+  | **Superpowers** (`kimia.superpowers`) | Unit + E2E full lifecycle (install/test/disable/uninstall) | Local `SKILL.md` install verified | Pure Markdown skills only; zero foreign agent hooks executed |
+  | **GitHub** (`kimia.github`) | Mock/Unit (401/offline) + E2E Discover | No (no live PR/repo mutations) | Read-only default; destructive ops require explicit approval |
+  | **Playwright** (`kimia.playwright`) | Mock/Unit + E2E Discover | Node prerequisite check only | Launches isolated profile (`--isolated`); pinned `@playwright/mcp@0.0.28` |
+  | **Context7** (`kimia.context7`) | Mock/Unit + E2E Discover | No (no live remote calls) | Public tier rate-limited; optional Keychain API key |
+  Fixture plugins (`Alpha Connector`, `Beta Workflow`, `Gamma CLI`, `Supabase v0.2.0`) exist strictly inside the E2E test harness and never appear in real app runs.
+
 ## [0.6.1] - 2027-01-01 (Patch — fix/v0.6-audit)
 
 - **Accurate account sync eligibility (`canSync`):** determines real sync support from provider, connection method, binary presence, and official balance endpoints instead of `quotaSupport !== 'unavailable'`. Keeps `Moonshot API` and `DeepSeek` (balance-only APIs) enabled for auto-sync while excluding unsupported CLIs (`Kimi Code` built-in, `OpenCode` ACP, `Claude Code`, `Cursor`). `Refresh All` reports `Synced`, `failed`, and `unsupported` counts separately and never counts unsupported accounts as synced.

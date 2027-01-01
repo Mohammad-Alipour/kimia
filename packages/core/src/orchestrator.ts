@@ -43,6 +43,7 @@ import { UniversalProviderManager } from './providers/manager.js';
 import { UniversalTurnRunner } from './providers/executors.js';
 import { InsightsService } from './insights/service.js';
 import { extractUsageFromRawPayload } from './insights/usage-ledger.js';
+import { UniversalPluginManager } from './plugins/manager.js';
 import { assertTaskTransition, parseMentions, wouldCreateDependencyCycle } from './policy.js';
 import { GatewayBridgeServer, type GatewayIdentity } from './gateway.js';
 import { RoutineScheduler, nextCronAfter, previewCronRuns, validateCronAndTimezone } from './routines.js';
@@ -83,6 +84,7 @@ export class Orchestrator {
   readonly turnEngine: TurnEngine;
   readonly providers: UniversalProviderManager;
   readonly insights: InsightsService;
+  readonly universalPlugins: UniversalPluginManager;
   readonly gateway: GatewayBridgeServer;
   readonly skills: SkillsManager;
   readonly routines: RoutineScheduler;
@@ -201,6 +203,16 @@ export class Orchestrator {
     });
     this.insights = new InsightsService(this.db.db);
     this.insights.recoverInterruptedBenchmarkRuns();
+    this.universalPlugins = new UniversalPluginManager({
+      db: this.db.db,
+      store: this.store,
+      cipher: opts.secretCipher,
+      appDataDir: opts.appDataDir,
+      onRevokeMcpServers: () => {
+        // Immediately revoke gateway tokens/sessions so disabled/disconnected plugin tools stop working.
+        try { this.gateway.revokeAll(); } catch { /* ignore */ }
+      },
+    });
     this.turnEngine.setUsageRecorder((ev) => {
       try {
         const extracted = extractUsageFromRawPayload(ev.usage, ev.apiStyle);
