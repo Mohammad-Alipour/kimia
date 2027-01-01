@@ -69,9 +69,12 @@ function fmtCountdown(resetAt: string | null | undefined): string {
   const diff = new Date(resetAt).getTime() - Date.now();
   if (!Number.isFinite(diff)) return resetAt;
   if (diff <= 0) return 'Resetting now';
-  const mins = Math.floor(diff / 60_000);
-  const hrs = Math.floor(mins / 60);
-  if (hrs > 0) return `in ${hrs}h ${mins % 60}m`;
+  const totalMins = Math.floor(diff / 60_000);
+  const days = Math.floor(totalMins / 1440);
+  const hrs = Math.floor((totalMins % 1440) / 60);
+  const mins = totalMins % 60;
+  if (days > 0) return `in ${days}d ${hrs}h ${mins}m`;
+  if (hrs > 0) return `in ${hrs}h ${mins}m`;
   return `in ${Math.max(1, mins)}m`;
 }
 
@@ -811,7 +814,7 @@ export function InsightsView(): React.ReactElement {
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         {acc.stale && <span className="ins-badge warn">Stale</span>}
                         {!acc.stale && !hasLiveQuota && !acc.lastSyncedAt && acc.quotaSupport === 'unavailable' && (
-                          <span className="ins-badge">Unavailable</span>
+                          <span className="ins-badge neutral">Unavailable</span>
                         )}
                         {!acc.stale && st === 'error' && acc.quotaSupport !== 'unavailable' && (
                           <span className="ins-badge warn">Error</span>

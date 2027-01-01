@@ -99,7 +99,7 @@ export async function fetchAppServerRateLimits(opts: {
         ? rlPayload.accountId
         : accountId;
 
-      if (opts.expectedAccountId && reportedAccountId && reportedAccountId !== opts.expectedAccountId) {
+      if (opts.expectedAccountId && (!reportedAccountId || reportedAccountId !== opts.expectedAccountId)) {
         finish({
           supported: true,
           providerId: opts.providerId,
@@ -111,8 +111,12 @@ export async function fetchAppServerRateLimits(opts: {
           windows: [],
           dashboardUrl: defaultDashboard,
           syncMethod: 'app-server',
-          note: 'CLI signed-in account does not match this connection; quota was not applied.',
-          error: `Account mismatch (expected ${opts.expectedAccountId}, CLI reported ${reportedAccountId}).`,
+          note: !reportedAccountId
+            ? 'CLI did not return an account identity to verify this connection; previous snapshot was preserved.'
+            : 'CLI signed-in account does not match this connection; quota was not applied.',
+          error: !reportedAccountId
+            ? `Account identity missing (expected ${opts.expectedAccountId}); refusing to overwrite previous snapshot.`
+            : `Account mismatch (expected ${opts.expectedAccountId}, CLI reported ${reportedAccountId}).`,
         });
         return;
       }

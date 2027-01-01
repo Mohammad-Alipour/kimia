@@ -940,6 +940,57 @@ rl.on('line', (line) => {
       expect(afterMismatch!.subscriptionPlan).toBe('plus');
       expect(afterMismatch!.windows[0]!.remaining).toBe(74);
       expect(afterMismatch!.stale).toBe(true);
+
+      // Missing accountId when expectedAccountId is set MUST NOT overwrite acct-123's snapshot.
+      const binNoId = path.join(dir, 'fake-codex-noid.cjs');
+      fs.writeFileSync(
+        binNoId,
+        `#!/usr/bin/env node
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') process.stdout.write(JSON.stringify({ id: m.id, result: { ok: true } }) + '\\n');
+  else if (m.method === 'account/read') process.stdout.write(JSON.stringify({ id: m.id, result: { account: null, userId: null } }) + '\\n');
+  else if (m.method === 'account/rateLimits/read') process.stdout.write(JSON.stringify({
+    id: m.id,
+    result: {
+      accountId: null,
+      rateLimitsByLimitId: { codex: { planType: 'free', primary: { usedPercent: 80, windowDurationMins: 300 } } },
+    },
+  }) + '\\n');
+  else if (m.method === 'account/usage/read') process.stdout.write(JSON.stringify({ id: m.id, result: { summary: { lifetimeTokens: 0 } } }) + '\\n');
+});
+`,
+        { mode: 0o755 },
+      );
+      const missingIdRes = await svc.refreshAccountQuota({
+        connectionId: 'conn-codex',
+        providerId: 'openai',
+        apiKey: null,
+        cliKind: 'codex',
+        binaryPath: binNoId,
+      });
+      expect(missingIdRes.error).toMatch(/Account identity missing/i);
+      const [afterMissing] = svc.getAccountsAndLimits([{
+        id: 'conn-codex',
+        providerId: 'openai',
+        method: 'codex-oauth',
+        label: 'Codex',
+        accountLabel: 'Codex',
+        status: 'ready',
+        verificationLevel: 'authenticated',
+        hasSecret: false,
+        models: [],
+        capabilities: 'full-agent',
+        isDefault: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      } as unknown as ProviderConnectionPublic]);
+      expect(afterMissing!.accountId).toBe('acct-123');
+      expect(afterMissing!.subscriptionPlan).toBe('plus');
+      expect(afterMissing!.windows[0]!.remaining).toBe(74);
+      expect(afterMissing!.stale).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

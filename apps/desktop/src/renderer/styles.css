@@ -2987,6 +2987,10 @@ input, textarea { box-sizing: border-box; }
   background: var(--warn-soft);
   color: var(--warn);
 }
+.ins-badge.neutral {
+  background: rgba(142, 142, 147, 0.16);
+  color: var(--text-muted);
+}
 .ins-flag {
   color: var(--warn);
   font-weight: 600;
