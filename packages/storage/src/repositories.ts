@@ -39,6 +39,20 @@ export function defaultSettings(): AppSettings {
   return AppSettingsSchema.parse({});
 }
 
+export const CONVERSATION_PREVIEWS_SQL = `
+  SELECT conversation_id AS conversationId, text, created_at AS createdAt
+  FROM (
+    SELECT m.conversation_id AS conversation_id, substr(m.content, 1, 240) AS text, m.created_at AS created_at, m.rowid AS rowid,
+           ROW_NUMBER() OVER (PARTITION BY m.conversation_id ORDER BY m.rowid DESC) AS rn
+    FROM messages m
+    JOIN conversations c ON c.id = m.conversation_id
+    WHERE c.project_id = ? AND c.archived_at IS NULL AND c.kind IN ('direct', 'group') AND m.kind != 'notice'
+  )
+  WHERE rn = 1
+  ORDER BY rowid DESC
+  LIMIT ?
+`;
+
 export class RepositoryStore {
   constructor(public readonly db: AppDatabase) {}
 
@@ -115,7 +129,22 @@ export class RepositoryStore {
     const rows = includeArchived
       ? this.db.all('SELECT * FROM projects ORDER BY created_at DESC')
       : this.db.all('SELECT * FROM projects WHERE archived_at IS NULL ORDER BY created_at DESC');
-    return rows.map((r) => this.rowToProject(r));
+    if (rows.length === 0) return [];
+    const ids = rows.map((row) => String(row.id));
+    const reposByProject = new Map<string, Repository[]>();
+    for (let i = 0; i < ids.length; i += 400) {
+      const chunk = ids.slice(i, i + 400);
+      const qs = chunk.map(() => '?').join(',');
+      const repoRows = this.db.all(`SELECT * FROM repositories WHERE project_id IN (${qs}) ORDER BY created_at ASC`, ...chunk);
+      for (const rr of repoRows) {
+        const pid = String(rr.project_id);
+        const repo = this.rowToRepo(rr);
+        const arr = reposByProject.get(pid);
+        if (arr) arr.push(repo);
+        else reposByProject.set(pid, [repo]);
+      }
+    }
+    return rows.map((row) => this.rowToProject(row, reposByProject.get(String(row.id)) ?? []));
   }
 
   getProject(id: string): Project | null {
@@ -307,7 +336,53 @@ export class RepositoryStore {
     const rows = includeArchived
       ? this.db.all('SELECT * FROM conversations WHERE project_id = ? ORDER BY pinned DESC, updated_at DESC', projectId)
       : this.db.all('SELECT * FROM conversations WHERE project_id = ? AND archived_at IS NULL ORDER BY pinned DESC, updated_at DESC', projectId);
-    return rows.map((r) => this.rowToConversation(r));
+    if (rows.length === 0) return [];
+    // Single membership batch query joined to project conversations; preserves per-conversation rowid insertion order.
+    const mrows = this.db.all(
+      `SELECT ca.conversation_id AS cid, ca.agent_id AS aid FROM conversation_agents ca JOIN conversations c ON c.id = ca.conversation_id WHERE c.project_id = ? ${includeArchived ? '' : 'AND c.archived_at IS NULL'} ORDER BY ca.rowid ASC`,
+      projectId,
+    );
+    const members = new Map<string, string[]>();
+    for (const m of mrows) {
+      const cid = String(m.cid);
+      const aid = String(m.aid);
+      const arr = members.get(cid);
+      if (arr) arr.push(aid);
+      else members.set(cid, [aid]);
+    }
+    return rows.map((row) => this.rowToConversation(row, members.get(String(row.id)) ?? []));
+  }
+
+  listConversationPreviews(projectId: string, limit = 1000): Array<{ conversationId: string; text: string; createdAt: string }> {
+    const bounded = Number.isFinite(limit) && limit > 0 ? Math.min(2000, Math.floor(limit)) : 1000;
+    const rows = this.db.all(CONVERSATION_PREVIEWS_SQL, projectId, bounded);
+    return rows.map((row) => ({
+      conversationId: String(row.conversationId),
+      text: String(row.text),
+      createdAt: String(row.createdAt),
+    }));
+  }
+
+  getPendingPresenceSets(projectId?: string): { pendingConversationIds: Set<string>; waitingAgentIds: Set<string> } {
+    const arows = projectId
+      ? this.db.all("SELECT DISTINCT conversation_id AS cid FROM approvals WHERE status = 'pending' AND project_id = ? AND conversation_id IS NOT NULL", projectId)
+      : this.db.all("SELECT DISTINCT conversation_id AS cid FROM approvals WHERE status = 'pending' AND conversation_id IS NOT NULL");
+    const wrows = projectId
+      ? this.db.all("SELECT DISTINCT agent_id AS aid FROM tasks WHERE status = 'WAITING_FOR_USER' AND project_id = ?", projectId)
+      : this.db.all("SELECT DISTINCT agent_id AS aid FROM tasks WHERE status = 'WAITING_FOR_USER'");
+    return {
+      pendingConversationIds: new Set(arows.map((x) => String(x.cid))),
+      waitingAgentIds: new Set(wrows.map((x) => String(x.aid))),
+    };
+  }
+
+  countApprovals(status: ApprovalStatus): number {
+    const row = this.db.get('SELECT COUNT(*) AS c FROM approvals WHERE status = ?', status);
+    return Number(row?.c ?? 0);
+  }
+
+  hasPendingApprovals(): boolean {
+    return Boolean(this.db.get("SELECT 1 AS x FROM approvals WHERE status = 'pending' LIMIT 1"));
   }
 
   getConversation(id: string): Conversation | null {
@@ -1366,7 +1441,72 @@ export class RepositoryStore {
   }
 
   attachRoutineRunTask(routineId: string, scheduledAt: string, taskId: string): void {
-    this.db.run('UPDATE routine_runs SET task_id = ? WHERE routine_id = ? AND scheduled_at = ?', taskId, routineId, scheduledAt);
+    this.db.run('UPDATE routine_runs SET task_id = ? WHERE routine_id = ? AND scheduled_at = ? AND (task_id IS NULL OR task_id = ?)', taskId, routineId, scheduledAt, taskId);
+  }
+
+  getTaskByClientRequestId(projectId: string, clientRequestId: string): Task | null {
+    const r = this.db.get('SELECT * FROM tasks WHERE project_id = ? AND client_request_id = ? ORDER BY created_at DESC LIMIT 1', projectId, clientRequestId);
+    return r ? this.rowToTask(r) : null;
+  }
+
+  listChildTasks(parentId: string, projectId: string, limit = 500): Task[] {
+    return this.db.all('SELECT * FROM tasks WHERE parent_id = ? AND project_id = ? ORDER BY created_at ASC, id ASC LIMIT ?', parentId, projectId, limit).map((r) => this.rowToTask(r));
+  }
+
+  reconcileInterruptedTaskPreparations(): number {
+    const rows = this.db.all("SELECT id FROM tasks WHERE status = 'WAITING_FOR_USER' AND blocked_reason = 'WORKTREE_PREPARING'");
+    if (!rows.length) return 0;
+    const now = nowIso();
+    return this.db.tx(() => {
+      for (const r of rows) {
+        this.db.run(
+          "UPDATE tasks SET status = 'INTERRUPTED', blocked_reason = NULL, error = ?, finished_at = ?, updated_at = ? WHERE id = ?",
+          'Task preparation was interrupted by restart before completion; not replayed automatically. Review any linked worktree before retrying.',
+          now,
+          now,
+          String(r.id),
+        );
+      }
+      return rows.length;
+    });
+  }
+
+  /** Reconciles any routine_runs still marked 'started' at startup using durable occurrence/task identity. Never replays jobs. */
+  reconcileInterruptedRoutineClaims(): { reconciled: number } {
+    const rows = this.db.all("SELECT id, routine_id, scheduled_at, task_id FROM routine_runs WHERE status = 'started'");
+    if (!rows.length) return { reconciled: 0 };
+    const now = nowIso();
+    return this.db.tx(() => {
+      let count = 0;
+      for (const row of rows) {
+        const rid = String(row.routine_id);
+        const scheduledAt = String(row.scheduled_at);
+        let taskId = row.task_id ? String(row.task_id) : null;
+        if (!taskId) {
+          const found = this.db.get(
+            'SELECT t.id AS id FROM tasks t JOIN routines r ON r.id = ? WHERE t.project_id = r.project_id AND t.client_request_id = ? LIMIT 1',
+            rid,
+            `routine-occ:${rid}:${scheduledAt}`,
+          );
+          if (found) taskId = String(found.id);
+        }
+        const reason = taskId
+          ? 'Interrupted by restart; reconciled with existing task and not replayed automatically'
+          : 'Interrupted by restart before task creation; not replayed automatically';
+        if (taskId) {
+          this.db.run('UPDATE routine_runs SET task_id = ? WHERE id = ?', taskId, String(row.id));
+          const tRow = this.db.get('SELECT status, blocked_reason FROM tasks WHERE id = ?', taskId);
+          const tStatus = tRow ? String(tRow.status) : '';
+          if (['QUEUED', 'RUNNING', 'CANCEL_REQUESTED', 'WAITING_FOR_APPROVAL'].includes(tStatus) || (tStatus === 'WAITING_FOR_USER' && tRow && tRow.blocked_reason === 'WORKTREE_PREPARING')) {
+            this.db.run("UPDATE tasks SET status = 'INTERRUPTED', blocked_reason = NULL, error = ?, finished_at = ?, updated_at = ? WHERE id = ?", 'Routine run interrupted by restart; not replayed automatically', now, now, taskId);
+          }
+        }
+        this.db.run("UPDATE routine_runs SET status = 'cancelled', reason = ? WHERE id = ? AND status = 'started'", reason, String(row.id));
+        this.db.run("UPDATE routines SET last_status = 'cancelled', updated_at = ? WHERE id = ?", now, rid);
+        count++;
+      }
+      return { reconciled: count };
+    });
   }
 
   failRoutineRunOccurrence(routineId: string, scheduledAt: string, reason: string, status: 'failed' | 'cancelled' | 'skipped' = 'failed'): boolean {

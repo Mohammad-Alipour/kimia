@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AppDatabase, RepositoryStore } from '@kimi-bot/storage';
+import { AppDatabase, MIGRATIONS, RepositoryStore } from '@kimi-bot/storage';
 import {
   SecretCipher,
   UNIVERSAL_PLUGIN_CATALOG,
@@ -185,11 +185,12 @@ describe('Kimia v0.7.0 — Universal Plugin Ecosystem', () => {
     expect(verifySha256Pin('hello', '0000000000000000000000000000000000000000000000000000000000000000')).toBe(false);
   });
 
-  it('migrates cleanly to SQLite schema v7 and rejects malicious local plugin imports', () => {
+  it('migrates cleanly to latest SQLite schema (v7+ universal_plugins table) and rejects malicious local plugin imports', () => {
     const env = makeTestEnv();
     try {
       const ver = (env.appDb.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v;
-      expect(ver).toBe(7);
+      expect(ver).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
+      expect(ver).toBeGreaterThanOrEqual(7);
 
       const badManifest = path.join(env.dir, 'bad.json');
       fs.writeFileSync(badManifest, JSON.stringify({

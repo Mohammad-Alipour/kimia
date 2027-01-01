@@ -223,8 +223,7 @@ function computeTrayState(): 'idle' | 'running' | 'pending' | 'error' {
   if (!orch) return 'idle';
   const sec = orch.securityGetState();
   if (sec.emergencyStopped) return 'error';
-  const pending = orch.store.listApprovals({ status: 'pending' }).length;
-  if (pending > 0) return 'pending';
+  if (orch.store.hasPendingApprovals()) return 'pending';
   const active = orch.turnEngine.activeJobSummaries().length;
   if (active > 0) return 'running';
   const es = orch.turnEngine.engineStatus;
@@ -246,7 +245,8 @@ function buildNativeTrayMenu(): Electron.Menu {
   const allTasks = orch ? orch.store.listTasks({}) : [];
   const runningTasks = allTasks.filter((t) => String(t.status) === 'RUNNING');
   const uniqueActiveAgents = new Set(activeJobs.map((j) => j.agentId));
-  const pendingApprovals = orch ? orch.store.listApprovals({ status: 'pending' }) : [];
+  const pendingApprovals = orch ? orch.store.listApprovals({ status: 'pending', limit: 10 }) : [];
+  const pendingApprovalCount = orch ? orch.store.countApprovals('pending') : 0;
   const emergencyStopped = orch ? orch.securityGetState().emergencyStopped : false;
   const stateLabel = emergencyStopped
     ? 'Stopped'
@@ -319,8 +319,8 @@ function buildNativeTrayMenu(): Electron.Menu {
     runningTasks.length
       ? { label: `Running Tasks (${runningTasks.length})`, submenu: taskSubmenu }
       : { label: 'Running Tasks (0)', enabled: false },
-    pendingApprovals.length
-      ? { label: `Pending Approvals (${pendingApprovals.length})`, submenu: approvalSubmenu }
+    pendingApprovalCount
+      ? { label: `Pending Approvals (${pendingApprovalCount})`, submenu: approvalSubmenu }
       : { label: 'Pending Approvals (0)', enabled: false },
     { type: 'separator' },
     { label: 'Settings…', click: () => dispatchMenuAction('open-settings') },
@@ -380,7 +380,7 @@ function updateTray(): void {
       lastTrayState = nextState;
     }
     const activeJobs = orch.turnEngine.activeJobSummaries();
-    const pending = orch.store.listApprovals({ status: 'pending' }).length;
+    const pending = orch.store.countApprovals('pending');
     const uniqueAgentsCount = new Set(activeJobs.map((j) => j.agentId)).size;
     const runningCount = orch.store.listTasks({}).filter((t) => String(t.status) === 'RUNNING').length;
     const L = trayMenuLabels({ active: uniqueAgentsCount, running: runningCount, pending });
