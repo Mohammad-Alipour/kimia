@@ -26,4 +26,5 @@ export * from './insights/usage-ledger.js';
 export * from './insights/external-benchmarks.js';
 export * from './insights/benchmark-lab.js';
 export * from './insights/recommendation-engine.js';
+export * from './insights/quota-service.js';
 export * from './insights/service.js';

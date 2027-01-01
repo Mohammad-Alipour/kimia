@@ -12,6 +12,7 @@ import {
   estimateBenchmarkRunCost,
   evaluateBenchmarkResponse,
   extractUsageFromRawPayload,
+  fetchOfficialAccountQuota,
   normalizeUsageTokens,
   parseOpenRouterPricingCatalog,
   recommendModels,
@@ -353,5 +354,180 @@ describe('AI Insights v0.6.0 — Capability Matrix, Benchmarks & Recommendations
     expect(frontier.has('a')).toBe(true);
     expect(frontier.has('c')).toBe(true);
     expect(frontier.has('b')).toBe(false);
+  });
+});
+
+describe('AI Insights v0.6.0 — Phase 2 regression tests (budget, export, quota, benchmarks)', () => {
+  it('never double-counts actual + estimated cost on the same request and marks incomplete budgets indeterminate', () => {
+    const appDb = new AppDatabase(':memory:');
+    const svc = new InsightsService(appDb.db);
+    svc.upsertPricingRule(sampleOpenAiRule);
+
+    // Request with BOTH actual reported cost ($0.50) AND estimated API cost
+    svc.recordAttempt({
+      requestId: 'req-both',
+      attemptId: '1',
+      providerId: 'openai',
+      connectionId: 'conn-1',
+      requestedModel: 'gpt-test',
+      servedModel: 'gpt-test',
+      status: 'completed',
+      usageSource: 'provider_reported',
+      inputTokens: 1_000_000,
+      outputTokens: 0,
+      actualReportedCostNusd: usdStringToNusd('0.50'),
+      apiStyle: 'openai',
+      isFinal: true,
+    });
+
+    // Local unpriced request MUST NOT affect billable API budget spend
+    svc.recordAttempt({
+      requestId: 'req-local',
+      attemptId: '1',
+      providerId: 'ollama',
+      connectionId: 'ollama-1',
+      requestedModel: 'llama3',
+      servedModel: 'llama3',
+      status: 'completed',
+      usageSource: 'locally_measured',
+      inputTokens: 1000,
+      outputTokens: 500,
+      apiStyle: 'ollama',
+      isFinal: true,
+    }, { billingModel: 'local' });
+
+    svc.upsertBudget({
+      name: 'API Budget',
+      scopeType: 'global',
+      scopeId: null,
+      period: 'monthly',
+      limitNusd: usdStringToNusd('2.00')!,
+      warningThresholdPct: 80,
+      hardLimit: false,
+      enabled: true,
+      currency: 'USD',
+    });
+
+    const [ev] = svc.evaluateBudgets();
+    // Strictly $0.50 (NOT $0.50 + $1.00 = $1.50!)
+    expect(ev!.spentNusd).toBe('500000000');
+    expect(ev!.actualSpentNusd).toBe('500000000');
+    expect(ev!.estimatedSpentNusd).toBe('0');
+    expect(ev!.status).toBe('ok');
+
+    // Add an unpriced API request -> budget must become 'indeterminate', never falsely 'ok'
+    svc.recordAttempt({
+      requestId: 'req-unpriced',
+      attemptId: '1',
+      providerId: 'openai',
+      connectionId: 'conn-1',
+      requestedModel: 'unknown-model',
+      servedModel: 'unknown-model',
+      status: 'completed',
+      usageSource: 'provider_reported',
+      inputTokens: 100,
+      outputTokens: 100,
+      apiStyle: 'openai',
+      isFinal: true,
+    });
+    const [ev2] = svc.evaluateBudgets();
+    expect(ev2!.status).toBe('indeterminate');
+    expect(ev2!.unpricedRequests).toBe(1);
+  });
+
+  it('exports more than 1000 records cleanly via chunked pagination', () => {
+    const appDb = new AppDatabase(':memory:');
+    const svc = new InsightsService(appDb.db);
+    for (let i = 0; i < 1050; i++) {
+      svc.recordAttempt({
+        requestId: `bulk-${i}`,
+        attemptId: '1',
+        providerId: 'openai',
+        status: 'completed',
+        usageSource: 'provider_reported',
+        inputTokens: 10,
+        outputTokens: 5,
+        isFinal: true,
+      });
+    }
+    const jsonOut = JSON.parse(svc.exportUsage({ preset: 'last_30_days' }, 'json')) as { count: number; records: unknown[] };
+    expect(jsonOut.count).toBe(1050);
+    expect(jsonOut.records).toHaveLength(1050);
+    const csvLines = svc.exportUsage({ preset: 'last_30_days' }, 'csv').trim().split('\n');
+    expect(csvLines.length).toBe(1051); // header + 1050 rows
+  });
+
+  it('syncs official OpenRouter, DeepSeek, and Moonshot balance APIs and handles 401 expiry gracefully', async () => {
+    const orRes = await fetchOfficialAccountQuota({
+      providerId: 'openrouter',
+      apiKey: 'sk-test-or',
+      fetchFn: async () => new Response(JSON.stringify({ data: { limit: 20, usage: 5, limit_remaining: 15, is_free_tier: false } }), { status: 200 }),
+    });
+    expect(orRes.supported).toBe(true);
+    expect(orRes.balanceNusd).toBe('15000000000');
+    expect(orRes.windows).toHaveLength(1);
+
+    const dsRes = await fetchOfficialAccountQuota({
+      providerId: 'deepseek',
+      apiKey: 'sk-test-ds',
+      fetchFn: async () => new Response(JSON.stringify({ is_available: true, balance_infos: [{ currency: 'USD', total_balance: '12.34' }] }), { status: 200 }),
+    });
+    expect(dsRes.balanceNusd).toBe('12340000000');
+
+    const expRes = await fetchOfficialAccountQuota({
+      providerId: 'moonshot',
+      apiKey: 'sk-expired',
+      fetchFn: async () => new Response('{}', { status: 401 }),
+    });
+    expect(expRes.error).toMatch(/401/);
+
+    const unsupRes = await fetchOfficialAccountQuota({
+      providerId: 'cursor',
+      apiKey: 'unused',
+    });
+    expect(unsupRes.supported).toBe(false);
+  });
+
+  it('imports/deletes external benchmarks and recovers interrupted benchmark runs on restart', () => {
+    const appDb = new AppDatabase(':memory:');
+    const svc = new InsightsService(appDb.db);
+    const imp = svc.importExternalBenchmarkResults([{
+      id: 'swe-test-1',
+      sourceId: 'swe-bench-verified',
+      benchmarkName: 'SWE-bench Verified',
+      benchmarkVersion: '2026',
+      providerId: 'anthropic',
+      modelVersion: 'claude-sonnet-4-5',
+      score: 72.4,
+      scoreUnit: '%',
+      evaluationDate: '2026-11-01',
+      evaluationConfig: 'Verified harness',
+      sourceUrl: 'https://www.swebench.com',
+      lastUpdated: '2027-01-01T00:00:00.000Z',
+      verificationStatus: 'independent_verified',
+    }]);
+    expect(imp.imported).toBe(1);
+    expect(svc.listExternalBenchmarkResults()).toHaveLength(1);
+    expect(svc.deleteExternalBenchmarkResult('swe-test-1')).toBe(true);
+    expect(svc.listExternalBenchmarkResults()).toHaveLength(0);
+
+    const run = svc.createBenchmarkRunRecord({
+      targets: [{ connectionId: 'conn-1', providerId: 'openai', modelId: 'gpt-test' }],
+      categories: ['mathematics'],
+      trials: 1,
+      maxBudgetNusd: null,
+      maxRequests: 10,
+      maxTotalTokens: 10000,
+      timeoutMs: 30000,
+      concurrency: 1,
+      temperature: 0,
+      reasoningEffort: null,
+      judgeConnectionId: null,
+      judgeModelId: null,
+      confirmedCost: true,
+    });
+    appDb.db.prepare("UPDATE benchmark_runs SET status = 'running' WHERE id = ?").run(run.id);
+    expect(svc.recoverInterruptedBenchmarkRuns()).toBe(1);
+    expect(svc.listBenchmarkRuns()[0]!.status).toBe('cancelled');
   });
 });

@@ -361,6 +361,28 @@ export const IPC_CONTRACT = {
       requireVision: z.boolean().default(false),
     }),
   },
+  insightsRefreshAccountQuota: { req: z.object({ connectionId: id }) },
+  insightsImportExternalBenchmarks: {
+    req: z.object({
+      results: z.array(z.object({
+        id: z.string().min(1).max(200),
+        sourceId: z.string().min(1).max(100),
+        benchmarkName: z.string().min(1).max(120),
+        benchmarkVersion: z.string().max(80).nullable().optional(),
+        providerId: z.string().max(80).nullable().optional(),
+        modelVersion: z.string().min(1).max(160),
+        score: z.number(),
+        scoreUnit: z.string().max(20).default('%'),
+        evaluationDate: z.string().max(40).nullable().optional(),
+        evaluationConfig: z.string().max(400).nullable().optional(),
+        sourceUrl: z.string().url().max(500),
+        lastUpdated: z.string().min(1).max(40),
+        verificationStatus: z.enum(['independent_verified', 'self_reported', 'community_leaderboard', 'link_only', 'stale']),
+      })).min(1).max(500),
+    }),
+  },
+  insightsDeleteExternalBenchmark: { req: z.object({ id: id }) },
+  insightsBenchmarkRunCancel: { req: z.object({ runId: id }) },
 } as const satisfies Record<string, MethodSpec>;
 
 export type IpcChannelName = keyof typeof IPC_CONTRACT;

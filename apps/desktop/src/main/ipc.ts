@@ -580,5 +580,23 @@ async function dispatch(
       return orch.insights.estimateBenchmarkRun(p as never);
     case 'insightsRecommendModels':
       return orch.insights.getRecommendations(p as never, orch.providers.listConnections());
+    case 'insightsRefreshAccountQuota': {
+      const connId = String(p.connectionId);
+      const stored = orch.providers.getStoredInternal(connId);
+      if (!stored) throw new AppError('NOT_FOUND', 'Provider connection not found');
+      const key = orch.providers.getDecryptedKeyForExecution(stored.secretRef);
+      return orch.insights.refreshAccountQuota({
+        connectionId: stored.id,
+        providerId: stored.providerId,
+        apiKey: key,
+        baseUrl: stored.baseUrl,
+      });
+    }
+    case 'insightsImportExternalBenchmarks':
+      return orch.insights.importExternalBenchmarkResults(p.results as never);
+    case 'insightsDeleteExternalBenchmark':
+      return { deleted: orch.insights.deleteExternalBenchmarkResult(String(p.id)) };
+    case 'insightsBenchmarkRunCancel':
+      return { cancelled: orch.insights.cancelBenchmarkRun(String(p.runId)) };
   }
 }

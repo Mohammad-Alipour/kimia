@@ -263,7 +263,24 @@ export async function streamOpenAiChat(opts: {
   const headers: Record<string, string> = {};
   if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
   const secrets = opts.apiKey ? [opts.apiKey] : [];
-  const res = await openSsePost(`${base}/chat/completions`, headers, { model: opts.model, messages: opts.messages, stream: true }, secrets, opts.signal, opts.timeoutMs ?? 60_000);
+  const bodyPayload: Record<string, unknown> = {
+    model: opts.model,
+    messages: opts.messages,
+    stream: true,
+    stream_options: { include_usage: true },
+  };
+  let res: Response;
+  try {
+    res = await openSsePost(`${base}/chat/completions`, headers, bodyPayload, secrets, opts.signal, opts.timeoutMs ?? 60_000);
+  } catch (err) {
+    // Some older OpenAI-compatible local servers reject stream_options with HTTP 400.
+    if (err instanceof AppError && err.code === 'PROVIDER_HTTP_ERROR' && /HTTP 400/i.test(err.message)) {
+      delete bodyPayload.stream_options;
+      res = await openSsePost(`${base}/chat/completions`, headers, bodyPayload, secrets, opts.signal, opts.timeoutMs ?? 60_000);
+    } else {
+      throw err;
+    }
+  }
   let full = '';
   let modelName = opts.model;
   let usage: Record<string, unknown> | null = null;

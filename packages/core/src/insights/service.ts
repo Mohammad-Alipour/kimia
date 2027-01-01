@@ -37,6 +37,7 @@ import {
 import { addNusd, nusdToUsdNumber, parseOpenRouterPricingCatalog } from './pricing.js';
 import { buildAttemptRecord, mergeAttemptRecords } from './usage-ledger.js';
 import { recommendModels, type ModelEvidencePoint } from './recommendation-engine.js';
+import { fetchOfficialAccountQuota, type LiveQuotaSyncResult } from './quota-service.js';
 
 function rowToAttempt(r: Record<string, unknown>): UsageAttemptRecord {
   return {
@@ -79,27 +80,42 @@ function rowToAttempt(r: Record<string, unknown>): UsageAttemptRecord {
   };
 }
 
-function resolveDateBounds(filter: AnalyticsFilter, now = new Date()): { fromIso: string; toIso: string } {
+function localDayKey(iso: string, timeZone?: string): string {
+  try {
+    const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const d = new Date(iso);
+    const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+    return fmt.format(d);
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
+function resolveDateBounds(filter: AnalyticsFilter, now = new Date(), timeZone?: string): { fromIso: string; toIso: string } {
   const end = filter.toIso ? new Date(filter.toIso) : now;
-  const startOfDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const todayStr = localDayKey(now.toISOString(), tz);
+  const startOfLocalToday = new Date(`${todayStr}T00:00:00.000Z`);
   let start: Date;
   switch (filter.preset) {
     case 'today':
-      start = startOfDay(now);
+      start = startOfLocalToday;
       break;
     case 'last_7_days':
       start = new Date(end.getTime() - 7 * 86_400_000);
       break;
     case 'this_week': {
-      const s = startOfDay(now);
+      const s = new Date(startOfLocalToday.getTime());
       const day = s.getUTCDay() || 7;
       s.setUTCDate(s.getUTCDate() - (day - 1));
       start = s;
       break;
     }
-    case 'this_month':
-      start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    case 'this_month': {
+      const [y, m] = todayStr.split('-').map(Number);
+      start = new Date(Date.UTC(y || now.getUTCFullYear(), (m || now.getUTCMonth() + 1) - 1, 1));
       break;
+    }
     case 'custom':
       start = filter.fromIso ? new Date(filter.fromIso) : new Date(end.getTime() - 30 * 86_400_000);
       break;
@@ -532,10 +548,9 @@ export class InsightsService {
   }
 
   exportUsage(filter: AnalyticsFilter, format: 'csv' | 'json'): string {
-    const records = this.listUsageAttempts(filter, 1000);
-    if (format === 'json') {
-      return JSON.stringify({ exportedAt: new Date().toISOString(), filter, count: records.length, records }, null, 2);
-    }
+    const { fromIso, toIso } = resolveDateBounds(filter);
+    const { sql, params } = buildWhereClause(filter, fromIso, toIso);
+    const pageSize = 500;
     const headers = [
       'timestamp', 'providerId', 'connectionId', 'requestedModel', 'servedModel',
       'agentId', 'projectId', 'sessionId', 'turnId', 'requestId', 'attemptId',
@@ -544,11 +559,99 @@ export class InsightsService {
       'actualReportedCostNusd', 'estimatedApiCostNusd', 'costKind', 'pricingVersion',
       'usageSource', 'verificationLevel',
     ];
+    if (format === 'json') {
+      const all: UsageAttemptRecord[] = [];
+      let offset = 0;
+      while (true) {
+        const rows = this.db.prepare(
+          `SELECT * FROM usage_attempts WHERE ${sql} ORDER BY timestamp DESC LIMIT ? OFFSET ?`,
+        ).all(...params, pageSize, offset) as Array<Record<string, unknown>>;
+        if (rows.length === 0) break;
+        for (const r of rows) all.push(rowToAttempt(r));
+        if (rows.length < pageSize) break;
+        offset += pageSize;
+      }
+      return JSON.stringify({ exportedAt: new Date().toISOString(), filter, count: all.length, records: all }, null, 2);
+    }
     const lines = [headers.join(',')];
-    for (const r of records) {
-      lines.push(headers.map((h) => csvEscape((r as unknown as Record<string, unknown>)[h])).join(','));
+    let offset = 0;
+    while (true) {
+      const rows = this.db.prepare(
+        `SELECT * FROM usage_attempts WHERE ${sql} ORDER BY timestamp DESC LIMIT ? OFFSET ?`,
+      ).all(...params, pageSize, offset) as Array<Record<string, unknown>>;
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        const r = rowToAttempt(row);
+        lines.push(headers.map((h) => csvEscape((r as unknown as Record<string, unknown>)[h])).join(','));
+      }
+      if (rows.length < pageSize) break;
+      offset += pageSize;
     }
     return lines.join('\n') + '\n';
+  }
+
+  async refreshAccountQuota(opts: {
+    connectionId: string;
+    providerId: string;
+    apiKey: string | null;
+    baseUrl?: string | null;
+    fetchFn?: typeof fetch;
+  }): Promise<LiveQuotaSyncResult> {
+    const res = await fetchOfficialAccountQuota(opts);
+    const now = new Date().toISOString();
+    this.db.prepare(
+      `INSERT INTO account_quota_snapshots (connection_id, provider_id, snapshot_json, last_synced_at, last_error, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(connection_id) DO UPDATE SET
+         snapshot_json = excluded.snapshot_json,
+         last_synced_at = COALESCE(excluded.last_synced_at, account_quota_snapshots.last_synced_at),
+         last_error = excluded.last_error,
+         updated_at = excluded.updated_at`,
+    ).run(
+      opts.connectionId,
+      opts.providerId,
+      JSON.stringify({
+        balanceNusd: res.balanceNusd,
+        remainingCredits: res.remainingCredits,
+        currency: res.currency,
+        subscriptionPlan: res.subscriptionPlan,
+        windows: res.windows,
+      }),
+      res.error ? null : now,
+      res.error,
+      now,
+    );
+    return res;
+  }
+
+  importExternalBenchmarkResults(results: ExternalBenchmarkResult[]): { imported: number } {
+    const stmt = this.db.prepare(
+      `INSERT INTO benchmark_results_external (
+        id, source_id, benchmark_name, benchmark_version, provider_id, model_version,
+        score, score_unit, evaluation_date, evaluation_config, source_url, last_updated, verification_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        score = excluded.score,
+        evaluation_date = excluded.evaluation_date,
+        evaluation_config = excluded.evaluation_config,
+        last_updated = excluded.last_updated,
+        verification_status = excluded.verification_status`,
+    );
+    let count = 0;
+    for (const r of results) {
+      stmt.run(
+        r.id, r.sourceId, r.benchmarkName, r.benchmarkVersion ?? null, r.providerId ?? null,
+        r.modelVersion, r.score, r.scoreUnit ?? '%', r.evaluationDate ?? null,
+        r.evaluationConfig ?? null, r.sourceUrl, r.lastUpdated, r.verificationStatus,
+      );
+      count++;
+    }
+    return { imported: count };
+  }
+
+  deleteExternalBenchmarkResult(id: string): boolean {
+    const info = this.db.prepare('DELETE FROM benchmark_results_external WHERE id = ?').run(id);
+    return Number(info.changes ?? 0) > 0;
   }
 
   deleteUsageData(opts?: { beforeIso?: string }): { deleted: number } {
@@ -661,29 +764,67 @@ export class InsightsService {
         agentId: rule.scopeType === 'agent' && rule.scopeId ? rule.scopeId : undefined,
         projectId: rule.scopeType === 'project' && rule.scopeId ? rule.scopeId : undefined,
       };
-      const summary = this.getUsageAnalytics(filter);
-      const actual = summary.actualReportedCostNusd ?? '0';
-      const est = summary.estimatedApiCostNusd ?? '0';
-      const spent = addNusd(actual, est);
+      const { fromIso, toIso } = resolveDateBounds(filter);
+      const { sql, params } = buildWhereClause(filter, fromIso, toIso);
+      const rows = this.db.prepare(
+        `SELECT actual_reported_cost_nusd, estimated_api_cost_nusd, cost_kind
+         FROM usage_attempts WHERE ${sql}`,
+      ).all(...params) as Array<{ actual_reported_cost_nusd: string | null; estimated_api_cost_nusd: string | null; cost_kind: string }>;
+
+      // Effective per-request spend: actual_reported takes strict precedence over estimated_api.
+      // NEVER add both values from the same request (prevents double counting).
+      // Subscription and local_unpriced rows are excluded from billable API budget spend.
+      let actualAcc = 0n;
+      let estimatedOnlyAcc = 0n;
+      let effectiveAcc = 0n;
+      let unpricedRequests = 0;
+
+      for (const r of rows) {
+        if (r.cost_kind === 'subscription_included' || r.cost_kind === 'local_unpriced') continue;
+        if (r.actual_reported_cost_nusd !== null && r.actual_reported_cost_nusd !== '') {
+          try {
+            const v = BigInt(r.actual_reported_cost_nusd);
+            actualAcc += v;
+            effectiveAcc += v;
+          } catch {
+            unpricedRequests++;
+          }
+        } else if (r.estimated_api_cost_nusd !== null && r.estimated_api_cost_nusd !== '') {
+          try {
+            const v = BigInt(r.estimated_api_cost_nusd);
+            estimatedOnlyAcc += v;
+            effectiveAcc += v;
+          } catch {
+            unpricedRequests++;
+          }
+        } else {
+          unpricedRequests++;
+        }
+      }
+
+      const spent = effectiveAcc.toString();
+      const actual = actualAcc.toString();
+      const est = estimatedOnlyAcc.toString();
       const limitNum = nusdToUsdNumber(rule.limitNusd) ?? 0;
       const spentNum = nusdToUsdNumber(spent) ?? 0;
       const pct = limitNum > 0 ? Math.round((spentNum / limitNum) * 1000) / 10 : null;
       let status: BudgetEvaluation['status'] = 'ok';
-      let note = rule.hardLimit ? 'Soft enforcement check active before new runs.' : 'Advisory budget warning only.';
-      if (pct !== null && pct >= 100) status = 'exceeded';
-      else if (pct !== null && pct >= rule.warningThresholdPct) status = 'warning';
-      else if (summary.coverage.unpricedRequests > 0 && spentNum === 0) {
+      let note = rule.hardLimit ? 'Advisory pre-check active (actual spend depends on provider billing).' : 'Advisory budget warning only.';
+      if (pct !== null && pct >= 100) {
+        status = 'exceeded';
+      } else if (pct !== null && pct >= rule.warningThresholdPct) {
+        status = 'warning';
+      } else if (unpricedRequests > 0) {
+        // Never declare a budget definitively OK when some requests have unknown cost.
         status = 'indeterminate';
-        note = `Cannot guarantee budget: ${summary.coverage.unpricedRequests} request(s) lack pricing data.`;
-      } else if (summary.coverage.unpricedRequests > 0) {
-        note += ` Note: ${summary.coverage.unpricedRequests} request(s) lack pricing data.`;
+        note = `Incomplete cost data: ${unpricedRequests} request(s) lack pricing data, so budget compliance cannot be guaranteed.`;
       }
       return {
         rule,
         spentNusd: spent,
         actualSpentNusd: actual,
         estimatedSpentNusd: est,
-        unpricedRequests: summary.coverage.unpricedRequests,
+        unpricedRequests,
         percentUsed: pct,
         status,
         note,
@@ -789,6 +930,20 @@ export class InsightsService {
       finishedAt: r.finished_at ? String(r.finished_at) : null,
       error: r.error ? String(r.error) : null,
     }));
+  }
+
+  cancelBenchmarkRun(runId: string): boolean {
+    const info = this.db.prepare(
+      `UPDATE benchmark_runs SET status = 'cancelled', finished_at = ? WHERE id = ? AND status IN ('pending', 'running')`,
+    ).run(new Date().toISOString(), runId);
+    return Number(info.changes ?? 0) > 0;
+  }
+
+  recoverInterruptedBenchmarkRuns(): number {
+    const info = this.db.prepare(
+      `UPDATE benchmark_runs SET status = 'cancelled', finished_at = ?, error = 'Interrupted by application restart' WHERE status = 'running'`,
+    ).run(new Date().toISOString());
+    return Number(info.changes ?? 0);
   }
 
   createBenchmarkRunRecord(config: BenchmarkRunConfig): BenchmarkRunSummary {

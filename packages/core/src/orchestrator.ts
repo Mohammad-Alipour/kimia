@@ -200,6 +200,7 @@ export class Orchestrator {
       onExternalSessionsCloseForConnection: (id) => { void this.turnEngine.closeExternalSessionsForConnection(id); },
     });
     this.insights = new InsightsService(this.db.db);
+    this.insights.recoverInterruptedBenchmarkRuns();
     this.turnEngine.setUsageRecorder((ev) => {
       try {
         const extracted = extractUsageFromRawPayload(ev.usage, ev.apiStyle);

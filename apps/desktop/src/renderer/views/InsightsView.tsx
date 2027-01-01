@@ -415,6 +415,17 @@ export function InsightsView(): React.ReactElement {
     }
   };
 
+  const handleRefreshQuota = async (connectionId: string) => {
+    try {
+      const res = (await api('insightsRefreshAccountQuota', { connectionId })) as { supported: boolean; note: string; error: string | null };
+      if (res.error) setToast(`Quota sync error: ${res.error}`);
+      else setToast(res.note);
+      await loadAll();
+    } catch (err) {
+      setToast(`Quota sync failed: ${(err as Error).message}`);
+    }
+  };
+
   const handleApplyRecommendation = async (connectionId: string | null, modelId: string) => {
     if (!connectionId || !activeAgentId) {
       setToast('Select an active agent in Chat and ensure the recommended model is connected.');
@@ -670,7 +681,12 @@ export function InsightsView(): React.ReactElement {
                       <h3>{acc.accountLabel}</h3>
                       <div className="ins-sub-cell">{acc.providerId} · {acc.accountStatus}</div>
                     </div>
-                    {acc.stale && <span className="ins-badge warn">Stale</span>}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      {acc.stale && <span className="ins-badge warn">Stale</span>}
+                      <button className="btn btn-sm" onClick={() => void handleRefreshQuota(acc.connectionId)} data-testid={`refresh-quota-${acc.connectionId}`}>
+                        <RefreshCw size={12} /> Sync
+                      </button>
+                    </div>
                   </div>
                   <div className="ins-kv-list">
                     <div className="ins-kv"><span>Balance</span><span>{acc.balanceNusd ? fmtNusd(acc.balanceNusd, acc.currency) : 'Unavailable'}</span></div>
