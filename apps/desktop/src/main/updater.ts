@@ -69,6 +69,30 @@ interface VerifiedReleaseInfo {
   downloadUrl: string;
 }
 
+interface VerifiedReleaseSnapshot {
+  readonly channel: ReleaseChannel;
+  readonly version: string;
+  readonly publishedAt: string | null;
+  readonly releaseNotes: string;
+  readonly releasePageUrl: string;
+  readonly assetFileName: string;
+  readonly downloadUrl: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+  readonly manifest: ReleaseManifest;
+}
+
+interface StagedUpdateAsset {
+  readonly generation: number;
+  readonly channel: ReleaseChannel;
+  readonly version: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+  readonly assetFileName: string;
+  readonly stagedDir: string;
+  readonly stagedAppPath: string;
+}
+
 const MAX_META_BYTES = 8 * 1024 * 1024;
 const MAX_SIG_BYTES = 64 * 1024;
 
@@ -252,17 +276,17 @@ export class AppUpdateManager {
   private testMode: boolean;
   private testFeedBase: string | null = null;
 
-  private manifest: ReleaseManifest | null = null;
-  private downloadUrl: string | null = null;
-  private expectedSha256: string | null = null;
-  private expectedSizeBytes: number | null = null;
+  private verifiedRelease: VerifiedReleaseSnapshot | null = null;
+  private stagedAsset: StagedUpdateAsset | null = null;
 
-  private stagedDir: string | null = null;
-  private stagedAppPath: string | null = null;
+  private operationGen = 0;
+  private checkSeq = 0;
 
   private downloadPromise: Promise<UpdateState> | null = null;
   private downloadAbort: AbortController | null = null;
   private checkPromise: Promise<UpdateState> | null = null;
+  private checkPromiseGen = -1;
+  private checkPromiseChannel: ReleaseChannel | null = null;
   private installPromise: Promise<InstallResponse> | null = null;
   private initialTimer: NodeJS.Timeout | null = null;
   private intervalTimer: NodeJS.Timeout | null = null;
@@ -369,20 +393,47 @@ export class AppUpdateManager {
     if (!this.disposed) this.deps.emit(this.getState());
   }
 
+  private invalidateInFlightOperations(): void {
+    this.operationGen += 1;
+    this.checkSeq += 1;
+    if (this.downloadAbort) {
+      try { this.downloadAbort.abort(); } catch { /* ignore */ }
+    }
+  }
+
+  private clearStagedDirSafely(dir: string | null): void {
+    if (!dir) return;
+    const stagingRoot = path.resolve(this.userDataDir, 'updates', 'staging');
+    const resolved = path.resolve(dir);
+    if (!resolved.startsWith(`${stagingRoot}${path.sep}`)) return;
+    try { fs.rmSync(resolved, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+
   applySettings(settings: { autoCheckUpdates: boolean; autoDownloadUpdates: boolean; betaUpdates: boolean }): void {
-    const channelChanged = this.state.channel !== (settings.betaUpdates ? 'beta' : 'stable');
+    const nextChannel: ReleaseChannel = settings.betaUpdates ? 'beta' : 'stable';
+    const channelChanged = this.state.channel !== nextChannel;
     this.state.autoCheck = settings.autoCheckUpdates;
     this.state.autoDownload = settings.autoDownloadUpdates;
-    this.state.channel = settings.betaUpdates ? 'beta' : 'stable';
+    this.state.channel = nextChannel;
     if (channelChanged) {
-      // Switching channels invalidates any cached download/staged bundle from previous channel
-      this.stagedAppPath = null;
-      this.stagedDir = null;
-      this.manifest = null;
-      if (!this.downloadPromise && this.state.status !== 'installing') {
+      this.invalidateInFlightOperations();
+      if (!this.installPromise && this.state.status !== 'installing') {
+        const previousStagedDir = this.stagedAsset?.stagedDir ?? null;
+        this.stagedAsset = null;
+        this.verifiedRelease = null;
+        this.clearStagedDirSafely(previousStagedDir);
         this.state.status = 'idle';
-        this.state.statusMessage = 'Update channel changed. Click Check for Updates.';
+        this.state.latestVersion = null;
+        this.state.assetFileName = null;
+        this.state.downloadSizeBytes = null;
+        this.state.releaseNotes = '';
+        this.state.releaseDate = null;
+        this.state.statusMessage = 'Update channel changed. Click Check for Updates to load verified releases for this channel.';
         this.state.percent = null;
+        this.state.bytesPerSecond = null;
+        this.state.transferredBytes = null;
+        this.state.totalBytes = null;
+        this.state.lastError = null;
       }
     }
     this.restartTimers();
@@ -407,21 +458,20 @@ export class AppUpdateManager {
     this.intervalTimer.unref?.();
   }
 
-  private fetchApiRelease(): Promise<Record<string, unknown>> {
+  private fetchApiRelease(channel: ReleaseChannel): Promise<Record<string, unknown>> {
     if (this.testFeedBase) {
-      return httpGetBuffer(`${this.testFeedBase}/release?channel=${this.state.channel}`, {
+      return httpGetBuffer(`${this.testFeedBase}/release?channel=${encodeURIComponent(channel)}`, {
         allowLoopbackTest: true, kind: 'github-api', maxBytes: MAX_META_BYTES, timeoutMs: 20_000,
       }).then(({ body }) => JSON.parse(body.toString('utf8')) as Record<string, unknown>);
     }
-    const url = this.state.channel === 'beta' ? KIMIA_GITHUB_RELEASES_LIST_API : KIMIA_GITHUB_RELEASES_API;
+    const url = channel === 'beta' ? KIMIA_GITHUB_RELEASES_LIST_API : KIMIA_GITHUB_RELEASES_API;
     return httpGetBuffer(url, {
       allowLoopbackTest: false, kind: 'github-api', maxBytes: MAX_META_BYTES, timeoutMs: 20_000,
     }).then(({ body }) => {
       const parsed = JSON.parse(body.toString('utf8')) as unknown;
       if (Array.isArray(parsed)) {
-        const betaChannel: ReleaseChannel = this.state.channel;
         const candidates = parsed.filter((r) => r && typeof r === 'object' && !(r as Record<string, unknown>).draft
-          && (betaChannel === 'beta' || !(r as Record<string, unknown>).prerelease)) as Array<Record<string, unknown>>;
+          && (channel === 'beta' || !(r as Record<string, unknown>).prerelease)) as Array<Record<string, unknown>>;
         candidates.sort((a, b) => semver.rcompare(String(a.tag_name ?? '0.0.0').replace(/^v/, ''), String(b.tag_name ?? '0.0.0').replace(/^v/, '')));
         if (!candidates.length) throw new AppError('NO_RELEASES', 'No published releases found on the selected channel');
         return candidates[0]!;
@@ -430,13 +480,13 @@ export class AppUpdateManager {
     });
   }
 
-  private async resolveReleaseInfo(): Promise<VerifiedReleaseInfo> {
-    const r = await this.fetchApiRelease();
+  private async resolveReleaseInfo(channel: ReleaseChannel): Promise<VerifiedReleaseInfo> {
+    const r = await this.fetchApiRelease(channel);
     if (r.draft) throw new AppError('RELEASE_DRAFT', 'Draft releases are not offered as stable updates');
     const tagName = String(r.tag_name ?? '');
     const version = tagName.replace(/^v/, '');
     if (!semver.valid(version)) throw new AppError('RELEASE_MANIFEST_INVALID', `Release tag is not valid SemVer: ${tagName.slice(0, 40)}`);
-    if (this.state.channel === 'stable' && r.prerelease === true) {
+    if (channel === 'stable' && r.prerelease === true) {
       return { version, publishedAt: null, releasePageUrl: KIMIA_RELEASES_URL, manifest: null, asset: null, downloadUrl: '' };
     }
 
@@ -471,8 +521,8 @@ export class AppUpdateManager {
     if (manifest.platform !== process.platform) {
       throw new AppError('ARCH_MISMATCH', `Manifest platform ${manifest.platform} does not match ${process.platform}`);
     }
-    if (manifest.channel !== this.state.channel) {
-      throw new AppError('RELEASE_MANIFEST_INVALID', `Manifest channel ${manifest.channel} does not match selected ${this.state.channel}`);
+    if (manifest.channel !== channel) {
+      throw new AppError('RELEASE_MANIFEST_INVALID', `Manifest channel ${manifest.channel} does not match selected ${channel}`);
     }
     if (manifest.minCurrentVersion && semver.valid(manifest.minCurrentVersion) && semver.lt(this.state.currentVersion, manifest.minCurrentVersion)) {
       throw new AppError('UPGRADE_PATH_TOO_OLD', `Direct update from ${this.state.currentVersion} is not supported; minimum version is ${manifest.minCurrentVersion}`);
@@ -504,18 +554,28 @@ export class AppUpdateManager {
   }
 
   check(_manual = true): Promise<UpdateState> {
-    if (this.checkPromise) return this.checkPromise;
-    if (this.state.status === 'installing') {
+    if (this.state.status === 'installing' || this.installPromise) return Promise.resolve(this.getState());
+    if (this.downloadPromise || this.state.status === 'downloading' || this.state.status === 'preparing') {
+      // A download or preparation is in progress: do not mutate its status or overwrite its verified snapshot.
       return Promise.resolve(this.getState());
     }
-    this.checkPromise = (async () => {
+    if (this.checkPromise && this.checkPromiseGen === this.operationGen && this.checkPromiseChannel === this.state.channel) {
+      return this.checkPromise;
+    }
+    const channel = this.state.channel;
+    const gen = this.operationGen;
+    const seq = ++this.checkSeq;
+    const isCurrent = () => !this.disposed && gen === this.operationGen && seq === this.checkSeq && channel === this.state.channel;
+
+    const run = (async (): Promise<UpdateState> => {
       this.state.status = 'checking';
       this.state.lastError = null;
       this.state.retryAttempt = 0;
       this.state.statusMessage = 'Checking GitHub Releases for the latest release…';
       this.push();
       try {
-        const info = await this.resolveReleaseInfo();
+        const info = await this.resolveReleaseInfo(channel);
+        if (!isCurrent()) return this.getState();
         const { manifest, asset } = info;
         if (!manifest || !asset) {
           this.state.status = 'not-available';
@@ -524,20 +584,39 @@ export class AppUpdateManager {
           this.push();
           return this.getState();
         }
-        this.manifest = manifest;
-        this.downloadUrl = info.downloadUrl;
-        this.expectedSha256 = asset.sha256;
-        this.expectedSizeBytes = asset.sizeBytes;
+
+        const snapshot: VerifiedReleaseSnapshot = Object.freeze({
+          channel,
+          version: info.version,
+          publishedAt: info.publishedAt,
+          releaseNotes: sanitizeReleaseNotes(manifest.releaseNotes || ''),
+          releasePageUrl: info.releasePageUrl,
+          assetFileName: asset.fileName,
+          downloadUrl: info.downloadUrl,
+          sha256: asset.sha256,
+          sizeBytes: asset.sizeBytes,
+          manifest,
+        });
+        this.verifiedRelease = snapshot;
 
         this.state.latestVersion = info.version;
         this.state.releaseDate = info.publishedAt;
-        this.state.releaseNotes = sanitizeReleaseNotes(manifest.releaseNotes || '');
+        this.state.releaseNotes = snapshot.releaseNotes;
         this.state.releasePageUrl = info.releasePageUrl;
         this.state.downloadSizeBytes = asset.sizeBytes;
         this.state.assetFileName = asset.fileName;
         this.state.lastCheckedAt = new Date().toISOString();
         this.state.lastError = null;
         this.state.percent = null;
+        this.state.bytesPerSecond = null;
+        this.state.transferredBytes = null;
+        this.state.totalBytes = null;
+
+        if (this.stagedAsset && this.stagedAsset.version !== info.version) {
+          const oldDir = this.stagedAsset.stagedDir;
+          this.stagedAsset = null;
+          this.clearStagedDirSafely(oldDir);
+        }
 
         const cmp = semver.compare(info.version, this.state.currentVersion);
         if (cmp > 0) {
@@ -557,13 +636,19 @@ export class AppUpdateManager {
         }
         return this.getState();
       } catch (err) {
+        if (!isCurrent()) return this.getState();
         this.applyError(err);
         return this.getState();
-      } finally {
-        this.checkPromise = null;
       }
     })();
-    return this.checkPromise;
+
+    const tracked = run.finally(() => {
+      if (this.checkPromise === tracked) this.checkPromise = null;
+    });
+    this.checkPromise = tracked;
+    this.checkPromiseGen = gen;
+    this.checkPromiseChannel = channel;
+    return tracked;
   }
 
   private applyError(err: unknown): void {
@@ -590,14 +675,20 @@ export class AppUpdateManager {
 
   download(): Promise<UpdateState> {
     if (this.downloadPromise) return this.downloadPromise;
-    this.downloadPromise = this.performDownload().finally(() => {
-      this.downloadPromise = null;
-      this.downloadAbort = null;
+    if (this.state.status === 'installing' || this.installPromise) return Promise.resolve(this.getState());
+    const gen = ++this.operationGen;
+    this.checkSeq += 1;
+    const run = this.performDownload(gen).finally(() => {
+      if (this.downloadPromise === run) {
+        this.downloadPromise = null;
+        this.downloadAbort = null;
+      }
     });
-    return this.downloadPromise;
+    this.downloadPromise = run;
+    return run;
   }
 
-  private async performDownload(): Promise<UpdateState> {
+  private async performDownload(gen: number): Promise<UpdateState> {
     if (this.state.status === 'installing' || this.installPromise) {
       this.state.statusMessage = 'Update installation is already in progress.';
       this.push();
@@ -611,23 +702,29 @@ export class AppUpdateManager {
     }
     if (this.state.status !== 'available') {
       await this.check(false);
-      if (this.getState().status !== 'available') return this.getState();
+      if (this.disposed || gen !== this.operationGen || String(this.state.status) !== 'available') return this.getState();
     }
-    // Re-verify version is strictly newer right before starting download (no downgrade download)
-    if (!this.state.latestVersion || !semver.gt(this.state.latestVersion, this.state.currentVersion) || !this.expectedSha256 || !this.expectedSizeBytes || !this.downloadUrl || !this.expectedSizeBytes) {
-      this.state.status = 'not-available';
-      this.state.statusMessage = 'No newer verified version available to download (downgrade is not permitted).';
-      this.push();
+    const snapshot = this.verifiedRelease;
+    if (!snapshot || snapshot.channel !== this.state.channel || !snapshot.version || snapshot.version !== this.state.latestVersion
+      || !semver.gt(snapshot.version, this.state.currentVersion) || snapshot.sizeBytes <= 0 || !snapshot.sha256 || !snapshot.downloadUrl) {
+      if (gen === this.operationGen) {
+        this.state.status = 'not-available';
+        this.state.statusMessage = 'No newer verified version available to download (downgrade is not permitted).';
+        this.push();
+      }
       return this.getState();
     }
-    const version = this.state.latestVersion;
-    const sha256 = this.expectedSha256;
-    const sizeBytes = this.expectedSizeBytes;
+
+    const version = snapshot.version;
+    const sha256 = snapshot.sha256;
+    const sizeBytes = snapshot.sizeBytes;
+    const downloadUrl = snapshot.downloadUrl;
 
     const downloadsDir = path.join(this.userDataDir, 'updates', 'downloads');
     fs.mkdirSync(downloadsDir, { recursive: true, mode: 0o700 });
-    const cachedZip = path.join(downloadsDir, path.basename(this.state.assetFileName || `Kimia-${version}-update.zip`));
-    const partZip = `${cachedZip}.part-${process.pid}`;
+    const cachedZip = path.join(downloadsDir, path.basename(snapshot.assetFileName || `Kimia-${version}-update.zip`));
+    const partZip = `${cachedZip}.part-${process.pid}-${gen}`;
+    let ownedStagedDir: string | null = null;
 
     try {
       const st = fs.statfsSync(downloadsDir);
@@ -647,6 +744,10 @@ export class AppUpdateManager {
 
       const abort = new AbortController();
       this.downloadAbort = abort;
+      if (this.disposed || gen !== this.operationGen) return this.getState();
+
+      const previousStagedDir = this.stagedAsset?.stagedDir ?? null;
+      this.stagedAsset = null;
 
       if (!useCached) {
         this.state.status = 'downloading';
@@ -662,10 +763,11 @@ export class AppUpdateManager {
           let attempt = 0;
           for (;;) {
             try {
-              await streamDownloadToFile(this.downloadUrl!, partZip, sizeBytes, sha256, {
+              await streamDownloadToFile(downloadUrl, partZip, sizeBytes, sha256, {
                 allowLoopbackTest: this.testMode,
                 signal: abort.signal,
                 onProgress: (received, total, bps) => {
+                  if (this.disposed || abort.signal.aborted || gen !== this.operationGen) return;
                   const now = Date.now();
                   this.state.percent = total > 0 ? Math.round(Math.min(100, (received / total) * 100) * 10) / 10 : null;
                   this.state.transferredBytes = received;
@@ -681,22 +783,28 @@ export class AppUpdateManager {
               break;
             } catch (dlErr) {
               const msg = String((dlErr as Error)?.message ?? dlErr);
-              const transient = !abort.signal.aborted && (dlErr as { code?: string })?.code !== 'CHECKSUM_MISMATCH' && /ETIMEDOUT|ECONNRESET|EPIPE|socket hang up|ECONNREFUSED/i.test(msg);
+              const transient = !abort.signal.aborted && gen === this.operationGen && (dlErr as { code?: string })?.code !== 'CHECKSUM_MISMATCH' && /ETIMEDOUT|ECONNRESET|EPIPE|socket hang up|ECONNREFUSED/i.test(msg);
               if (!transient || attempt >= maxAttempts - 1) throw dlErr;
               attempt += 1;
+              if (this.disposed || gen !== this.operationGen) throw new AppError('CANCELLED', 'Cancelled');
               this.state.retryAttempt = attempt;
               this.state.statusMessage = `Connection interrupted — retrying download (${attempt}/${maxAttempts - 1})…`;
               this.push();
               await new Promise((r) => setTimeout(r, attempt === 1 ? 2000 : 5000));
-              if (abort.signal.aborted) throw new AppError('CANCELLED', 'Cancelled');
+              if (abort.signal.aborted || gen !== this.operationGen || this.disposed) throw new AppError('CANCELLED', 'Cancelled');
             }
           }
+          if (abort.signal.aborted || gen !== this.operationGen || this.disposed) throw new AppError('CANCELLED', 'Cancelled');
           fs.renameSync(partZip, cachedZip);
         } catch (err) {
           try { fs.rmSync(partZip, { force: true }); } catch { /* ignore */ }
+          if (this.disposed || gen !== this.operationGen || snapshot.channel !== this.state.channel) {
+            return this.getState();
+          }
           if (abort.signal.aborted || (err as AppError)?.code === 'CANCELLED') {
             this.state.status = 'available';
             this.state.percent = null;
+            this.state.bytesPerSecond = null;
             this.state.lastError = null;
             this.state.statusMessage = 'Download cancelled. You can download again whenever ready.';
             this.push();
@@ -706,6 +814,12 @@ export class AppUpdateManager {
         }
       }
 
+      if (this.disposed || gen !== this.operationGen || snapshot.channel !== this.state.channel) {
+        this.clearStagedDirSafely(previousStagedDir);
+        return this.getState();
+      }
+      this.clearStagedDirSafely(previousStagedDir);
+
       this.state.status = 'preparing';
       this.state.percent = 100;
       this.state.statusMessage = 'Verifying archive and staging Kimia.app…';
@@ -713,39 +827,60 @@ export class AppUpdateManager {
 
       const stagingRoot = path.join(this.userDataDir, 'updates', 'staging');
       fs.mkdirSync(stagingRoot, { recursive: true, mode: 0o700 });
-      // Clean prior session staging dirs (only inside our own stagingRoot)
-      for (const name of fs.readdirSync(stagingRoot)) {
-        if (path.resolve(this.stagedDir ?? '') !== path.resolve(path.join(stagingRoot, name))) {
-          try { fs.rmSync(path.join(stagingRoot, name), { recursive: true, force: true }); } catch { /* ignore */ }
-        }
-      }
-      const stagedDir = path.join(stagingRoot, `v${version}-${crypto.randomBytes(4).toString('hex')}`);
+      const stagedDir = path.join(stagingRoot, `v${version}-${snapshot.channel}-${gen}-${crypto.randomBytes(4).toString('hex')}`);
+      ownedStagedDir = stagedDir;
       await extractZipSafely(cachedZip, stagedDir);
+      if (this.disposed || gen !== this.operationGen || abort.signal.aborted || snapshot.channel !== this.state.channel) {
+        this.clearStagedDirSafely(stagedDir);
+        return this.getState();
+      }
       const stagedApp = path.join(stagedDir, 'Kimia.app');
-      const info = validateMacAppBundle(stagedApp, process.arch as CpuArch, version);
-      this.stagedDir = stagedDir;
-      this.stagedAppPath = stagedApp;
+      validateMacAppBundle(stagedApp, process.arch as CpuArch, version);
+      if (this.disposed || gen !== this.operationGen || snapshot.channel !== this.state.channel) {
+        this.clearStagedDirSafely(stagedDir);
+        return this.getState();
+      }
+
+      this.stagedAsset = Object.freeze({
+        generation: gen,
+        channel: snapshot.channel,
+        version,
+        sha256,
+        sizeBytes,
+        assetFileName: snapshot.assetFileName,
+        stagedDir,
+        stagedAppPath: stagedApp,
+      });
+      ownedStagedDir = null; // published; owned by this.stagedAsset now
 
       this.state.status = 'downloaded';
       this.state.percent = 100;
       this.state.lastError = null;
       this.state.statusMessage = `Update ${version} verified (SHA-256 + Ed25519 signature) and ready.`;
-      void info;
       this.push();
       return this.getState();
     } catch (err) {
       try { fs.rmSync(partZip, { force: true }); } catch { /* ignore */ }
+      if (ownedStagedDir) this.clearStagedDirSafely(ownedStagedDir);
+      if (this.disposed || gen !== this.operationGen || snapshot.channel !== this.state.channel) {
+        return this.getState();
+      }
       this.applyError(err);
       return this.getState();
     }
   }
 
   cancelDownload(): UpdateState {
-    if (this.downloadAbort) {
-      try { this.downloadAbort.abort(); } catch { /* ignore */ }
-      this.state.statusMessage = 'Cancelling download…';
-      this.push();
-    }
+    if (this.state.status === 'installing' || this.installPromise) return this.getState();
+    const active = Boolean(this.downloadPromise) || this.state.status === 'downloading' || this.state.status === 'preparing';
+    if (!active) return this.getState();
+    this.invalidateInFlightOperations();
+    this.state.status = this.verifiedRelease ? 'available' : 'idle';
+    this.state.percent = null;
+    this.state.bytesPerSecond = null;
+    this.state.lastError = null;
+    this.state.statusMessage = this.verifiedRelease ? 'Download cancelled. You can download again whenever ready.' : 'Download cancelled.';
+    this.push();
     return this.getState();
   }
 
@@ -787,7 +922,7 @@ export class AppUpdateManager {
     const s = this.deps.orch.appGetState();
     return evaluateInstallGuard({
       status: statusOverride ?? this.state.status,
-      guidedInstallAllowed: this.getState().canGuidedInstall && Boolean(this.stagedAppPath && fs.existsSync(this.stagedAppPath)),
+      guidedInstallAllowed: this.getState().canGuidedInstall && Boolean(this.stagedAsset && fs.existsSync(this.stagedAsset.stagedAppPath)),
       activeRuns: Number(s.activeRuns ?? 0),
       queuedJobs: Number(s.queuedJobs ?? 0),
       openingJobs: Number(s.openingJobs ?? 0),
@@ -814,14 +949,19 @@ export class AppUpdateManager {
     if (process.platform !== 'darwin') {
       return { ok: false, code: 'UNSUPPORTED_PLATFORM', message: 'In-app guided install is only supported on macOS.', reasons: [] };
     }
-    if (!this.stagedAppPath || !this.stagedDir) {
+    const staged = this.stagedAsset;
+    if (!staged) {
       const g = this.activeBlockersSnapshot('not-downloaded');
       this.logInstallBlocked(g.code, g.reasons.length);
       return { ok: false, code: g.code, message: g.reasons.join('; '), reasons: g.reasons };
     }
+    if (staged.generation !== this.operationGen || staged.channel !== this.state.channel) {
+      return { ok: false, code: 'UPDATE_STAGED_SUPERSEDED', message: 'Staged update no longer matches the active channel or verified release; run Check for Updates and download again.', reasons: [] };
+    }
+    const installGen = this.operationGen;
     // Scope invariant: staged bundle must live inside our own updates/staging directory.
     const stagingRoot = path.resolve(this.userDataDir, 'updates', 'staging');
-    if (!path.resolve(this.stagedAppPath).startsWith(`${stagingRoot}${path.sep}`)) {
+    if (!path.resolve(staged.stagedAppPath).startsWith(`${stagingRoot}${path.sep}`)) {
       return { ok: false, code: 'STAGED_SCOPE_VIOLATION', message: 'Staged update path is outside managed staging directory.', reasons: [] };
     }
 
@@ -846,14 +986,18 @@ export class AppUpdateManager {
         return { ok: false, code: 'UPDATE_BACKUP_FAILED', message: msg, reasons: [msg] };
       }
 
-      // 3. Re-validate staged bundle AND re-check active work AFTER async backup (race-condition closure).
-      const version = this.state.latestVersion;
-      if (!version || !this.stagedAppPath || !fs.existsSync(this.stagedAppPath)) {
+      // 3. Re-validate exact staged snapshot AND re-check generation/channel/active work AFTER async backup (race closure).
+      const version = staged.version;
+      if (this.disposed || installGen !== this.operationGen || this.stagedAsset !== staged || staged.channel !== this.state.channel) {
+        this.deps.orch.setUpdateMaintenanceMode(false);
+        return { ok: false, code: 'UPDATE_STAGED_SUPERSEDED', message: 'Update channel or staged release changed during preparation; install cancelled before touching the application.', reasons: [] };
+      }
+      if (!fs.existsSync(staged.stagedAppPath)) {
         this.deps.orch.setUpdateMaintenanceMode(false);
         return { ok: false, code: 'UPDATE_STAGED_MISSING', message: 'Staged update bundle disappeared before install; nothing was changed.', reasons: [] };
       }
       try {
-        validateMacAppBundle(this.stagedAppPath, process.arch as CpuArch, version);
+        validateMacAppBundle(staged.stagedAppPath, process.arch as CpuArch, version);
       } catch (err) {
         this.deps.orch.setUpdateMaintenanceMode(false);
         const msg = `Staged bundle failed re-validation before install; nothing was changed: ${String((err as Error).message).slice(0, 160)}`;
@@ -881,7 +1025,7 @@ export class AppUpdateManager {
         helperPath,
         String(process.pid),
         this.bundlePath,
-        this.stagedAppPath,
+        staged.stagedAppPath,
         resultPath,
         version,
         process.arch,
@@ -935,6 +1079,8 @@ export class AppUpdateManager {
 
   dispose(): void {
     this.disposed = true;
+    this.operationGen += 1;
+    this.checkSeq += 1;
     if (this.initialTimer) clearTimeout(this.initialTimer);
     if (this.intervalTimer) clearInterval(this.intervalTimer);
     if (this.downloadAbort) {
