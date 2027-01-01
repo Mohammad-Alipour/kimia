@@ -1030,8 +1030,21 @@ export class InsightsService {
          FROM usage_attempts WHERE provider_id = ? AND (served_model = ? OR requested_model = ?)`,
       ).get(entry.providerId, entry.modelId, entry.modelId) as { cnt?: number; ok_cnt?: number; tps?: number | null } | undefined;
       const sources: string[] = [];
-      const qualityScore = labAgg?.q !== null && labAgg?.q !== undefined ? Number(labAgg.q) : null;
-      if (qualityScore !== null) sources.push('Kimia Benchmark Lab');
+      let qualityScore = labAgg?.q !== null && labAgg?.q !== undefined ? Number(labAgg.q) : null;
+      if (qualityScore !== null) {
+        sources.push('Kimia Benchmark Lab');
+      } else {
+        // Use imported verified external benchmark results (never self-reported without label) when no local run exists.
+        const extAgg = this.db.prepare(
+          `SELECT AVG(score) AS q, GROUP_CONCAT(DISTINCT source_id) AS srcs
+           FROM benchmark_results_external
+           WHERE model_version = ? AND score_unit = '%' AND verification_status IN ('independent_verified', 'community_leaderboard')`,
+        ).get(entry.modelId) as { q?: number | null; srcs?: string | null } | undefined;
+        if (extAgg?.q !== null && extAgg?.q !== undefined) {
+          qualityScore = Number(extAgg.q);
+          sources.push(`External: ${extAgg.srcs || 'verified benchmark'}`);
+        }
+      }
       let successRate: number | null = null;
       if (labAgg?.sr !== null && labAgg?.sr !== undefined) {
         successRate = Number(labAgg.sr);

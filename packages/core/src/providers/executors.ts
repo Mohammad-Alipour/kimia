@@ -314,6 +314,8 @@ export class UniversalTurnRunner implements ExternalTurnExecutor {
           readOnlyPolicy: input.readOnlyPolicy,
           maxSteps: 12,
           turnId: input.turnId,
+          providerId: record.providerId,
+          apiStyle: style,
           signal: input.signal,
           onEvent: input.emitEvent,
           requestApproval: input.requestApproval,

@@ -16,7 +16,7 @@ export interface ToolCallItem {
 }
 
 export interface ToolLoopProvider {
-  step(tools: ToolSpec[]): Promise<{ text: string; toolCalls: ToolCallItem[] }>;
+  step(tools: ToolSpec[]): Promise<{ text: string; toolCalls: ToolCallItem[]; usage?: Record<string, unknown> | null; model?: string }>;
   appendToolResult(call: ToolCallItem, resultText: string): void;
 }
 
@@ -55,6 +55,7 @@ export function createOpenAiToolProvider(opts: {
           tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } })),
           tool_choice: 'auto',
           stream: true,
+          stream_options: { include_usage: true },
         },
         secrets,
         opts.signal,
@@ -65,12 +66,16 @@ export function createOpenAiToolProvider(opts: {
       });
 
       let text = '';
+      let usage: Record<string, unknown> | null = null;
+      let servedModel = opts.model;
       const calls = new Map<number, { id: string; name: string; args: string }>();
       await readSseStream(res, (ev) => {
         const data = ev.data.trim();
         if (!data || data === '[DONE]') return;
         let j: Record<string, unknown>;
         try { j = JSON.parse(data) as Record<string, unknown>; } catch { return; }
+        if (typeof j.model === 'string' && j.model) servedModel = j.model;
+        if (j.usage && typeof j.usage === 'object') usage = j.usage as Record<string, unknown>;
         if (j.error) {
           const em = typeof j.error === 'object' && j.error && typeof (j.error as Record<string, unknown>).message === 'string' ? String((j.error as Record<string, unknown>).message) : String(j.error);
           throw new AppError('PROVIDER_STREAM_ERROR', redactSecretsInText(em, secrets));
@@ -106,7 +111,7 @@ export function createOpenAiToolProvider(opts: {
       }
       (opts.messages as unknown as Array<Record<string, unknown>>).push(assistantMsg);
 
-      return { text, toolCalls };
+      return { text, toolCalls, usage, model: servedModel };
     },
     appendToolResult(call: ToolCallItem, resultText: string) {
       (opts.messages as unknown as Array<Record<string, unknown>>).push({ role: 'tool', tool_call_id: call.id, content: resultText.slice(0, 16000) });

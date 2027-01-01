@@ -81,12 +81,13 @@ export async function fetchOfficialAccountQuota(opts: {
       return {
         supported: true,
         providerId: pid,
-        balanceNusd: remaining !== null ? usdStringToNusd(remaining) : null,
+        // OpenRouter /auth/key returns API key spend limit, NOT necessarily total account balance.
+        balanceNusd: null,
         remainingCredits: remaining,
         currency: 'USD',
-        subscriptionPlan: isFree ? 'Free tier' : 'Pay-as-you-go',
+        subscriptionPlan: isFree ? 'Free tier (API key)' : 'Pay-as-you-go (API key limit)',
         windows,
-        note: 'Synced from official OpenRouter GET /api/v1/auth/key.',
+        note: 'Synced API key spend limits from official OpenRouter GET /api/v1/auth/key (not total account balance).',
         error: null,
       };
     }
@@ -107,7 +108,7 @@ export async function fetchOfficialAccountQuota(opts: {
       }
       const json = (await res.json()) as { is_available?: boolean; balance_infos?: Array<{ currency?: string; total_balance?: string }> };
       const info = Array.isArray(json.balance_infos) && json.balance_infos.length > 0 ? json.balance_infos[0]! : null;
-      const currency = info?.currency || 'USD';
+      const currency = info?.currency ? String(info.currency).toUpperCase() : 'UNKNOWN';
       const balanceNusd = info?.total_balance ? usdStringToNusd(info.total_balance) : null;
       return {
         supported: true,
@@ -117,7 +118,7 @@ export async function fetchOfficialAccountQuota(opts: {
         currency,
         subscriptionPlan: json.is_available ? 'API balance active' : 'Balance unavailable',
         windows: [],
-        note: 'Synced from official DeepSeek GET /user/balance.',
+        note: `Synced from official DeepSeek GET /user/balance (reported currency: ${currency}; not converted to USD).`,
         error: null,
       };
     }

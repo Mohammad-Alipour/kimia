@@ -1185,14 +1185,15 @@ export class TurnEngine {
           const servedModel = typeof u._model === 'string' && u._model ? u._model : null;
           const requestedModel = (isExternal ? this.externalTurnExecutor?.getModelForAgent(agentId) : agentRow?.modelPref) ?? servedModel;
           const apiStyle = (typeof u._apiStyle === 'string' ? u._apiStyle : 'acp') as 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'acp' | 'cli';
-          const attemptSeqKey = `usageAttempt:${active?.jobId ?? sessionKey}`;
-          const prevSeq = Number(this.store.getKv<number>(attemptSeqKey, 0) ?? 0);
-          const nextAttempt = String(prevSeq + 1);
-          this.store.setKv(attemptSeqKey, prevSeq + 1);
-          const reqId = active?.jobId ?? `${sessionKey}:${Date.now()}`;
+          // Stable Request ID & Attempt ID per real request/tool-loop step (duplicates/partial/final share the same ID!)
+          const reqId = active?.jobId ?? `${sessionKey}:untracked`;
+          const attemptId = typeof u._attemptId === 'string' && u._attemptId ? u._attemptId : '1';
+          const status = (typeof u._status === 'string' && ['completed', 'failed', 'cancelled', 'rate_limited', 'timeout'].includes(u._status))
+            ? (u._status as 'completed' | 'failed' | 'cancelled' | 'rate_limited' | 'timeout')
+            : 'completed';
           this.usageRecorder({
             requestId: reqId,
-            attemptId: nextAttempt,
+            attemptId,
             turnId: active?.jobId ?? null,
             sessionId: sessionKey,
             conversationId,
@@ -1202,11 +1203,11 @@ export class TurnEngine {
             connectionId: isExternal ? externalConnId : 'default-kimi',
             requestedModel,
             servedModel,
-            status: 'completed',
+            status,
             usage: event.usage,
             durationMs: typeof u._durationMs === 'number' ? Math.round(u._durationMs) : null,
             apiStyle,
-            isFinal: true,
+            isFinal: u._isFinal !== false,
           });
         }
         break;

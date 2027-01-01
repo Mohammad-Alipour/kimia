@@ -89,6 +89,8 @@ export interface RunToolLoopOptions {
   readOnlyPolicy: boolean;
   maxSteps?: number;
   turnId: string;
+  providerId?: string;
+  apiStyle?: 'openai' | 'anthropic' | 'gemini' | 'ollama';
   signal: AbortSignal;
   onEvent: (ev: ProviderEvent) => void;
   requestApproval: (req: ToolApprovalRequest) => Promise<{ approved: boolean }>;
@@ -331,7 +333,21 @@ export async function runToolLoop(opts: RunToolLoopOptions): Promise<{ stopReaso
     if (opts.signal.aborted) return { stopReason: 'cancelled', stepsUsed, text: lastText, sideEffectsCount };
     stepsUsed = round;
 
-    const { text, toolCalls } = await opts.provider.step(tools);
+    const stepStart = Date.now();
+    const { text, toolCalls, usage, model } = await opts.provider.step(tools);
+    if (usage && typeof usage === 'object') {
+      opts.onEvent({
+        type: 'usage',
+        usage: {
+          ...usage,
+          _providerId: opts.providerId,
+          _model: model,
+          _apiStyle: opts.apiStyle ?? 'openai',
+          _attemptId: `step-${round}`,
+          _durationMs: Date.now() - stepStart,
+        },
+      });
+    }
     lastText = text || lastText;
 
     if (!toolCalls.length) {

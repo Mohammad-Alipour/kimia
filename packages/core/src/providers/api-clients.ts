@@ -168,7 +168,15 @@ export async function readSseStream(res: Response, onEvent: (ev: SseEventBlock) 
   }
 }
 
-export async function openSsePost(url: string, headers: Record<string, string>, body: unknown, secrets: string[], signal: AbortSignal | undefined, timeoutMs: number): Promise<Response> {
+export async function openSsePost(
+  url: string,
+  headers: Record<string, string>,
+  body: unknown,
+  secrets: string[],
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  onHeaders?: (headers: Headers) => void,
+): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onAbort = () => controller.abort();
@@ -195,6 +203,9 @@ export async function openSsePost(url: string, headers: Record<string, string>, 
   signal?.removeEventListener('abort', onAbort);
   void origBody;
   if (!res.ok) throw await httpErrorFromResponse(res, secrets, url);
+  if (onHeaders) {
+    try { onHeaders(res.headers); } catch { /* never fail stream on header telemetry */ }
+  }
   return res;
 }
 
@@ -257,6 +268,7 @@ export async function streamOpenAiChat(opts: {
   messages: ChatMessageInput[];
   signal?: AbortSignal;
   timeoutMs?: number;
+  onHeaders?: (headers: Headers) => void;
 } & StreamCallbacks): Promise<StreamResult> {
   const base = validateProviderBaseUrl(opts.baseUrl);
   if (!base.startsWith('https://') && !isLoopbackHost(new URL(base).hostname)) requireHttpsForRemote(base);
@@ -271,12 +283,12 @@ export async function streamOpenAiChat(opts: {
   };
   let res: Response;
   try {
-    res = await openSsePost(`${base}/chat/completions`, headers, bodyPayload, secrets, opts.signal, opts.timeoutMs ?? 60_000);
+    res = await openSsePost(`${base}/chat/completions`, headers, bodyPayload, secrets, opts.signal, opts.timeoutMs ?? 60_000, opts.onHeaders);
   } catch (err) {
     // Some older OpenAI-compatible local servers reject stream_options with HTTP 400.
     if (err instanceof AppError && err.code === 'PROVIDER_HTTP_ERROR' && /HTTP 400/i.test(err.message)) {
       delete bodyPayload.stream_options;
-      res = await openSsePost(`${base}/chat/completions`, headers, bodyPayload, secrets, opts.signal, opts.timeoutMs ?? 60_000);
+      res = await openSsePost(`${base}/chat/completions`, headers, bodyPayload, secrets, opts.signal, opts.timeoutMs ?? 60_000, opts.onHeaders);
     } else {
       throw err;
     }
@@ -447,6 +459,7 @@ export async function streamAnthropicChat(opts: {
   system?: string;
   messages: ChatMessageInput[];
   signal?: AbortSignal;
+  onHeaders?: (headers: Headers) => void;
 } & StreamCallbacks): Promise<StreamResult> {
   const base = validateProviderBaseUrl(opts.baseUrl);
   const secrets = [opts.apiKey];
@@ -458,15 +471,23 @@ export async function streamAnthropicChat(opts: {
     secrets,
     opts.signal,
     60_000,
+    opts.onHeaders,
   );
   let full = '';
+  let servedModel = opts.model;
   let usage: Record<string, unknown> | null = null;
   await readSseStream(res, (ev) => {
     const data = ev.data.trim();
     if (!data) return;
     try {
       const j = JSON.parse(data) as Record<string, unknown>;
-      if (j.type === 'content_block_delta') {
+      if (j.type === 'message_start' && j.message && typeof j.message === 'object') {
+        const msgObj = j.message as Record<string, unknown>;
+        if (typeof msgObj.model === 'string' && msgObj.model) servedModel = msgObj.model;
+        if (msgObj.usage && typeof msgObj.usage === 'object') {
+          usage = { ...(usage || {}), ...(msgObj.usage as Record<string, unknown>) };
+        }
+      } else if (j.type === 'content_block_delta') {
         const delta = (j.delta || {}) as Record<string, unknown>;
         if (delta.type === 'text_delta' && typeof delta.text === 'string' && delta.text) {
           full += delta.text;
@@ -485,7 +506,7 @@ export async function streamAnthropicChat(opts: {
     }
   }, opts.signal);
   if (!full.trim() && !opts.signal?.aborted) throw new AppError('PROVIDER_EMPTY_RESPONSE', 'Anthropic returned an empty response');
-  return { text: full, usage };
+  return { text: full, model: servedModel, usage };
 }
 
 export async function listGeminiModels(baseUrlRaw: string, apiKey: string): Promise<ProviderModelInfo[]> {

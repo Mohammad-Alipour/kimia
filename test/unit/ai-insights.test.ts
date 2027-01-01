@@ -464,15 +464,19 @@ describe('AI Insights v0.6.0 — Phase 2 regression tests (budget, export, quota
       fetchFn: async () => new Response(JSON.stringify({ data: { limit: 20, usage: 5, limit_remaining: 15, is_free_tier: false } }), { status: 200 }),
     });
     expect(orRes.supported).toBe(true);
-    expect(orRes.balanceNusd).toBe('15000000000');
+    // API key spend limit MUST NOT be misrepresented as total account balance!
+    expect(orRes.balanceNusd).toBeNull();
+    expect(orRes.remainingCredits).toBe(15);
     expect(orRes.windows).toHaveLength(1);
+    expect(orRes.windows[0]!.label).toBe('API key spend limit');
 
     const dsRes = await fetchOfficialAccountQuota({
       providerId: 'deepseek',
       apiKey: 'sk-test-ds',
-      fetchFn: async () => new Response(JSON.stringify({ is_available: true, balance_infos: [{ currency: 'USD', total_balance: '12.34' }] }), { status: 200 }),
+      fetchFn: async () => new Response(JSON.stringify({ is_available: true, balance_infos: [{ currency: 'CNY', total_balance: '12.34' }] }), { status: 200 }),
     });
     expect(dsRes.balanceNusd).toBe('12340000000');
+    expect(dsRes.currency).toBe('CNY');
 
     const expRes = await fetchOfficialAccountQuota({
       providerId: 'moonshot',
