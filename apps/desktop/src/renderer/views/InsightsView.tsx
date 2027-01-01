@@ -548,7 +548,7 @@ export function InsightsView(): React.ReactElement {
 
   const handleRefreshAllQuotas = useCallback(async (onlyStale = false) => {
     const targets = onlyStale
-      ? accounts.filter((a) => !a.lastSyncedAt || a.stale)
+      ? accounts.filter((a) => a.quotaSupport !== 'unavailable' && (!a.lastSyncedAt || a.stale))
       : accounts;
     if (targets.length === 0) return;
     setLoading(true);
@@ -583,7 +583,7 @@ export function InsightsView(): React.ReactElement {
   // Auto-sync stale or never-synced accounts once when Usage opens, then every 5 min while open.
   useEffect(() => {
     if (autoSyncedRef.current || accounts.length === 0) return;
-    const needsSync = accounts.some((a) => !a.lastSyncedAt || a.stale);
+    const needsSync = accounts.some((a) => a.quotaSupport !== 'unavailable' && (!a.lastSyncedAt || a.stale));
     autoSyncedRef.current = true;
     if (needsSync) void handleRefreshAllQuotas(true);
   }, [accounts, handleRefreshAllQuotas]);
@@ -811,7 +811,7 @@ export function InsightsView(): React.ReactElement {
                           </div>
                         </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0, whiteSpace: 'nowrap' }}>
                         {acc.stale && <span className="ins-badge warn">Stale</span>}
                         {!acc.stale && !hasLiveQuota && !acc.lastSyncedAt && acc.quotaSupport === 'unavailable' && (
                           <span className="ins-badge neutral">Unavailable</span>
@@ -1047,7 +1047,7 @@ export function InsightsView(): React.ReactElement {
                     Estimated budget limit ($):
                     <input type="number" min={0} step="0.5" value={labMaxBudgetUsd} onChange={(e) => { invalidateLabEstimate(); setLabMaxBudgetUsd(e.target.value); }} className="input ins-input-sm" />
                   </label>
-                  <label className="ins-check-label">
+                  <label className="ins-check-label" style={{ whiteSpace: 'nowrap' }}>
                     Max Req:
                     <input type="number" min={1} max={500} value={labMaxRequests} onChange={(e) => { invalidateLabEstimate(); setLabMaxRequests(Math.max(1, Math.min(500, Number(e.target.value) || 20))); }} className="input ins-input-sm" />
                   </label>

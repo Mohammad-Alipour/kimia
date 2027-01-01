@@ -196,6 +196,14 @@ export async function fetchAppServerRateLimits(opts: {
     };
 
     const timer = setTimeout(() => {
+      // If account/rateLimits/read already arrived and only optional account/usage/read stalled,
+      // finalize with the valid quota instead of discarding it and failing with a timeout.
+      if (rateLimitsResp && !isGapCode && !receivedIds.has(4)) {
+        receivedIds.add(2);
+        receivedIds.add(4);
+        finalizeIfReady();
+        return;
+      }
       finish({
         supported: true,
         providerId: opts.providerId,
@@ -213,9 +221,11 @@ export async function fetchAppServerRateLimits(opts: {
     }, timeoutMs);
 
     try {
+      const basePath = process.env.PATH ?? '';
+      const pathParts = [basePath, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean);
       const env = minimalChildEnv({
         ...(opts.extraEnv ?? {}),
-        PATH: process.env.PATH ?? '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+        PATH: pathParts.join(':'),
       });
       child = spawn(opts.binaryPath, ['app-server'], { stdio: ['pipe', 'pipe', 'pipe'], env });
     } catch (err) {
@@ -335,9 +345,24 @@ export async function fetchOfficialAccountQuota(opts: {
     });
   }
 
+  const apiBalanceSupported = pid === 'openrouter' || pid === 'deepseek' || pid === 'moonshot';
+  if (!apiBalanceSupported) {
+    return {
+      supported: false,
+      providerId: pid,
+      balanceNusd: null,
+      remainingCredits: null,
+      currency: 'USD',
+      subscriptionPlan: null,
+      windows: [],
+      note: 'This provider does not expose an official account balance/quota API.',
+      error: null,
+    };
+  }
+
   if (!opts.apiKey) {
     return {
-      supported: pid === 'openrouter' || pid === 'deepseek' || pid === 'moonshot',
+      supported: true,
       providerId: pid,
       balanceNusd: null,
       remainingCredits: null,

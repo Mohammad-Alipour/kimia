@@ -995,4 +995,56 @@ rl.on('line', (line) => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('returns unsupported without auth error for non-balance providers (e.g. opencode)', async () => {
+    const res = await fetchOfficialAccountQuota({
+      providerId: 'opencode',
+      apiKey: null,
+    });
+    expect(res.supported).toBe(false);
+    expect(res.error).toBeNull();
+  });
+
+  it('returns valid rateLimits if optional account/usage/read stalls past timeout', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { fetchAppServerRateLimits } = await import('@kimi-bot/core');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-app-srv-slow-'));
+    const bin = path.join(dir, 'slow-usage-codex.cjs');
+    fs.writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') process.stdout.write(JSON.stringify({ id: m.id, result: { ok: true } }) + '\\n');
+  else if (m.method === 'account/read') process.stdout.write(JSON.stringify({ id: m.id, result: { userId: 'acct-slow' } }) + '\\n');
+  else if (m.method === 'account/rateLimits/read') process.stdout.write(JSON.stringify({
+    id: m.id,
+    result: {
+      accountId: 'acct-slow',
+      rateLimitsByLimitId: { codex: { planType: 'plus', primary: { usedPercent: 20, windowDurationMins: 300 } } },
+    },
+  }) + '\\n');
+  // Deliberately never respond to account/usage/read!
+});
+`,
+      { mode: 0o755 },
+    );
+    try {
+      const res = await fetchAppServerRateLimits({
+        providerId: 'openai',
+        cliKind: 'codex',
+        binaryPath: bin,
+        timeoutMs: 800,
+      });
+      expect(res.error).toBeNull();
+      expect(res.subscriptionPlan).toBe('plus');
+      expect(res.windows[0]!.remaining).toBe(80);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
