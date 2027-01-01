@@ -34,16 +34,32 @@ describe('macOS Menu Bar Tray Template icons', () => {
 });
 
 describe('GatewayBridgeServer macOS Unix socket path limit', () => {
-  it('starts cleanly without EINVAL even when runDir exceeds 100 bytes', async () => {
+  it('uses a random 0700 temp directory when runDir exceeds 100 bytes and cleans it up on close', async () => {
     const deep = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-deep-socket-'));
     const longDir = path.join(deep, 'a'.repeat(35), 'b'.repeat(35), 'c'.repeat(35));
-    const gw = new GatewayBridgeServer(longDir);
+    const gw1 = new GatewayBridgeServer(longDir);
+    const gw2 = new GatewayBridgeServer(longDir);
+    const sockDir1 = path.dirname(gw1.socketPath);
+    const sockDir2 = path.dirname(gw2.socketPath);
     try {
-      await gw.start();
-      expect(Buffer.byteLength(gw.socketPath, 'utf8')).toBeLessThanOrEqual(100);
-      expect(fs.existsSync(gw.socketPath)).toBe(true);
+      await gw1.start();
+      await gw2.start();
+      expect(Buffer.byteLength(gw1.socketPath, 'utf8')).toBeLessThanOrEqual(100);
+      expect(Buffer.byteLength(gw2.socketPath, 'utf8')).toBeLessThanOrEqual(100);
+      expect(fs.existsSync(gw1.socketPath)).toBe(true);
+      expect(fs.existsSync(gw2.socketPath)).toBe(true);
+      // Random per-instance temp directories (not deterministic hash paths)
+      expect(sockDir1).not.toBe(sockDir2);
+      expect(path.basename(sockDir1)).toMatch(/^kb-gw-/);
+      expect(fs.statSync(sockDir1).mode & 0o777).toBe(0o700);
+      expect(fs.statSync(sockDir2).mode & 0o777).toBe(0o700);
     } finally {
-      await gw.close();
+      await gw1.close();
+      await gw2.close();
+      expect(fs.existsSync(gw1.socketPath)).toBe(false);
+      expect(fs.existsSync(gw2.socketPath)).toBe(false);
+      expect(fs.existsSync(sockDir1)).toBe(false);
+      expect(fs.existsSync(sockDir2)).toBe(false);
       try { fs.rmSync(deep, { recursive: true, force: true }); } catch { /* ignore */ }
     }
   });
