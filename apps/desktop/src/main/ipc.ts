@@ -604,7 +604,7 @@ async function dispatch(
       return { updated: orch.insights.reviewBenchmarkCase(String(p.caseResultId), { passed: Boolean(p.passed), score: Number(p.score), note: p.note as string | undefined }) };
     case 'insightsBenchmarkStart': {
       const cfg = p as never;
-      return orch.insights.createAndRunBenchmark(cfg, async (target, prompt, signal) => {
+      return orch.insights.startBenchmarkRunAsync(cfg, async (target, prompt, signal) => {
         const stored = orch.providers.getStoredInternal(target.connectionId);
         if (!stored) throw new Error('Connection not found');
         if (stored.transportKind !== 'api' && stored.transportKind !== 'local') {

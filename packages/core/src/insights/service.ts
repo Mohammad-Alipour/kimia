@@ -955,12 +955,52 @@ export class InsightsService {
   }
 
   reviewBenchmarkCase(caseResultId: string, review: { passed: boolean; score: number; note?: string }): boolean {
+    const row = this.db.prepare('SELECT run_id, status FROM benchmark_case_results WHERE id = ?').get(caseResultId) as { run_id?: string; status?: string } | undefined;
+    if (!row?.run_id) return false;
+    // NEVER allow flipping a blocked (unsafe code-execution) case to passed/failed via human review!
+    if (row.status === 'blocked') return false;
     const clampedScore = Math.max(0, Math.min(100, review.score));
     const status = review.passed ? 'passed' : 'failed';
     const info = this.db.prepare(
       `UPDATE benchmark_case_results SET status = ?, passed = ?, quality_score = ?, eval_note = ? WHERE id = ?`,
     ).run(status, review.passed ? 1 : 0, clampedScore, review.note ?? 'Human rubric review', caseResultId);
-    return Number(info.changes ?? 0) > 0;
+    if (Number(info.changes ?? 0) > 0) {
+      const counts = this.db.prepare(
+        `SELECT
+           SUM(CASE WHEN status = 'passed' THEN 1 ELSE 0 END) AS p,
+           SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS f,
+           SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END) AS b
+         FROM benchmark_case_results WHERE run_id = ?`,
+      ).get(row.run_id) as { p?: number; f?: number; b?: number };
+      this.db.prepare(
+        `UPDATE benchmark_runs SET passed_cases = ?, failed_cases = ?, blocked_cases = ? WHERE id = ?`,
+      ).run(Number(counts.p ?? 0), Number(counts.f ?? 0), Number(counts.b ?? 0), row.run_id);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Non-blocking launcher: creates the benchmark run record, starts execution in the background,
+   * and returns immediately with the runId so the UI can show live progress and Cancel right away.
+   */
+  startBenchmarkRunAsync(
+    config: BenchmarkRunConfig,
+    executeCaseFn: (
+      target: { connectionId: string; providerId: string; modelId: string },
+      prompt: string,
+      signal: AbortSignal,
+    ) => Promise<{ text: string; usage: Record<string, unknown> | null; durationMs: number }>,
+  ): BenchmarkRunSummary {
+    if (!config.confirmedCost) {
+      throw new Error('Benchmark execution requires explicit cost confirmation (confirmedCost: true).');
+    }
+    const run = this.createBenchmarkRunRecord(config);
+    const ac = new AbortController();
+    this.activeBenchmarkAborts.set(run.id, ac);
+    this.db.prepare(`UPDATE benchmark_runs SET status = 'running' WHERE id = ?`).run(run.id);
+    void this.runBenchmarkLoop(run.id, config, ac, executeCaseFn);
+    return { ...run, status: 'running' };
   }
 
   async createAndRunBenchmark(
@@ -978,7 +1018,19 @@ export class InsightsService {
     const ac = new AbortController();
     this.activeBenchmarkAborts.set(run.id, ac);
     this.db.prepare(`UPDATE benchmark_runs SET status = 'running' WHERE id = ?`).run(run.id);
+    return this.runBenchmarkLoop(run.id, config, ac, executeCaseFn);
+  }
 
+  private async runBenchmarkLoop(
+    runId: string,
+    config: BenchmarkRunConfig,
+    ac: AbortController,
+    executeCaseFn: (
+      target: { connectionId: string; providerId: string; modelId: string },
+      prompt: string,
+      signal: AbortSignal,
+    ) => Promise<{ text: string; usage: Record<string, unknown> | null; durationMs: number }>,
+  ): Promise<BenchmarkRunSummary> {
     const cases = KIMIA_BENCHMARK_CASES.filter((c) => config.categories.includes(c.category));
     let completed = 0;
     let passed = 0;
@@ -998,12 +1050,30 @@ export class InsightsService {
           for (let trial = 0; trial < config.trials; trial++) {
             if (ac.signal.aborted) { terminalStatus = 'cancelled'; break; }
             if (requestsSent >= config.maxRequests) { terminalStatus = 'budget_stopped'; runError = 'Reached maxRequests limit.'; break; }
-            if (anyTokens && totalTokensAcc >= config.maxTotalTokens) { terminalStatus = 'budget_stopped'; runError = 'Reached maxTotalTokens limit.'; break; }
-            if (budgetLimit !== null && totalCostAcc >= budgetLimit) { terminalStatus = 'budget_stopped'; runError = 'Reached maxBudgetNusd limit.'; break; }
+            if (anyTokens && totalTokensAcc + benchCase.estimatedInputTokens > config.maxTotalTokens) {
+              terminalStatus = 'budget_stopped';
+              runError = 'Next case would exceed maxTotalTokens limit.';
+              break;
+            }
+            if (budgetLimit !== null) {
+              // Pre-request budget guard: estimate cost of the NEXT request before sending it!
+              const rule = this.lookupPricingRule(target.providerId, target.modelId);
+              let nextEst = 0n;
+              if (rule && !rule.isFreeTier && (rule.inputNusdPer1M || rule.outputNusdPer1M)) {
+                const inCost = (BigInt(benchCase.estimatedInputTokens) * BigInt(rule.inputNusdPer1M ?? '0')) / 1_000_000n;
+                const outCost = (BigInt(benchCase.estimatedMaxOutputTokens) * BigInt(rule.outputNusdPer1M ?? '0')) / 1_000_000n;
+                nextEst = inCost + outCost;
+              }
+              if (totalCostAcc >= budgetLimit || totalCostAcc + nextEst > budgetLimit) {
+                terminalStatus = 'budget_stopped';
+                runError = 'Next case would exceed maxBudgetNusd limit.';
+                break;
+              }
+            }
 
             if (benchCase.requiresCodeExecution) {
               this.recordBenchmarkCaseOutcome({
-                runId: run.id,
+                runId,
                 benchCase,
                 providerId: target.providerId,
                 connectionId: target.connectionId,
@@ -1030,14 +1100,15 @@ export class InsightsService {
             const timer = setTimeout(() => caseController.abort(), config.timeoutMs);
             try {
               const res = await executeCaseFn(target, benchCase.prompt, caseController.signal);
+              if (ac.signal.aborted) { terminalStatus = 'cancelled'; break; }
               const u = res.usage ?? {};
               const inTok = typeof u.prompt_tokens === 'number' ? u.prompt_tokens : typeof u.input_tokens === 'number' ? u.input_tokens : typeof u.prompt_eval_count === 'number' ? u.prompt_eval_count : null;
               const outTok = typeof u.completion_tokens === 'number' ? u.completion_tokens : typeof u.output_tokens === 'number' ? u.output_tokens : typeof u.eval_count === 'number' ? u.eval_count : null;
               const reasTok = typeof u.reasoning_output_tokens === 'number' ? u.reasoning_output_tokens : null;
               const rec = this.recordAttempt({
-                requestId: `${run.id}:${benchCase.id}:${target.connectionId}:${target.modelId}:${trial}`,
+                requestId: `${runId}:${benchCase.id}:${target.connectionId}:${target.modelId}:${trial}`,
                 attemptId: '1',
-                turnId: run.id,
+                turnId: runId,
                 providerId: target.providerId,
                 connectionId: target.connectionId,
                 requestedModel: target.modelId,
@@ -1057,7 +1128,7 @@ export class InsightsService {
 
               const evalRes = evaluateBenchmarkResponse(benchCase, res.text);
               this.recordBenchmarkCaseOutcome({
-                runId: run.id,
+                runId,
                 benchCase,
                 providerId: target.providerId,
                 connectionId: target.connectionId,
@@ -1080,7 +1151,7 @@ export class InsightsService {
               failed++;
               if (ac.signal.aborted) { terminalStatus = 'cancelled'; break; }
               this.recordBenchmarkCaseOutcome({
-                runId: run.id,
+                runId,
                 benchCase,
                 providerId: target.providerId,
                 connectionId: target.connectionId,
@@ -1101,7 +1172,7 @@ export class InsightsService {
               ac.signal.removeEventListener('abort', onParentAbort);
               this.db.prepare(
                 `UPDATE benchmark_runs SET completed_cases = ?, passed_cases = ?, failed_cases = ?, blocked_cases = ?, total_tokens = ?, total_cost_nusd = ? WHERE id = ?`,
-              ).run(completed, passed, failed, blocked, anyTokens ? totalTokensAcc : null, totalCostAcc > 0n ? totalCostAcc.toString() : null, run.id);
+              ).run(completed, passed, failed, blocked, anyTokens ? totalTokensAcc : null, totalCostAcc > 0n ? totalCostAcc.toString() : null, runId);
             }
           }
           if (terminalStatus !== 'completed') break;
@@ -1109,12 +1180,17 @@ export class InsightsService {
         if (terminalStatus !== 'completed') break;
       }
     } finally {
-      this.activeBenchmarkAborts.delete(run.id);
-      this.db.prepare(
-        `UPDATE benchmark_runs SET status = ?, finished_at = ?, error = ? WHERE id = ?`,
-      ).run(terminalStatus, new Date().toISOString(), runError, run.id);
+      this.activeBenchmarkAborts.delete(runId);
+      // NEVER overwrite a cancelled status back to completed!
+      const cur = this.db.prepare('SELECT status FROM benchmark_runs WHERE id = ?').get(runId) as { status?: string } | undefined;
+      if (cur?.status !== 'cancelled') {
+        const finalStatus = ac.signal.aborted ? 'cancelled' : terminalStatus;
+        this.db.prepare(
+          `UPDATE benchmark_runs SET status = ?, finished_at = ?, error = ? WHERE id = ?`,
+        ).run(finalStatus, new Date().toISOString(), runError, runId);
+      }
     }
-    return this.listBenchmarkRuns().find((r) => r.id === run.id)!;
+    return this.listBenchmarkRuns().find((r) => r.id === runId)!;
   }
 
   recoverInterruptedBenchmarkRuns(): number {

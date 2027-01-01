@@ -130,9 +130,13 @@ try {
   }
 
   const srcStatAfter = fs.statSync(path.join(sourceDataDir, 'kimi-bot.sqlite'));
+  const expectedSchemaArg = Number(arg('--expected-schema', String(schemaBefore)));
+  const integrity = execFileSync('sqlite3', [cleanDb, 'PRAGMA integrity_check;'], { encoding: 'utf8' }).trim();
+  summary.integrityCheck = integrity;
   summary.sourceMtimeUnchanged = srcStatBefore.mtimeMs === srcStatAfter.mtimeMs;
-  summary.schemaPreserved = schemaBefore === schemaAfter;
-  if (summary.sourceMtimeUnchanged && summary.schemaPreserved && summary.dataLossTables.length === 0 && summary.hasBuiltinKimiConnection) {
+  summary.expectedSchema = expectedSchemaArg;
+  summary.schemaValid = schemaAfter === expectedSchemaArg && schemaAfter >= schemaBefore;
+  if (summary.sourceMtimeUnchanged && summary.schemaValid && integrity === 'ok' && summary.dataLossTables.length === 0 && summary.hasBuiltinKimiConnection) {
     summary.status = 'PASS';
   }
   fs.writeFileSync(outJson, JSON.stringify(summary, null, 2) + '\n');

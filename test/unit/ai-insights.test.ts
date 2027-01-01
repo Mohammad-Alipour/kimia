@@ -675,3 +675,89 @@ describe('AI Insights v0.6.0 — Phase 4 regression tests (live BenchmarkRunner,
     expect(translationWithCodingBench.recommendations[0]!.evidenceSources.some((s) => s.includes('swe-bench-verified'))).toBe(false);
   });
 });
+
+describe('AI Insights v0.6.0 — Release Hardening (pre-request budget, blocked review guard, cancel permanence)', () => {
+  it('stops BEFORE sending the next case when estimated cost would exceed maxBudgetNusd', async () => {
+    const appDb = new AppDatabase(':memory:');
+    const svc = new InsightsService(appDb.db);
+    svc.upsertPricingRule(sampleOpenAiRule); // $1/1M in, $4/1M out
+    let calls = 0;
+    const run = await svc.createAndRunBenchmark(
+      {
+        targets: [{ connectionId: 'conn-1', providerId: 'openai', modelId: 'gpt-test' }],
+        categories: ['mathematics'],
+        trials: 1,
+        // Tiny budget: 1 nUSD — strictly smaller than next estimated case cost
+        maxBudgetNusd: '1',
+        maxRequests: 10,
+        maxTotalTokens: 10000,
+        timeoutMs: 10000,
+        concurrency: 1,
+        temperature: 0,
+        reasoningEffort: null,
+        judgeConnectionId: null,
+        judgeModelId: null,
+        confirmedCost: true,
+      },
+      async () => {
+        calls++;
+        return { text: '11', usage: { prompt_tokens: 50, completion_tokens: 5 }, durationMs: 100 };
+      },
+    );
+    expect(calls).toBe(0);
+    expect(run.status).toBe('budget_stopped');
+  });
+
+  it('refuses flipping a blocked code-execution case via human review and preserves cancelled terminal status', async () => {
+    const appDb = new AppDatabase(':memory:');
+    const svc = new InsightsService(appDb.db);
+    const run = await svc.createAndRunBenchmark(
+      {
+        targets: [{ connectionId: 'conn-1', providerId: 'openai', modelId: 'gpt-test' }],
+        categories: ['software_implementation'],
+        trials: 1,
+        maxBudgetNusd: null,
+        maxRequests: 10,
+        maxTotalTokens: 10000,
+        timeoutMs: 10000,
+        concurrency: 1,
+        temperature: 0,
+        reasoningEffort: null,
+        judgeConnectionId: null,
+        judgeModelId: null,
+        confirmedCost: true,
+      },
+      async () => ({ text: 'function x() {}', usage: null, durationMs: 10 }),
+    );
+    const blockedCase = svc.getBenchmarkRunDetails(run.id).cases[0]!;
+    expect(blockedCase.status).toBe('blocked');
+    expect(svc.reviewBenchmarkCase(String(blockedCase.id), { passed: true, score: 100 })).toBe(false);
+    expect(svc.getBenchmarkRunDetails(run.id).cases[0]!.status).toBe('blocked');
+
+    // Cancellation permanence: once cancelled, run status never flips back to completed
+    let resolveInFlight!: (v: { text: string; usage: null; durationMs: number }) => void;
+    const started = svc.startBenchmarkRunAsync(
+      {
+        targets: [{ connectionId: 'conn-1', providerId: 'openai', modelId: 'gpt-test' }],
+        categories: ['mathematics'],
+        trials: 1,
+        maxBudgetNusd: null,
+        maxRequests: 10,
+        maxTotalTokens: 10000,
+        timeoutMs: 10000,
+        concurrency: 1,
+        temperature: 0,
+        reasoningEffort: null,
+        judgeConnectionId: null,
+        judgeModelId: null,
+        confirmedCost: true,
+      },
+      () => new Promise((resolve) => { resolveInFlight = resolve; }),
+    );
+    expect(started.status).toBe('running');
+    expect(svc.cancelBenchmarkRun(started.id)).toBe(true);
+    resolveInFlight({ text: '11', usage: null, durationMs: 50 });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(svc.listBenchmarkRuns().find((r) => r.id === started.id)?.status).toBe('cancelled');
+  });
+});

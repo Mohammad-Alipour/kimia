@@ -264,6 +264,13 @@ export function InsightsView(): React.ReactElement {
   const [labEstimate, setLabEstimate] = useState<BenchmarkCostEstimate | null>(null);
   const [labConfirmedCost, setLabConfirmedCost] = useState(false);
   const [labRunning, setLabRunning] = useState(false);
+  const [labSelectedModels, setLabSelectedModels] = useState<string[]>([]);
+  const [labCategories, setLabCategories] = useState<string[]>(['debugging', 'logical_reasoning', 'mathematics', 'structured_output', 'software_implementation']);
+  const [labTrials, setLabTrials] = useState(1);
+  const [labMaxBudgetUsd, setLabMaxBudgetUsd] = useState('1.00');
+  const [labMaxRequests, setLabMaxRequests] = useState(20);
+  const [activeReviewRunId, setActiveReviewRunId] = useState<string | null>(null);
+  const [activeReviewCases, setActiveReviewCases] = useState<Array<Record<string, unknown>>>([]);
 
   const [taskType, setTaskType] = useState<TaskActivityType>('coding');
   const [priority, setPriority] = useState<RecommendationPriority>('best_value');
@@ -398,17 +405,40 @@ export function InsightsView(): React.ReactElement {
     }
   };
 
+  const buildLabTargets = () =>
+    catalog
+      .filter((m) => labSelectedModels.includes(m.id) && m.connectedConnectionIds[0])
+      .map((m) => ({ connectionId: m.connectedConnectionIds[0]!, providerId: m.providerId, modelId: m.modelId }));
+
+  const invalidateLabEstimate = () => {
+    setLabConfirmedCost(false);
+    setLabEstimate(null);
+  };
+
+  const toggleLabModel = (id: string) => {
+    invalidateLabEstimate();
+    setLabSelectedModels((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleLabCategory = (cat: string) => {
+    invalidateLabEstimate();
+    setLabCategories((prev) => (prev.includes(cat) ? prev.filter((x) => x !== cat) : [...prev, cat]));
+  };
+
   const handleEstimateLab = async () => {
-    const target = catalog[0];
-    if (!target || !target.connectedConnectionIds[0]) {
-      setToast('Connect a provider with discovered models first.');
+    const targets = buildLabTargets();
+    if (targets.length === 0 || labCategories.length === 0) {
+      setToast('Select at least one connected model and one benchmark category.');
       return;
     }
     try {
+      const budgetNum = Number(labMaxBudgetUsd);
       const est = (await api('insightsBenchmarkEstimate', {
-        targets: [{ connectionId: target.connectedConnectionIds[0], providerId: target.providerId, modelId: target.modelId }],
-        categories: ['debugging', 'logical_reasoning', 'mathematics', 'structured_output', 'software_implementation'],
-        trials: 1,
+        targets,
+        categories: labCategories,
+        trials: labTrials,
+        maxBudgetNusd: Number.isFinite(budgetNum) && budgetNum > 0 ? BigInt(Math.round(budgetNum * 1e9)).toString() : null,
+        maxRequests: labMaxRequests,
         confirmedCost: false,
       })) as BenchmarkCostEstimate;
       setLabEstimate(est);
@@ -418,9 +448,9 @@ export function InsightsView(): React.ReactElement {
   };
 
   const handleRunLab = async () => {
-    const target = catalog[0];
-    if (!target || !target.connectedConnectionIds[0]) {
-      setToast('Connect a provider with discovered models first.');
+    const targets = buildLabTargets();
+    if (targets.length === 0 || labCategories.length === 0) {
+      setToast('Select at least one connected model and one benchmark category.');
       return;
     }
     if (!labConfirmedCost) {
@@ -429,13 +459,17 @@ export function InsightsView(): React.ReactElement {
     }
     setLabRunning(true);
     try {
+      const budgetNum = Number(labMaxBudgetUsd);
       const run = (await api('insightsBenchmarkStart', {
-        targets: [{ connectionId: target.connectedConnectionIds[0], providerId: target.providerId, modelId: target.modelId }],
-        categories: ['debugging', 'logical_reasoning', 'mathematics', 'structured_output', 'software_implementation'],
-        trials: 1,
+        targets,
+        categories: labCategories,
+        trials: labTrials,
+        maxBudgetNusd: Number.isFinite(budgetNum) && budgetNum > 0 ? BigInt(Math.round(budgetNum * 1e9)).toString() : null,
+        maxRequests: labMaxRequests,
         confirmedCost: true,
       })) as BenchmarkRunSummary;
-      setToast(`Benchmark run ${run.status}: ${run.passedCases}/${run.completedCases} passed (${run.blockedCases} blocked).`);
+      setToast(`Benchmark run started (${run.id.slice(0, 10)}) in background.`);
+      setActiveReviewRunId(run.id);
       await loadAll();
     } catch (err) {
       setToast(`Benchmark run failed: ${(err as Error).message}`);
@@ -443,6 +477,41 @@ export function InsightsView(): React.ReactElement {
       setLabRunning(false);
     }
   };
+
+  const handleOpenRunDetails = async (runId: string) => {
+    setActiveReviewRunId(runId);
+    try {
+      const det = (await api('insightsBenchmarkRunDetails', { runId })) as { cases: Array<Record<string, unknown>> };
+      setActiveReviewCases(det.cases ?? []);
+    } catch (err) {
+      setToast(`Failed to load run details: ${(err as Error).message}`);
+    }
+  };
+
+  const handleHumanReview = async (caseId: string, passed: boolean) => {
+    try {
+      await api('insightsBenchmarkHumanReview', {
+        caseResultId: caseId,
+        passed,
+        score: passed ? 100 : 0,
+        note: passed ? 'Approved via Human Review' : 'Rejected via Human Review',
+      });
+      if (activeReviewRunId) await handleOpenRunDetails(activeReviewRunId);
+      await loadAll();
+    } catch (err) {
+      setToast(`Review failed: ${(err as Error).message}`);
+    }
+  };
+
+  useEffect(() => {
+    const hasRunning = labRuns.some((r) => r.status === 'running' || r.status === 'pending');
+    if (!hasRunning) return;
+    const timer = setInterval(() => {
+      void loadAll();
+      if (activeReviewRunId) void handleOpenRunDetails(activeReviewRunId);
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [labRuns, activeReviewRunId]);
 
   const handleCancelLabRun = async (runId: string) => {
     try {
@@ -865,6 +934,48 @@ export function InsightsView(): React.ReactElement {
                 <ShieldAlert size={14} />
                 <span>Arbitrary code execution cases are blocked because macOS <code>sandbox-exec</code> is a filesystem deny-list, not a full VM/container sandbox. Paid benchmark runs require explicit cost confirmation.</span>
               </div>
+              <div className="ins-stack" style={{ gap: 8 }}>
+                <div className="ins-muted-sm">Select connected model(s) (automated lab currently supports API/Local endpoints):</div>
+                <div className="ins-chip-grid">
+                  {catalog.filter((m) => m.isConnected).slice(0, 20).map((m) => (
+                    <button
+                      key={m.id}
+                      className={`ins-chip ${labSelectedModels.includes(m.id) ? 'active' : ''}`}
+                      onClick={() => toggleLabModel(m.id)}
+                    >
+                      {m.displayName} ({m.providerId})
+                    </button>
+                  ))}
+                  {catalog.filter((m) => m.isConnected).length === 0 && (
+                    <span className="ins-muted-sm">No connected models discovered yet.</span>
+                  )}
+                </div>
+                <div className="ins-filter-bar">
+                  <label className="ins-check-label">
+                    Trials:
+                    <input type="number" min={1} max={3} value={labTrials} onChange={(e) => { invalidateLabEstimate(); setLabTrials(Math.max(1, Math.min(3, Number(e.target.value) || 1))); }} className="input ins-input-sm" />
+                  </label>
+                  <label className="ins-check-label">
+                    Max USD:
+                    <input type="number" min={0} step="0.5" value={labMaxBudgetUsd} onChange={(e) => { invalidateLabEstimate(); setLabMaxBudgetUsd(e.target.value); }} className="input ins-input-sm" />
+                  </label>
+                  <label className="ins-check-label">
+                    Max Req:
+                    <input type="number" min={1} max={500} value={labMaxRequests} onChange={(e) => { invalidateLabEstimate(); setLabMaxRequests(Math.max(1, Math.min(500, Number(e.target.value) || 20))); }} className="input ins-input-sm" />
+                  </label>
+                </div>
+                <div className="ins-chip-grid">
+                  {labCases.cases.map((c) => (
+                    <button
+                      key={c.category}
+                      className={`ins-chip ${labCategories.includes(c.category) ? 'active' : ''}`}
+                      onClick={() => toggleLabCategory(c.category)}
+                    >
+                      {c.category.replace(/_/g, ' ')}
+                    </button>
+                  ))}
+                </div>
+              </div>
               {labEstimate && (
                 <div className="ins-estimate-box">
                   <div><strong>Models:</strong> {labEstimate.selectedModels} · <strong>Cases:</strong> {labEstimate.testCases} ({labEstimate.blockedCodeCases} blocked) · <strong>Requests:</strong> {labEstimate.totalRequests}</div>
@@ -907,19 +1018,60 @@ export function InsightsView(): React.ReactElement {
               </div>
               {labRuns.length > 0 && (
                 <div className="ins-rec-list">
-                  {labRuns.slice(0, 5).map((r) => (
+                  {labRuns.slice(0, 8).map((r) => (
                     <div key={r.id} className="ins-rec-row">
-                      <div>
+                      <div style={{ cursor: 'pointer' }} onClick={() => void handleOpenRunDetails(r.id)}>
                         <div className="ins-primary-cell">{r.name} · {r.status.toUpperCase()}</div>
                         <div className="ins-sub-cell">
                           {r.passedCases} passed / {r.failedCases} failed / {r.blockedCases} blocked · Tokens: {fmtTokens(r.totalTokens)} · Cost: {fmtNusd(r.totalCostNusd)}
                         </div>
                       </div>
-                      {(r.status === 'running' || r.status === 'pending') && (
-                        <button className="btn btn-sm" onClick={() => void handleCancelLabRun(r.id)}>Cancel</button>
-                      )}
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button className="btn btn-sm" onClick={() => void handleOpenRunDetails(r.id)}>Details</button>
+                        {(r.status === 'running' || r.status === 'pending') && (
+                          <button className="btn btn-sm" onClick={() => void handleCancelLabRun(r.id)}>Cancel</button>
+                        )}
+                      </div>
                     </div>
                   ))}
+                </div>
+              )}
+              {activeReviewRunId && activeReviewCases.length > 0 && (
+                <div className="ins-estimate-box" data-testid="insights-review-panel">
+                  <div className="ins-card-head">
+                    <strong>Run Details &amp; Human Review ({activeReviewRunId.slice(0, 12)})</strong>
+                    <button className="ins-link-btn" onClick={() => { setActiveReviewRunId(null); setActiveReviewCases([]); }}>Close</button>
+                  </div>
+                  <div className="ins-table-scroll">
+                    <table className="ins-table">
+                      <thead><tr><th>Case</th><th>Model</th><th>Status</th><th>Score</th><th>Note</th><th>Review</th></tr></thead>
+                      <tbody>
+                        {activeReviewCases.map((cr) => {
+                          const cid = String(cr.id);
+                          const st = String(cr.status);
+                          return (
+                            <tr key={cid}>
+                              <td className="ins-mono">{String(cr.case_id)}</td>
+                              <td>{String(cr.model_id)}</td>
+                              <td>{st}</td>
+                              <td>{cr.quality_score !== null && cr.quality_score !== undefined ? String(cr.quality_score) : '—'}</td>
+                              <td className="ins-sub-cell">{String(cr.eval_note ?? '')}</td>
+                              <td>
+                                {st === 'blocked' ? (
+                                  <span className="ins-muted-sm">Blocked</span>
+                                ) : (
+                                  <div style={{ display: 'flex', gap: 4 }}>
+                                    <button className="btn btn-sm" onClick={() => void handleHumanReview(cid, true)}>Pass</button>
+                                    <button className="btn btn-sm" onClick={() => void handleHumanReview(cid, false)}>Fail</button>
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </section>
