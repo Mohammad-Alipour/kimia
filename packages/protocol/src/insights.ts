@@ -523,6 +523,39 @@ export const BenchmarkCaseSchema = z.object({
 });
 export type BenchmarkCase = z.infer<typeof BenchmarkCaseSchema>;
 
+export const MAX_BUDGET_NUSD_RE = /^[1-9]\d{0,29}$/;
+
+export type BudgetUsdInputParse =
+  | { ok: true; nusd: string | null }
+  | { ok: false; error: string };
+
+/**
+ * Converts a user-entered USD budget string into exact integer nanodollars.
+ * null / blank string means deliberately no dollar cap; invalid or non-positive input is rejected.
+ */
+export function parseBudgetUsdInputToNusd(input: string | null | undefined): BudgetUsdInputParse {
+  if (input === null || input === undefined) return { ok: true, nusd: null };
+  const raw = input.trim();
+  if (raw === '') return { ok: true, nusd: null };
+  if (!/^\d+(?:\.\d+)?$/.test(raw)) {
+    return { ok: false, error: 'Budget limit must be a positive decimal USD number, or left blank for no dollar cap.' };
+  }
+  const [intPart = '0', fracPart = ''] = raw.split('.');
+  if (fracPart.length > 9) {
+    return { ok: false, error: 'Budget limit supports at most 9 decimal places (nanodollar precision).' };
+  }
+  const fracPadded = (fracPart + '000000000').slice(0, 9);
+  const nusd = BigInt(intPart) * 1_000_000_000n + BigInt(fracPadded || '0');
+  if (nusd <= 0n) {
+    return { ok: false, error: 'Budget limit must be greater than $0, or left blank for no dollar cap.' };
+  }
+  const str = nusd.toString();
+  if (!MAX_BUDGET_NUSD_RE.test(str)) {
+    return { ok: false, error: 'Budget limit is too large.' };
+  }
+  return { ok: true, nusd: str };
+}
+
 export const BenchmarkRunConfigSchema = z.object({
   name: z.string().min(1).max(120).optional(),
   targets: z.array(z.object({
@@ -532,7 +565,7 @@ export const BenchmarkRunConfigSchema = z.object({
   })).min(1),
   categories: z.array(BenchmarkCategorySchema).min(1),
   trials: z.number().int().min(1).max(5).default(1),
-  maxBudgetNusd: z.string().nullable().default(null),
+  maxBudgetNusd: z.string().regex(MAX_BUDGET_NUSD_RE, 'maxBudgetNusd must be a positive integer nanodollar string or null').nullable().default(null),
   maxRequests: z.number().int().min(1).max(500).default(100),
   maxTotalTokens: z.number().int().min(100).max(5_000_000).default(500_000),
   timeoutMs: z.number().int().min(5_000).max(300_000).default(60_000),

@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AppError, IPC_CONTRACT, KIMIA_LATEST_RELEASE_URL,
   KIMIA_HOMEBREW_UPGRADE_CMD, type AppIconMode, type IpcChannelName } from '@kimi-bot/protocol';
-import type { Orchestrator } from '@kimi-bot/core';
+import { runUsageExportWithDialog, type Orchestrator } from '@kimi-bot/core';
+import type { AnalyticsFilter } from '@kimi-bot/protocol';
 import { canonicalExisting } from '@kimi-bot/tools';
 import type { BrowserWorkspace } from './browser.js';
 import type { DockIconController } from './app-icon.js';
@@ -24,6 +25,8 @@ export interface MainContext {
   getTrayStatus?: () => { visible: boolean; itemLabels: string[] };
   refreshMenu?: (lang: string) => void;
 }
+
+let activeUsageExportController: AbortController | null = null;
 
 export function registerIpcHandlers(ctx: MainContext): void {
   const { win, orch, browser } = ctx;
@@ -261,6 +264,8 @@ async function dispatch(
     }
     case 'messagesGet':
       return orch.messagesGet(p as never);
+    case 'conversationPreviewsList':
+      return orch.conversationPreviewsList(p as never);
     case 'activitiesGet':
       return orch.activitiesGet(p as never);
     case 'conversationSend':
@@ -495,21 +500,30 @@ async function dispatch(
       return res;
     }
     case 'appCreateBackup': {
-      const dirRes = await dialog.showOpenDialog(win, { title: 'Choose backup folder (optional cancel uses default)', properties: ['openDirectory', 'createDirectory'] });
-      const customDir = !dirRes.canceled && dirRes.filePaths[0] ? dirRes.filePaths[0] : undefined;
-      return orch.appCreateBackup({ customDir });
+      if (p.useDefaultLocation === true) return orch.appCreateBackup({ useDefaultLocation: true });
+      const dirRes = await dialog.showOpenDialog(win, { title: 'Choose backup folder', properties: ['openDirectory', 'createDirectory'] });
+      if (dirRes.canceled || !dirRes.filePaths[0]) return orch.appCreateBackup({ canceled: true });
+      return orch.appCreateBackup({ customDir: dirRes.filePaths[0] });
     }
     case 'appListBackups':
       return orch.appListBackups();
     case 'appDryRunRestore':
       return orch.appDryRunRestore(p as never);
     case 'appRestoreBackup': {
-      const res = await orch.appRestoreBackup(p as never);
-      setTimeout(() => {
-        app.relaunch();
-        app.exit(0);
-      }, 800);
-      return res;
+      const scheduleRelaunch = () => {
+        setTimeout(() => {
+          app.relaunch();
+          app.exit(0);
+        }, 800);
+      };
+      try {
+        const res = await orch.appRestoreBackup(p as never);
+        if (res && res.restored) scheduleRelaunch();
+        return res;
+      } catch (err) {
+        if ((err as { details?: { relaunchRequired?: boolean } })?.details?.relaunchRequired === true) scheduleRelaunch();
+        throw err;
+      }
     }
     case 'attachmentsImportData':
       return orch.importAttachmentData(p as never);
@@ -543,14 +557,38 @@ async function dispatch(
     case 'insightsUsageAttempts':
       return orch.insights.listUsageAttempts((p ?? { preset: 'last_30_days' }) as never, (p?.limit as number | undefined) ?? 200);
     case 'insightsExportUsage': {
-      const data = orch.insights.exportUsage(p as never, p.format as 'csv' | 'json');
-      const r = await dialog.showSaveDialog(win, {
-        title: 'Export AI Insights Usage',
-        defaultPath: `kimia-usage-${new Date().toISOString().slice(0, 10)}.${p.format}`,
-      });
-      if (r.canceled || !r.filePath) return { exported: false, count: 0 };
-      fs.writeFileSync(r.filePath, data, 'utf8');
-      return { exported: true, path: r.filePath };
+      activeUsageExportController?.abort();
+      const ac = new AbortController();
+      activeUsageExportController = ac;
+      const format = p.format as 'csv' | 'json';
+      const defaultPath = `kimia-usage-${new Date().toISOString().slice(0, 10)}.${format}`;
+      const filter: AnalyticsFilter = {
+        preset: (p.preset as AnalyticsFilter['preset']) ?? 'last_30_days',
+        ...(p.providerId ? { providerId: String(p.providerId) } : {}),
+        ...(p.agentId ? { agentId: String(p.agentId) } : {}),
+        ...(p.projectId ? { projectId: String(p.projectId) } : {}),
+      };
+      try {
+        const res = await runUsageExportWithDialog(orch.insights, {
+          filter,
+          format,
+          defaultPath,
+          signal: ac.signal,
+          showSaveDialog: (title, dest) => dialog.showSaveDialog(win, { title, defaultPath: dest }),
+        });
+        return {
+          exported: res.exported,
+          count: res.count,
+          ...(res.path ? { path: res.path } : {}),
+          ...(res.cancelled ? { cancelled: true } : {}),
+        };
+      } finally {
+        if (activeUsageExportController === ac) activeUsageExportController = null;
+      }
+    }
+    case 'insightsCancelUsageExport': {
+      activeUsageExportController?.abort();
+      return { cancelled: true };
     }
     case 'insightsDeleteUsage':
       return orch.insights.deleteUsageData({ beforeIso: p.beforeIso as string | undefined });
@@ -602,7 +640,8 @@ async function dispatch(
         }
         throw new AppError('NOT_FOUND', 'Provider connection not found');
       }
-      const key = orch.providers.getDecryptedKeyForExecution(stored.secretRef);
+      let expectedSecretRef = stored.secretRef;
+      const expectedBaseUrl = stored.baseUrl;
       let extraEnv: Record<string, string> | undefined;
       if (stored.cliKind === 'gapcode') {
         try {
@@ -612,14 +651,23 @@ async function dispatch(
           extraEnv = undefined;
         }
       }
+      // Re-read after async runtime prep in case connection was edited or deleted meanwhile.
+      const freshStored = orch.providers.getStoredInternal(connId);
+      if (!freshStored) throw new AppError('NOT_FOUND', 'Provider connection not found');
+      expectedSecretRef = freshStored.secretRef;
+      const key = orch.providers.getDecryptedKeyForExecution(freshStored.secretRef);
       return orch.insights.refreshAccountQuota({
-        connectionId: stored.id,
-        providerId: stored.providerId,
+        connectionId: freshStored.id,
+        providerId: freshStored.providerId,
         apiKey: key,
-        baseUrl: stored.baseUrl,
-        binaryPath: stored.binaryPath,
-        cliKind: stored.cliKind ?? null,
+        baseUrl: freshStored.baseUrl,
+        binaryPath: freshStored.binaryPath,
+        cliKind: freshStored.cliKind ?? null,
         extraEnv,
+        isCurrent: () => {
+          const cur = orch.providers.getStoredInternal(connId);
+          return Boolean(cur && cur.secretRef === expectedSecretRef && cur.baseUrl === expectedBaseUrl && cur.providerId === freshStored.providerId);
+        },
         expectedAccountId: typeof p.expectedAccountId === 'string' && p.expectedAccountId ? p.expectedAccountId : null,
       });
     }
@@ -638,6 +686,7 @@ async function dispatch(
       return orch.insights.startBenchmarkRunAsync(cfg, async (target, prompt, signal, maxOutputTokens) => {
         const stored = orch.providers.getStoredInternal(target.connectionId);
         if (!stored) throw new Error('Connection not found');
+        if (stored.providerId !== target.providerId) throw new Error(`Connection provider mismatch: expected ${stored.providerId}, got ${target.providerId}`);
         if (stored.transportKind !== 'api' && stored.transportKind !== 'local') {
           throw new Error('Automated Benchmark Lab execution currently supports API and Local connections.');
         }
@@ -649,7 +698,7 @@ async function dispatch(
         const onText = (c: string) => { text += c; };
         const msgs = [{ role: 'user' as const, content: prompt }];
         if (stored.apiStyle === 'ollama') {
-          const sr = await streamOllamaChat({ baseUrl: stored.baseUrl!, model: target.modelId, messages: msgs, signal, onText });
+          const sr = await streamOllamaChat({ baseUrl: stored.baseUrl!, model: target.modelId, messages: msgs, signal, maxTokens: maxOutputTokens, onText });
           usage = sr.usage ?? null;
         } else if (stored.apiStyle === 'anthropic') {
           if (!key) throw new Error('Anthropic API key missing');

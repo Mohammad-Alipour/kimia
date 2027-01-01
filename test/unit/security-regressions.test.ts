@@ -296,3 +296,16 @@ describe('Issue 9: Atomic routine claim, restart missed policy and skip/catch_up
     expect(nextCronAfter('0 * * * *', 'UTC', new Date('2026-12-25T09:00:00.000Z'))).toBe('2026-12-25T10:00:00.000Z');
   });
 });
+
+describe('Phase 12 — form destination and method rechecked after approval', () => {
+  it('rejects changed form method, target, formaction or form association after approval', () => {
+    const tab = { id: 't1', projectId: 'p1', controller: 'agent' as const, agentId: 'agentA', url: 'http://127.0.0.1:3000/form' };
+    const before = { found: true, tag: 'input', type: 'text', label: 'q', formAction: 'http://127.0.0.1:3000/submit-a', inForm: true, formMethod: 'post', formTarget: '_self', formaction: '' };
+    const args = { identity: { agentId: 'agentA', projectId: 'p1' }, tabAfter: tab, beforeUrl: tab.url, approvedScope: tab.url, beforeDesc: before, afterDesc: { ...before }, emergencyStopped: false };
+    expect(verifyPostApprovalExecution(args).ok).toBe(true);
+    expect(verifyPostApprovalExecution({ ...args, afterDesc: { ...before, formMethod: 'get' } }).ok).toBe(false);
+    expect(verifyPostApprovalExecution({ ...args, afterDesc: { ...before, formTarget: '_blank' } }).ok).toBe(false);
+    expect(verifyPostApprovalExecution({ ...args, afterDesc: { ...before, formaction: 'http://evil.example/post' } }).ok).toBe(false);
+    expect(verifyPostApprovalExecution({ ...args, afterDesc: { ...before, inForm: false } }).ok).toBe(false);
+  });
+});

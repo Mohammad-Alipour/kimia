@@ -80,19 +80,24 @@ export class AppDatabase {
     if (this.txDepth > 0) {
       const sp = `sp_${this.txDepth}`;
       this.db.exec(`SAVEPOINT ${sp}`);
+      this.txDepth++;
       try {
         const r = fn();
         this.db.exec(`RELEASE ${sp}`);
         return r;
       } catch (err) {
-        this.db.exec(`ROLLBACK TO ${sp}`);
-        this.db.exec(`RELEASE ${sp}`);
+        try {
+          this.db.exec(`ROLLBACK TO ${sp}`);
+          this.db.exec(`RELEASE ${sp}`);
+        } catch {
+          // preserve original transaction error
+        }
         throw err;
       } finally {
         this.txDepth--;
       }
     }
-    this.txDepth++;
+    this.txDepth = 1;
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const r = fn();
@@ -173,8 +178,12 @@ export class AppDatabase {
     return row.integrity_check;
   }
 
+  private closed = false;
+
   close(): void {
-    this.checkpoint();
+    if (this.closed) return;
+    this.closed = true;
+    try { this.checkpoint(); } catch { /* checkpoint best-effort on close */ }
     this.db.close();
   }
 }

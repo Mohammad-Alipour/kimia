@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PluginIdSchema } from './plugins.js';
+import { MAX_BUDGET_NUSD_RE } from './insights.js';
 import { ProviderMethodSchema } from './providers.js';
 import { AppIconModeSchema, partialPatchSchema } from './schemas.js';
 import {
@@ -80,6 +81,7 @@ export const IPC_CONTRACT = {
   conversationDelete: { req: z.object({ conversationId: id, deleteProviderSession: z.boolean().default(false) }) },
   conversationExportMarkdown: { req: z.object({ conversationId: id }) },
   messagesGet: { req: z.object({ conversationId: id, beforeCreatedAt: z.string().optional(), limit: z.number().int().min(1).max(500).default(120) }) },
+  conversationPreviewsList: { req: z.object({ projectId: id, limit: z.number().int().min(1).max(2000).default(1000) }) },
   activitiesGet: { req: z.object({ conversationId: id, limit: z.number().int().min(1).max(500).default(200) }) },
   conversationSend: { req: z.object({ conversationId: id, text: z.string().max(100000), mentions: z.array(id).default([]), clientRequestId: z.string().min(1).max(100), attachmentIds: z.array(id).default([]), asTask: z.boolean().default(false) }) },
   conversationCancel: { req: z.object({ conversationId: id, agentId: optId }) },
@@ -237,7 +239,7 @@ export const IPC_CONTRACT = {
   appGetState: { req: z.object({}).optional() },
   appRequestQuit: { req: z.object({ mode: z.enum(['background', 'quit_stop', 'cancel']) }) },
   appExportDiagnostics: { req: z.object({ includeConversationTitles: z.boolean().default(false) }).optional() },
-  appCreateBackup: { req: z.object({ customDir: z.string().optional() }).optional() },
+  appCreateBackup: { req: z.object({ customDir: z.string().optional(), useDefaultLocation: z.boolean().optional(), canceled: z.boolean().optional() }).optional() },
   appListBackups: { req: z.object({}).optional() },
   appDryRunRestore: { req: z.object({ backupPath: z.string().min(1) }) },
   appRestoreBackup: { req: z.object({ backupPath: z.string().min(1), confirmed: z.literal(true) }) },
@@ -341,6 +343,7 @@ export const IPC_CONTRACT = {
       projectId: z.string().optional(),
     }),
   },
+  insightsCancelUsageExport: { req: z.object({}).optional() },
   insightsDeleteUsage: { req: z.object({ beforeIso: z.string().optional(), confirmed: z.literal(true) }) },
   insightsCapabilityMatrix: { req: z.object({}).optional() },
   insightsAccountsAndLimits: { req: z.object({}).optional() },
@@ -372,7 +375,7 @@ export const IPC_CONTRACT = {
       targets: z.array(z.object({ connectionId: z.string().min(1), providerId: z.string().min(1), modelId: z.string().min(1) })).min(1),
       categories: z.array(z.string().min(1)).min(1),
       trials: z.number().int().min(1).max(5).default(1),
-      maxBudgetNusd: z.string().nullable().optional(),
+      maxBudgetNusd: z.string().regex(MAX_BUDGET_NUSD_RE, 'maxBudgetNusd must be a positive integer nanodollar string or null').nullable().optional(),
       maxRequests: z.number().int().min(1).max(500).default(100),
       maxTotalTokens: z.number().int().min(100).max(5_000_000).default(500_000),
       timeoutMs: z.number().int().min(5_000).max(300_000).default(60_000),
@@ -431,7 +434,7 @@ export const IPC_CONTRACT = {
       targets: z.array(z.object({ connectionId: z.string().min(1), providerId: z.string().min(1), modelId: z.string().min(1) })).min(1),
       categories: z.array(z.string().min(1)).min(1),
       trials: z.number().int().min(1).max(5).default(1),
-      maxBudgetNusd: z.string().nullable().optional(),
+      maxBudgetNusd: z.string().regex(MAX_BUDGET_NUSD_RE, 'maxBudgetNusd must be a positive integer nanodollar string or null').nullable().optional(),
       maxRequests: z.number().int().min(1).max(500).default(100),
       maxTotalTokens: z.number().int().min(100).max(5_000_000).default(500_000),
       timeoutMs: z.number().int().min(5_000).max(300_000).default(60_000),
