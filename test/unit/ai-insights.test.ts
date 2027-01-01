@@ -44,6 +44,7 @@ const sampleOpenAiRule: PricingRule = {
 };
 
 const sampleConn: ProviderConnectionPublic = {
+  defaultModelUnsupported: false,
   id: 'conn-1',
   providerId: 'openai',
   label: 'OpenAI Test',

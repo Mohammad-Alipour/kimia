@@ -98,6 +98,7 @@ export class Orchestrator {
   private taskOriginConversation = new Map<string, string>();
   private fanoutCounts = new Map<string, number>();
   private routineDeadlines = new Map<string, { timer: NodeJS.Timeout; routineId: string; startedAtMs: number; maxRunMinutes: number }>();
+  private readonly mcpTestGenerations = new Map<string, number>();
   private emergencyStopInFlight: Promise<ReturnType<Orchestrator['securityGetState']> & { cleanupErrors: string[] }> | null = null;
   private closed = false;
 
@@ -1723,6 +1724,7 @@ ${input.description}`;
       };
       return this.store.upsertMcpServer(def);
     });
+    this.mcpTestGenerations.set(saved.id, (this.mcpTestGenerations.get(saved.id) ?? 0) + 1);
     if (existing && transportChanged) this.revokeLiveMcpSessions(saved.projectId);
     const pub = publicMcpServer(saved);
     this.turnEngine.emitStream({ kind: 'mcp_upsert', projectId: saved.projectId, data: pub });
@@ -1730,6 +1732,7 @@ ${input.description}`;
   }
 
   mcpDelete(input: { mcpId: string }) {
+    this.mcpTestGenerations.set(input.mcpId, (this.mcpTestGenerations.get(input.mcpId) ?? 0) + 1);
     const existing = this.store.getMcpServer(input.mcpId);
     if (existing) {
       this.store.db.tx(() => {
@@ -1741,23 +1744,46 @@ ${input.description}`;
     return { deleted: true };
   }
 
-  async mcpTest(input: { mcpId: string }) {
+  private mcpTransportRevision(transport: McpTransport): string {
+    return crypto.createHash('sha256').update(JSON.stringify(sortTransportMaps(transport))).digest('hex');
+  }
+
+  async mcpTest(input: { mcpId: string }, testFn: typeof testMcpConnection = testMcpConnection) {
     const def = this.store.getMcpServer(input.mcpId);
     if (!def) throw new AppError('NOT_FOUND', 'MCP server definition not found');
+    const gen = (this.mcpTestGenerations.get(input.mcpId) ?? 0) + 1;
+    this.mcpTestGenerations.set(input.mcpId, gen);
+    const transportRev = this.mcpTransportRevision(def.transport);
     const resolved = resolveMcpTransportSecrets(def.transport, this.store, this.secretCipher);
     const secretVals = collectPlaintextSecrets(resolved);
-    const res = await testMcpConnection(resolved);
+    const res = await testFn(resolved);
     res.error = res.error ? redactSecretsInText(res.error, secretVals) : null;
+
+    const current = this.store.getMcpServer(input.mcpId);
+    if (!current) {
+      // Never re-insert or overwrite a deleted definition; return stale result without persisting.
+      return { server: null, result: res, stale: true };
+    }
+    const curRev = this.mcpTransportRevision(current.transport);
+    if (this.mcpTestGenerations.get(input.mcpId) !== gen || curRev !== transportRev) {
+      this.store.addAudit({
+        projectId: current.projectId, actionClass: 'mcp_connection_test', target: current.name,
+        outcome: 'stale_ignored', metadata: { mcpId: current.id },
+      });
+      return { server: publicMcpServer(current), result: res, stale: true };
+    }
+
+    // Apply only test status fields onto the CURRENT row (preserve transport, encryption refs, trust, enablement, name).
     const updated = this.store.upsertMcpServer({
-      ...def,
+      ...current,
       lastStatus: res.ok ? 'ok' : 'failed',
       lastError: res.error,
       tools: res.tools,
     });
-    this.store.addAudit({ projectId: def.projectId, actionClass: 'mcp_connection_test', target: def.name, outcome: res.ok ? 'ok' : 'failed' });
+    this.store.addAudit({ projectId: current.projectId, actionClass: 'mcp_connection_test', target: current.name, outcome: res.ok ? 'ok' : 'failed' });
     const pub = publicMcpServer(updated);
     this.turnEngine.emitStream({ kind: 'mcp_upsert', projectId: updated.projectId, data: pub });
-    return { server: pub, result: res };
+    return { server: pub, result: res, stale: false };
   }
 
   mcpSetEnabled(input: { mcpId: string; enabled: boolean; trustConfirmed: boolean }) {
@@ -2399,6 +2425,7 @@ ${input.description}`;
     this.cu.stopLease();
     await this.turnEngine.close();
     await this.gateway.close();
+    this.providers.dispose();
     this.db.close();
   }
 }

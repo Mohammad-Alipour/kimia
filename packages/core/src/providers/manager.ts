@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import {
   AppError,
@@ -136,6 +136,22 @@ function mergeModels(primary: ProviderModelInfo[], extraText: string): ProviderM
     out.push(m);
   }
   return out;
+}
+
+function connectionRevision(r: StoredProviderConnection): string {
+  return createHash('sha256').update(JSON.stringify({
+    providerId: r.providerId,
+    method: r.method,
+    methodOptionId: r.methodOptionId,
+    transportKind: r.transportKind,
+    apiStyle: r.apiStyle ?? null,
+    cliKind: r.cliKind ?? null,
+    baseUrl: r.baseUrl ?? null,
+    binaryPath: r.binaryPath ?? null,
+    acpArgs: r.acpArgs ?? [],
+    envKeyName: r.envKeyName ?? null,
+    secretRef: r.secretRef ?? null,
+  })).digest('hex');
 }
 
 function pickDefaultModel(providerId: string, models: ProviderModelInfo[]): string | null {
@@ -275,6 +291,9 @@ export function readGapCodeModelsCache(homeDir: string, nowMs = Date.now()): Gap
 export class UniversalProviderManager {
   private loginTerminals = new Map<string, string>();
   private gapKeyAppliedRef = new Map<string, string>();
+  private readonly requestGenerations = new Map<string, number>();
+  private readonly loginPolls = new Map<string, { termId: string; timer: NodeJS.Timeout }>();
+  private disposed = false;
 
   constructor(
     private store: RepositoryStore,
@@ -283,6 +302,37 @@ export class UniversalProviderManager {
     private terminals: TerminalManager,
     private hooks: ProviderManagerHooks,
   ) {}
+
+  private nextGeneration(connectionId: string): number {
+    const next = (this.requestGenerations.get(connectionId) ?? 0) + 1;
+    this.requestGenerations.set(connectionId, next);
+    return next;
+  }
+
+  private stopLoginPollAndState(connectionId: string, killTerminal: boolean): void {
+    const poll = this.loginPolls.get(connectionId);
+    if (poll) {
+      clearInterval(poll.timer);
+      this.loginPolls.delete(connectionId);
+    }
+    const termId = this.loginTerminals.get(connectionId);
+    if (termId) {
+      this.loginTerminals.delete(connectionId);
+      if (killTerminal) {
+        try { this.terminals.kill(termId); } catch { /* ignore */ }
+      }
+    }
+    this.nextGeneration(connectionId);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const id of new Set([...this.loginPolls.keys(), ...this.loginTerminals.keys()])) {
+      this.stopLoginPollAndState(id, true);
+    }
+    for (const id of [...this.requestGenerations.keys()]) this.nextGeneration(id);
+  }
 
   catalog(): ProviderCatalogEntry[] {
     return UNIVERSAL_PROVIDER_CATALOG;
@@ -410,6 +460,7 @@ export class UniversalProviderManager {
       detail = `Kimi Code CLI detected (${st.version || 'version unknown'}).`;
     }
     return {
+      defaultModelUnsupported: false,
       id: DEFAULT_KIMI_CONNECTION_ID,
       providerId: 'moonshot',
       label: 'Kimi Code',
@@ -444,7 +495,11 @@ export class UniversalProviderManager {
 
   private toPublic(r: StoredProviderConnection): ProviderConnectionPublic {
     const capabilities = r.capabilities || { chat: true, streaming: true, toolCalling: false, agentLevel: 'limited-agent', modelSelection: 'list' };
+    const customIds = new Set(customModelsToList(r.customModelsText).map((m) => m.id));
+    const userModel = Boolean(r.defaultModel && (customIds.has(r.defaultModel!) || capabilities.modelSelection === 'freeform'));
+    const defaultModelUnsupported = Boolean(r.defaultModel && !r.models.some((m) => m.id === r.defaultModel) && !userModel);
     const out: ProviderConnectionPublic = {
+      defaultModelUnsupported,
       id: r.id,
       providerId: r.providerId,
       label: r.label,
@@ -595,7 +650,9 @@ export class UniversalProviderManager {
 
     this.saveOne(record);
     try { await this.testConnection(record.id); } catch { /* status already recorded */ }
-    return this.toPublic(this.getStored(record.id)!);
+    const createdNow = this.getStored(record.id);
+    if (!createdNow) throw new AppError('NOT_FOUND', 'Provider connection not found');
+    return this.toPublic(createdNow);
   }
 
   async updateConnection(connectionId: string, patch: UpdateProviderConnectionPatch): Promise<ProviderConnectionPublic> {
@@ -646,13 +703,17 @@ export class UniversalProviderManager {
       this.saveOne(updated);
       if (rotatedOldRef) this.store.deleteSecretBlob(rotatedOldRef);
     });
+    this.nextGeneration(connectionId);
     this.hooks.onExternalSessionsCloseForConnection?.(connectionId);
     try { await this.testConnection(connectionId); } catch { /* recorded */ }
-    return this.toPublic(this.getStored(connectionId)!);
+    const updatedNow = this.getStored(connectionId);
+    if (!updatedNow) throw new AppError('NOT_FOUND', 'Provider connection not found');
+    return this.toPublic(updatedNow);
   }
 
   async deleteConnection(connectionId: string, confirmed: boolean, replacementConnectionId?: string | null): Promise<{ ok: boolean }> {
     if (!confirmed) throw new AppError('CONFIRMATION_REQUIRED', 'Explicit confirmation is required to disconnect this account');
+    this.stopLoginPollAndState(connectionId, true);
     const current = this.getStored(connectionId);
     if (!current) return { ok: true };
     const replacement = replacementConnectionId && replacementConnectionId !== connectionId
@@ -717,10 +778,13 @@ export class UniversalProviderManager {
   // ---------------------------------------------------------------- Test, verify & model discovery
 
   async testConnection(connectionId: string): Promise<ProviderConnectionPublic> {
+    if (this.disposed) throw new AppError('PROVIDER_DISPOSED', 'Provider manager is closed');
     if (connectionId === DEFAULT_KIMI_CONNECTION_ID) return this.builtinPublic();
     const record = this.getStored(connectionId);
     if (!record) throw new AppError('NOT_FOUND', 'Provider connection not found');
     const opt = getMethodOptionById(record.providerId, record.methodOptionId, record.method);
+    const gen = this.nextGeneration(connectionId);
+    const rev = connectionRevision(record);
 
     const applyResult = (
       status: ProviderConnectionState,
@@ -729,16 +793,35 @@ export class UniversalProviderManager {
       models?: ProviderModelInfo[],
       modelSelection?: ModelSelectionKind,
     ): ProviderConnectionPublic => {
-      const fresh = this.getStored(connectionId)!;
+      // Never touch storage after disposal; never write stale or deleted-connection probe results.
+      if (this.disposed) return this.toPublic(record);
+      if (this.requestGenerations.get(connectionId) !== gen) {
+        const cur = this.getStored(connectionId);
+        if (!cur) throw new AppError('NOT_FOUND', 'Provider connection not found');
+        return this.toPublic(cur);
+      }
+      const fresh = this.getStored(connectionId);
+      if (!fresh) throw new AppError('NOT_FOUND', 'Provider connection not found');
+      if (connectionRevision(fresh) !== rev) return this.toPublic(fresh);
+
       const nextModels = models !== undefined ? mergeModels(models, fresh.customModelsText) : mergeModels(fresh.models, fresh.customModelsText);
-      const nextModel = fresh.defaultModel && nextModels.some((m) => m.id === fresh.defaultModel)
-        ? fresh.defaultModel
-        : (fresh.defaultModel || pickDefaultModel(fresh.providerId, nextModels));
+      const msKind = modelSelection ?? fresh.capabilities?.modelSelection ?? 'list';
+      const customIds = new Set(customModelsToList(fresh.customModelsText).map((m) => m.id));
+      const dm = fresh.defaultModel;
+      const isUserEnteredModel = Boolean(dm && (customIds.has(dm) || msKind === 'freeform'));
+      if (dm && msKind === 'freeform' && !nextModels.some((m) => m.id === dm)) {
+        nextModels.push({ id: dm, label: dm });
+      }
+      const nextModel = dm || pickDefaultModel(fresh.providerId, nextModels);
+      const modelRemoved = Boolean(dm && !nextModels.some((m) => m.id === dm) && !isUserEnteredModel);
+      const fullDetail = modelRemoved
+        ? `${statusDetail} · Selected model "${dm}" is no longer in the provider model list; choose a model or add it as a custom model ID (not switched automatically).`
+        : statusDetail;
       const now = nowIso();
       const next: StoredProviderConnection = {
         ...fresh,
         status,
-        statusDetail: statusDetail.slice(0, 600),
+        statusDetail: fullDetail.slice(0, 600),
         models: nextModels,
         defaultModel: nextModel,
         verificationLevel,
@@ -839,6 +922,10 @@ export class UniversalProviderManager {
         return await this.testAcpConnection(record, applyResult);
       }
     } catch (err) {
+      if (err instanceof AppError && err.code === 'NOT_FOUND') throw err;
+      if (this.disposed || this.requestGenerations.get(connectionId) !== gen) {
+        return applyResult('unavailable', 'Probe superseded or provider manager closed.', freshVerification(record));
+      }
       const code = (err as { code?: string }).code;
       const msg = err instanceof Error ? err.message : String(err);
       if (code === 'AUTH_REQUIRED') {
@@ -954,8 +1041,11 @@ export class UniversalProviderManager {
   }
 
   async liveTestConnection(connectionId: string, confirmedCost: boolean): Promise<ProviderConnectionPublic> {
+    if (this.disposed) throw new AppError('PROVIDER_DISPOSED', 'Provider manager is closed');
     const record = this.getStored(connectionId);
     if (!record) throw new AppError('NOT_FOUND', 'Connection not found');
+    const liveGen = this.nextGeneration(connectionId);
+    const liveRev = connectionRevision(record);
     const isLoopback = (() => { try { const u = new URL(record.baseUrl || ''); return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1'; } catch { return false; } })();
     const isLocalFree = record.providerId === 'ollama' || record.providerId === 'lm-studio' || isLoopback;
     if (!isLocalFree && !confirmedCost) {
@@ -980,8 +1070,12 @@ export class UniversalProviderManager {
         await streamOpenAiChat({ baseUrl, apiKey: key, model, messages: promptMessages, onText: (t) => { out += t; }, timeoutMs: 45_000 });
       }
       if (!out.trim()) throw new AppError('PROVIDER_EMPTY_RESPONSE', 'Live test prompt returned empty output');
+      if (this.disposed) throw new AppError('PROVIDER_DISPOSED', 'Provider manager is closed');
+      const fresh = this.getStored(connectionId);
+      if (!fresh) throw new AppError('NOT_FOUND', 'Connection not found');
+      if (this.requestGenerations.get(connectionId) !== liveGen || connectionRevision(fresh) !== liveRev) return this.toPublic(fresh);
       const now = nowIso();
-      this.saveOne({ ...record, status: 'ready', verificationLevel: 'live_tested', lastVerifiedAt: now, lastCheckedAt: now, statusDetail: `Live test passed with model ${model}.`, updatedAt: now });
+      this.saveOne({ ...fresh, status: 'ready', verificationLevel: 'live_tested', lastVerifiedAt: now, lastCheckedAt: now, statusDetail: `Live test passed with model ${model}.`, updatedAt: now });
       this.notifyChanged();
       return this.toPublic(this.getStored(connectionId)!);
     }
@@ -1123,7 +1217,10 @@ export class UniversalProviderManager {
       termId = term.id;
     }
 
+    const prevPoll = this.loginPolls.get(connectionId);
+    if (prevPoll) clearInterval(prevPoll.timer);
     this.loginTerminals.set(connectionId, termId);
+    this.nextGeneration(connectionId);
     this.hooks.emitStream?.({
       kind: 'terminal_output',
       data: {
@@ -1136,13 +1233,20 @@ export class UniversalProviderManager {
     });
 
     const poll = setInterval(() => {
+      if (this.disposed || this.loginTerminals.get(connectionId) !== termId) {
+        clearInterval(poll);
+        if (this.loginPolls.get(connectionId)?.termId === termId) this.loginPolls.delete(connectionId);
+        return; // cancelled or superseded terminal -> never retest
+      }
       const t = this.terminals.list().find((x) => x.id === termId);
       if (!t || t.exited) {
         clearInterval(poll);
+        if (this.loginPolls.get(connectionId)?.termId === termId) this.loginPolls.delete(connectionId);
         if (this.loginTerminals.get(connectionId) === termId) this.loginTerminals.delete(connectionId);
-        void this.testConnection(connectionId).catch(() => undefined);
+        if (!this.disposed && this.getStored(connectionId)) void this.testConnection(connectionId).catch(() => undefined);
       }
     }, 1000);
+    this.loginPolls.set(connectionId, { termId, timer: poll });
 
     return {
       terminalId: termId,
@@ -1155,11 +1259,7 @@ export class UniversalProviderManager {
   }
 
   async cancelLogin(connectionId: string): Promise<{ ok: boolean }> {
-    const termId = this.loginTerminals.get(connectionId);
-    if (termId) {
-      try { this.terminals.kill(termId); } catch { /* ignore */ }
-      this.loginTerminals.delete(connectionId);
-    }
+    this.stopLoginPollAndState(connectionId, true);
     return { ok: true };
   }
 
