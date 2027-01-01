@@ -14,6 +14,7 @@ interface ResourceSpec {
   cacheKey: string;
   channel: string;
   payload: Record<string, unknown>;
+  alwaysFresh?: boolean;
 }
 
 export function createInsightsDataLoader(fetchFn: InsightsFetchFn) {
@@ -22,7 +23,7 @@ export function createInsightsDataLoader(fetchFn: InsightsFetchFn) {
   let gen = 0;
 
   function fetchResource(spec: ResourceSpec, force: boolean): Promise<unknown> {
-    if (!force && cache.has(spec.cacheKey)) return Promise.resolve(cache.get(spec.cacheKey));
+    if (!force && !spec.alwaysFresh && cache.has(spec.cacheKey)) return Promise.resolve(cache.get(spec.cacheKey));
     const existing = inFlight.get(spec.cacheKey);
     if (existing) return existing; // coalesce duplicate concurrent requests for identical scope
     const p = fetchFn(spec.channel, spec.payload).then(
@@ -56,7 +57,7 @@ export function createInsightsDataLoader(fetchFn: InsightsFetchFn) {
         return [
           { part: 'catalog', cacheKey: 'catalog', channel: 'insightsModelCatalog', payload: {} },
           { part: 'labCases', cacheKey: 'labCases', channel: 'insightsBenchmarkLabCases', payload: {} },
-          { part: 'labRuns', cacheKey: 'labRuns', channel: 'insightsBenchmarkRunsList', payload: {} },
+          { part: 'labRuns', cacheKey: 'labRuns', channel: 'insightsBenchmarkRunsList', payload: {}, alwaysFresh: true },
           { part: 'extData', cacheKey: 'extData', channel: 'insightsExternalBenchmarks', payload: {} },
         ];
       case 'compare':
