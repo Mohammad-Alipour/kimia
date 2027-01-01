@@ -5,6 +5,7 @@ export type TranslateFn = (key: StringKey, vars?: TranslateVars) => string;
 
 export const en = {
   tagline: 'Your personal AI workspace',
+  loadOlderMessages: 'Load older messages',
   settingsTitle: 'Settings',
   appearance: 'Appearance',
   interfaceTheme: 'Interface theme',

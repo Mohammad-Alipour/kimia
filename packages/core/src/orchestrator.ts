@@ -811,9 +811,9 @@ ${input.description}`;
     return { deleted: true };
   }
 
-  messagesGet(input: { conversationId: string; beforeCreatedAt?: string; limit?: number }) {
+  messagesGet(input: { conversationId: string; beforeCreatedAt?: string; beforeId?: string; limit?: number }) {
     this.turnEngine.flushPendingStreams();
-    return this.store.listMessages(input.conversationId, { beforeCreatedAt: input.beforeCreatedAt, limit: input.limit });
+    return this.store.listMessages(input.conversationId, { beforeCreatedAt: input.beforeCreatedAt, beforeId: input.beforeId, limit: input.limit });
   }
 
   activitiesGet(input: { conversationId: string; limit?: number }) {

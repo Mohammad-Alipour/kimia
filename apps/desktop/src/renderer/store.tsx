@@ -18,6 +18,7 @@ import type { ProviderLoginFlow } from '@kimi-bot/protocol';
 import { api } from './api.js';
 import { makeT, type TranslateFn } from './i18n.js';
 import { isSettingsSection, mapLegacySettingsTab, type SettingsSection } from './settings-sections.js';
+import { ChatStreamCoordinator, CHAT_MESSAGE_PAGE_SIZE, CHAT_ACTIVITY_LIMIT, collectMessageBatch, mergeOlderMessages, mergeUpsertsById } from './chat-state.js';
 export type { SettingsSection } from './settings-sections.js';
 export type PluginsTab = 'discover' | 'installed' | 'skills' | 'mcp';
 
@@ -34,6 +35,9 @@ interface AppContextValue {
   activeConversationId: string | null;
   messages: Message[];
   activities: Activity[];
+  hasOlderMessages: boolean;
+  loadingOlderMessages: boolean;
+  loadOlderMessages(): Promise<void>;
   pendingApprovals: Approval[];
   tasks: Task[];
   routines: Routine[];
@@ -139,6 +143,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
+  const [hasOlderMessages, setHasOlderMessages] = useState(false);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [pendingApprovals, setPendingApprovals] = useState<Approval[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [routines, setRoutines] = useState<Routine[]>([]);
@@ -208,6 +214,27 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const eventBuffer = useRef<UiStreamEvent[]>([]);
   const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const coordinatorRef = useRef<ChatStreamCoordinator | null>(null);
+  if (!coordinatorRef.current) coordinatorRef.current = new ChatStreamCoordinator();
+  const unreadRef = useRef(unread);
+  unreadRef.current = unread;
+  const hasOlderRef = useRef(false);
+  hasOlderRef.current = hasOlderMessages;
+  const loadingOlderRef = useRef(false);
+  const oldestCursorRef = useRef<{ createdAt: string; id: string } | null>(null);
+  const overflowInFlightRef = useRef(false);
+  const overflowPendingRef = useRef(false);
+  const approvalsRef = useRef(pendingApprovals); approvalsRef.current = pendingApprovals;
+  const tasksRef = useRef(tasks); tasksRef.current = tasks;
+  const projectsRef = useRef(projects); projectsRef.current = projects;
+  const agentsRef = useRef(agents); agentsRef.current = agents;
+  const routinesRef = useRef(routines); routinesRef.current = routines;
+
+  const commitUnread = useCallback((next: Record<string, boolean>) => {
+    unreadRef.current = next;
+    setUnread(next);
+    try { localStorage.setItem('kb.unread.v1', JSON.stringify(next)); } catch { /* ignore */ }
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -229,6 +256,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, []);
 
   const refreshProjectData = useCallback(async (pid?: string): Promise<Conversation[]> => {
+    const coordinator = coordinatorRef.current!;
     const target = pid ?? projectIdRef.current;
     if (!target) {
       setAgents([]);
@@ -237,6 +265,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       setRoutines([]);
       return [];
     }
+    const pTok = coordinator.beginProjectRequest(target);
     const [a, c, t, r, previewRows] = await Promise.all([
       api('agentsList', { projectId: target }),
       api('conversationsList', { projectId: target, includeArchived: false }),
@@ -244,7 +273,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       api('routinesList', { projectId: target }),
       api('conversationPreviewsList', { projectId: target, limit: 1000 }),
     ]);
-    if (projectIdRef.current !== target) return [];
+    if (projectIdRef.current !== target || !coordinator.isProjectRequestCurrent(pTok)) return [];
     const convList: Conversation[] = c;
     setAgents(a);
     setConversations(convList);
@@ -292,37 +321,82 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, []);
 
   const reloadActiveConversation = useCallback(async () => {
+    const coordinator = coordinatorRef.current!;
     const cid = activeConvRef.current;
     if (!cid) {
+      coordinator.invalidateAllConversations();
+      coordinator.setActiveConversation(null);
       setMessages([]);
       setActivities([]);
+      setHasOlderMessages(false);
+      oldestCursorRef.current = null;
       return;
     }
-    const [m, a] = await Promise.all([api('messagesGet', { conversationId: cid, limit: 250 }), api('activitiesGet', { conversationId: cid, limit: 300 })]);
-    if (activeConvRef.current !== cid) return;
-    setMessages(m);
-    setActivities(a);
+    const tok = coordinator.beginConversationRequest(cid);
+    try {
+      const [m, a] = await Promise.all([api('messagesGet', { conversationId: cid, limit: CHAT_MESSAGE_PAGE_SIZE }), api('activitiesGet', { conversationId: cid, limit: CHAT_ACTIVITY_LIMIT })]);
+      if (!coordinator.isConversationRequestCurrent(tok) || activeConvRef.current !== cid) return;
+      setMessages(coordinator.reconcileMessages(tok, m));
+      setActivities(coordinator.reconcileActivities(tok, a));
+      setHasOlderMessages(m.length >= CHAT_MESSAGE_PAGE_SIZE);
+      oldestCursorRef.current = m[0] ? { createdAt: m[0].createdAt, id: m[0].id } : null;
+    } catch { /* keep current live state on reload failure */ }
+  }, []);
+
+  const loadOlderMessages = useCallback(async () => {
+    const coordinator = coordinatorRef.current!;
+    const cid = activeConvRef.current;
+    const cursor = oldestCursorRef.current;
+    if (!cid || !cursor || loadingOlderRef.current || !hasOlderRef.current) return;
+    const genAtStart = coordinator.getConversationGen(cid);
+    loadingOlderRef.current = true;
+    setLoadingOlderMessages(true);
+    try {
+      const page: Message[] = await api('messagesGet', {
+        conversationId: cid, beforeCreatedAt: cursor.createdAt, beforeId: cursor.id, limit: CHAT_MESSAGE_PAGE_SIZE,
+      });
+      if (activeConvRef.current !== cid || coordinator.getConversationGen(cid) !== genAtStart) return;
+      setMessages((prev) => mergeOlderMessages(prev, page).merged);
+      if (page[0]) oldestCursorRef.current = { createdAt: page[0].createdAt, id: page[0].id };
+      const more = page.length >= CHAT_MESSAGE_PAGE_SIZE;
+      hasOlderRef.current = more;
+      setHasOlderMessages(more);
+    } catch { /* keep existing history on failure */ } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlderMessages(false);
+    }
   }, []);
 
   const openConversation = useCallback((id: string) => {
+    const coordinator = coordinatorRef.current!;
+    const prevId = activeConvRef.current;
     activeConvRef.current = id;
     setActiveConversationId(id);
     setActiveView('chat');
     if (projectIdRef.current) localStorage.setItem(`kb.lastConv.${projectIdRef.current}`, id);
-    setUnread((prev) => {
-      if (!prev[id]) return prev;
-      const next = { ...prev };
+    if (prevId !== id) {
+      setMessages([]);
+      setActivities([]);
+      setHasOlderMessages(false);
+      oldestCursorRef.current = null;
+    }
+    if (unreadRef.current[id]) {
+      const next = { ...unreadRef.current };
       delete next[id];
-      try { localStorage.setItem('kb.unread.v1', JSON.stringify(next)); } catch { /* ignore */ }
-      return next;
-    });
+      commitUnread(next);
+    }
+    const tok = coordinator.beginConversationRequest(id);
     void (async () => {
-      const [m, a] = await Promise.all([api('messagesGet', { conversationId: id, limit: 250 }), api('activitiesGet', { conversationId: id, limit: 300 })]);
-      if (activeConvRef.current !== id) return;
-      setMessages(m);
-      setActivities(a);
+      try {
+        const [m, a] = await Promise.all([api('messagesGet', { conversationId: id, limit: CHAT_MESSAGE_PAGE_SIZE }), api('activitiesGet', { conversationId: id, limit: CHAT_ACTIVITY_LIMIT })]);
+        if (!coordinator.isConversationRequestCurrent(tok) || activeConvRef.current !== id) return;
+        setMessages(coordinator.reconcileMessages(tok, m));
+        setActivities(coordinator.reconcileActivities(tok, a));
+        setHasOlderMessages(m.length >= CHAT_MESSAGE_PAGE_SIZE);
+        oldestCursorRef.current = m[0] ? { createdAt: m[0].createdAt, id: m[0].id } : null;
+      } catch { /* leave current state on read failure */ }
     })();
-  }, []);
+  }, [commitUnread]);
 
   const selectProject = useCallback(
     (id: string) => {
@@ -331,15 +405,18 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       localStorage.setItem('kb.activeProjectId', id);
       setActiveConversationId(null);
       activeConvRef.current = null;
+      coordinatorRef.current!.invalidateAllConversations();
+      coordinatorRef.current!.setActiveConversation(null);
       setMessages([]);
       setActivities([]);
+      setHasOlderMessages(false);
+      oldestCursorRef.current = null;
       setSelectedTaskId(null);
-      void refreshProjectData(id).then(() => {
-        setConversations((prev) => {
-          const first = prev.find((c) => c.kind === 'direct' || c.kind === 'group');
-          if (first) openConversation(first.id);
-          return prev;
-        });
+      // Navigate outside any state updater using the scoped refresh's returned list.
+      void refreshProjectData(id).then((convList) => {
+        if (projectIdRef.current !== id) return;
+        const first = convList.find((c) => c.kind === 'direct' || c.kind === 'group');
+        if (first) openConversation(first.id);
       });
     },
     [openConversation, refreshProjectData],
@@ -435,147 +512,187 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     })();
   }, [openConversation, refreshApprovals, refreshProjects, refreshProjectData, showToast]);
 
+  // Recover authoritative scoped snapshots after buffer overflow (coalesced while reload is in flight).
+  const handleOverflowRecovery = useCallback(async () => {
+    if (overflowInFlightRef.current) { overflowPendingRef.current = true; return; }
+    overflowInFlightRef.current = true;
+    try {
+      do {
+        overflowPendingRef.current = false;
+        coordinatorRef.current!.invalidateAllConversations();
+        await Promise.all([
+          reloadActiveConversation(),
+          refreshProjectData(),
+          refreshApprovals(),
+          refreshTasks(),
+        ]).catch(() => undefined);
+      } while (overflowPendingRef.current);
+    } finally {
+      overflowInFlightRef.current = false;
+    }
+  }, [refreshApprovals, refreshProjectData, refreshTasks, reloadActiveConversation]);
+
   // Stream subscription with 35ms batching
   useEffect(() => {
+    const coordinator = coordinatorRef.current!;
     const flush = () => {
       flushTimer.current = null;
       const batch = eventBuffer.current.splice(0);
       if (batch.length === 0) return;
 
+      // Hot path: aggregate message/activity deltas once per flush (one setState per slice).
+      const reduced = collectMessageBatch(batch, activeConvRef.current);
+      if (reduced.previewUpdates.length) {
+        setPreviews((prev) => {
+          const next = { ...prev };
+          for (const u of reduced.previewUpdates) next[u.conversationId] = { text: u.text, time: u.time };
+          return next;
+        });
+      }
+      if (reduced.unreadConvIds.size) {
+        const cur = unreadRef.current;
+        const next = { ...cur };
+        let changed = false;
+        for (const id of reduced.unreadConvIds) if (!next[id]) { next[id] = true; changed = true; }
+        if (changed) commitUnread(next); // one localStorage write per flush
+      }
+      if (reduced.msgUpserts.length) setMessages((prev) => mergeUpsertsById(prev, reduced.msgUpserts));
+      if (reduced.activityUpserts.length) setActivities((prev) => mergeUpsertsById(prev, reduced.activityUpserts));
+
+      // Remaining event kinds: apply ordered per-item logic onto local working copies, one setState per slice.
+      let approvalsNext: Approval[] | null = null;
+      let tasksNext: Task[] | null = null;
+      let projectsNext: Project[] | null = null;
+      let agentsNext: Agent[] | null = null;
+      let routinesNext: Routine[] | null = null;
+      const convUpserts: Conversation[] = [];
+      let taskDetailDelta = 0;
+      let terminalDelta = 0;
+      let sessionConfigDelta = 0;
+      let settingsUpdated = false;
+      let latestEngine: EngineStatus | null = null;
+      let latestJobs: AppContextValue['activeJobs'] | null = null;
+      let latestTabs: BrowserTabInfo[] | null = null;
+      let emergencyStop = false;
+
+      // Non-message slices applied via single lazy-copy pass over non-message events:
       for (const ev of batch) {
+        if (ev.kind === 'message_upsert' || ev.kind === 'activity_upsert') continue;
         switch (ev.kind) {
-          case 'message_upsert': {
-            const m = ev.data as Message;
-            if (m.kind !== 'notice') setPreviews((prev) => ({ ...prev, [m.conversationId]: { text: m.content, time: m.createdAt } }));
-            setConversations((prev) => prev.map((cv) => (cv.id === m.conversationId ? { ...cv, updatedAt: m.createdAt } : cv)));
-            if (m.conversationId !== activeConvRef.current && m.senderType !== 'system') {
-              setUnread((prev) => {
-                const next = { ...prev, [m.conversationId]: true };
-                try { localStorage.setItem('kb.unread.v1', JSON.stringify(next)); } catch { /* ignore */ }
-                return next;
-              });
-            }
-            if (m.conversationId === activeConvRef.current) {
-              setMessages((prev) => {
-                const idx = prev.findIndex((x) => x.id === m.id);
-                if (idx === -1) return [...prev, m];
-                const copy = [...prev];
-                copy[idx] = m;
-                return copy;
-              });
-            }
-            break;
-          }
-          case 'activity_upsert': {
-            const a = ev.data as Activity;
-            if (a.conversationId === activeConvRef.current) {
-              setActivities((prev) => {
-                const idx = prev.findIndex((x) => x.id === a.id);
-                if (idx === -1) return [...prev, a];
-                const copy = [...prev];
-                copy[idx] = a;
-                return copy;
-              });
-            }
-            break;
-          }
           case 'approval_upsert': {
+            if (!approvalsNext) approvalsNext = [...approvalsRef.current];
             const ap = ev.data as Approval;
-            setPendingApprovals((prev) => {
-              const filtered = prev.filter((x) => x.id !== ap.id);
-              return ap.status === 'pending' ? [...filtered, ap] : filtered;
-            });
+            approvalsNext = approvalsNext.filter((x) => x.id !== ap.id);
+            if (ap.status === 'pending') approvalsNext.push(ap);
             break;
           }
           case 'task_upsert': {
             const t = ev.data as Task & { deleted?: boolean };
-            if (!t.deleted) {
-              setTasks((prev) => {
-                if (projectIdRef.current !== t.projectId) return prev;
-                const idx = prev.findIndex((x) => x.id === t.id);
-                if (idx === -1) return [t, ...prev];
-                const copy = [...prev];
-                copy[idx] = t;
-                return copy;
-              });
-            }
-            setTaskDetailRevision((r) => r + 1);
+            taskDetailDelta++;
+            if (t.deleted || projectIdRef.current !== t.projectId) break;
+            const baseTasks: Task[] = tasksNext ?? tasksRef.current;
+            const idx = baseTasks.findIndex((x) => x.id === t.id);
+            const nextArr: Task[] = baseTasks.slice();
+            if (idx === -1) nextArr.unshift(t); else nextArr[idx] = t;
+            tasksNext = nextArr;
             break;
           }
           case 'conversation_upsert': {
             const c = ev.data as Conversation;
-            if (c.projectId === projectIdRef.current) {
-              setConversations((prev) => {
-                const idx = prev.findIndex((x) => x.id === c.id);
-                if (idx === -1) return c.archivedAt ? prev : [c, ...prev];
-                if (c.archivedAt) return prev.filter((x) => x.id !== c.id);
-                const copy = [...prev];
-                copy[idx] = c;
-                return copy;
-              });
-            }
+            if (c.projectId === projectIdRef.current) convUpserts.push(c);
             break;
           }
           case 'project_upsert': {
             const p = ev.data as Project & { deleted?: boolean };
-            if (p.deleted) setProjects((prev) => prev.filter((x) => x.id !== p.id));
-            else setProjects((prev) => (prev.some((x) => x.id === p.id) ? prev.map((x) => (x.id === p.id ? p : x)) : [p, ...prev]));
+            const nextArr: Project[] = (projectsNext ?? projectsRef.current).slice();
+            const idx = nextArr.findIndex((x) => x.id === p.id);
+            if (p.deleted) { if (idx !== -1) nextArr.splice(idx, 1); }
+            else if (idx === -1) nextArr.unshift(p);
+            else nextArr[idx] = p;
+            projectsNext = nextArr;
             break;
           }
           case 'agent_status': {
             const d = ev.data as { agentId: string; status: Agent['status'] };
-            setAgents((prev) => prev.map((a) => (a.id === d.agentId ? { ...a, status: d.status } : a)));
+            const nextArr: Agent[] = (agentsNext ?? agentsRef.current).map((a: Agent) => (a.id === d.agentId ? { ...a, status: d.status } : a));
+            agentsNext = nextArr;
             break;
           }
           case 'engine_status': {
             const d = ev.data as EngineStatus & { settingsUpdated?: boolean };
-            if (d.settingsUpdated) {
-              void api('settingsGet').then(setSettings);
-            } else if (d && typeof d.detected === 'boolean') {
-              setEngineStatus(d);
-            }
+            if (d.settingsUpdated) settingsUpdated = true;
+            else if (d && typeof d.detected === 'boolean') latestEngine = d;
             break;
           }
           case 'routine_upsert': {
             const r = ev.data as Routine;
-            setRoutines((prev) => {
-              const idx = prev.findIndex((x) => x.id === r.id);
-              if (idx === -1) return r.projectId === projectIdRef.current ? [r, ...prev] : prev;
-              const copy = [...prev];
-              copy[idx] = r;
-              return copy;
-            });
+            const nextArr: Routine[] = (routinesNext ?? routinesRef.current).slice();
+            const idx = nextArr.findIndex((x) => x.id === r.id);
+            if (idx === -1) { if (r.projectId === projectIdRef.current) nextArr.unshift(r); }
+            else nextArr[idx] = r;
+            routinesNext = nextArr;
             break;
           }
           case 'terminal_output':
-            setTerminalRevision((n) => n + 1);
+            terminalDelta++;
             break;
           case 'browser_event': {
             const d = ev.data as { type?: string; tabs?: BrowserTabInfo[] };
-            if (d?.type === 'tabs_updated' && Array.isArray(d.tabs)) setBrowserTabs(d.tabs);
+            if (d?.type === 'tabs_updated' && Array.isArray(d.tabs)) latestTabs = d.tabs;
             break;
           }
           case 'run_event': {
             const d = ev.data as { type?: string; jobs?: AppContextValue['activeJobs'] };
-            if (d.type === 'emergency_stop') void refreshAppState();
-            if (d.type === 'active_jobs' && Array.isArray(d.jobs)) setActiveJobs(d.jobs);
-            if (d.type === 'session_config_changed') setSessionConfigRevision((n) => n + 1);
+            if (d.type === 'emergency_stop') emergencyStop = true;
+            if (d.type === 'active_jobs' && Array.isArray(d.jobs)) latestJobs = d.jobs;
+            if (d.type === 'session_config_changed') sessionConfigDelta++;
             break;
           }
           default:
             break;
         }
       }
+
+      if (approvalsNext) setPendingApprovals(approvalsNext);
+      if (tasksNext) setTasks(tasksNext);
+      if (reduced.convUpdatedAt.size || convUpserts.length) {
+        setConversations((prev) => {
+          let next = prev;
+          if (reduced.convUpdatedAt.size) {
+            next = next.map((cv) => {
+              const t = reduced.convUpdatedAt.get(cv.id);
+              return t && cv.updatedAt !== t ? { ...cv, updatedAt: t } : cv;
+            });
+          }
+          for (const c of convUpserts) {
+            const idx = next.findIndex((x) => x.id === c.id);
+            if (idx === -1) { if (!c.archivedAt) next = [c, ...next]; }
+            else if (c.archivedAt) next = next.filter((x) => x.id !== c.id);
+            else { const copy = next.slice(); copy[idx] = c; next = copy; }
+          }
+          return next;
+        });
+      }
+      if (projectsNext) setProjects(projectsNext);
+      if (agentsNext) setAgents(agentsNext);
+      if (routinesNext) setRoutines(routinesNext);
+      if (latestEngine) setEngineStatus(latestEngine);
+      if (settingsUpdated) void api('settingsGet').then(setSettings);
+      if (latestJobs) setActiveJobs(latestJobs);
+      if (latestTabs) setBrowserTabs(latestTabs);
+      if (terminalDelta) setTerminalRevision((n) => n + terminalDelta);
+      if (taskDetailDelta) setTaskDetailRevision((r) => r + taskDetailDelta);
+      if (sessionConfigDelta) setSessionConfigRevision((n) => n + sessionConfigDelta);
+      if (emergencyStop) void refreshAppState();
     };
 
     const unsub = window.kimiBot.onStream((ev) => {
+      coordinator.recordEvents([ev]);
       eventBuffer.current.push(ev);
       if (eventBuffer.current.length > 2000) {
-        // Overflow protection: drop buffered deltas and reload authoritative snapshot.
+        // Overflow protection: drop buffered events and recover authoritative scoped snapshots.
         eventBuffer.current = [];
-        void reloadActiveConversation();
-        void refreshApprovals();
-        void refreshTasks();
+        void handleOverflowRecovery();
         return;
       }
       if (!flushTimer.current) flushTimer.current = setTimeout(flush, 35);
@@ -619,7 +736,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       clearInterval(interval);
       if (flushTimer.current) clearTimeout(flushTimer.current);
     };
-  }, [navigate, refreshAppState, refreshApprovals, refreshEngine, refreshTasks, reloadActiveConversation, toggleSidebar, openSettings, openPlugins, togglePanel, openConversation]);
+  }, [navigate, refreshAppState, refreshApprovals, refreshEngine, refreshTasks, reloadActiveConversation, toggleSidebar, openSettings, openPlugins, togglePanel, openConversation, commitUnread, handleOverflowRecovery]);
 
   useEffect(() => {
     const handler = (ev: Event) => {
@@ -679,6 +796,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     activeConversationId,
     messages,
     activities,
+    hasOlderMessages,
+    loadingOlderMessages,
+    loadOlderMessages,
     pendingApprovals,
     tasks,
     routines,
