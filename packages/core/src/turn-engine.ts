@@ -13,6 +13,7 @@ import {
   type ApprovalOption,
   type Conversation,
   type EngineStatus,
+  type Message,
   type McpServerDef,
   type ProviderEvent,
   type SessionConfigOption,
@@ -96,6 +97,30 @@ export interface TurnEngineCallbacks {
 
 const SAFE_MODES = new Set(['default', 'plan']);
 const APPROVAL_TIMEOUT_MS = 15 * 60_000;
+const DEFAULT_STREAM_FLUSH_INTERVAL_MS = 80;
+const MAX_PENDING_TEXT_FLUSH_CHARS = 32_768;
+
+interface PendingTurnText {
+  sessionKey: string;
+  conversationId: string;
+  projectId: string;
+  turnId: string;
+  agentName: string | null;
+  senderId: string;
+  pendingText: string;
+  message: Message | null;
+  timer: NodeJS.Timeout | null;
+}
+
+interface PendingThoughtFlush {
+  sessionKey: string;
+  conversationId: string;
+  projectId: string;
+  externalId: string;
+  text: string;
+  dirty: boolean;
+  timer: NodeJS.Timeout | null;
+}
 
 export class TurnEngine {
   readonly runtime: KimiRuntime;
@@ -1031,12 +1056,23 @@ export class TurnEngine {
   // ---------------------------------------------------------------- Runtime event handlers
 
   private thoughtBuffers = new Map<string, string>();
+  private pendingTurnTexts = new Map<string, PendingTurnText>();
+  private pendingThoughts = new Map<string, PendingThoughtFlush>();
+  private streamFlushIntervalMs = DEFAULT_STREAM_FLUSH_INTERVAL_MS;
   private replayBuffers = new Map<string, Map<string, { text: string; role: 'user' | 'agent'; agentName: string | null; senderId: string | null }>>();
 
   private handleRuntimeEvent(sessionKey: string, event: ProviderEvent, meta?: { replay?: boolean }): void {
     if (this.closed) return;
     const row = this.store.getEngineSessionById(sessionKey);
     if (!row) return;
+    if (event.type !== 'text_delta' && event.type !== 'thought_delta') {
+      if (event.type === 'turn_finished') {
+        this.clearSessionStreamBuffers(sessionKey);
+        this.clearSessionThoughtBuffers(sessionKey, event.turnId !== 'background' && event.turnId !== 'replay' ? event.turnId : undefined);
+      } else {
+        this.flushSessionStreamBuffers(sessionKey);
+      }
+    }
     const conversationId = String(row.conversation_id);
     const projectId = String(row.project_id);
     const agentId = String(row.agent_id);
@@ -1057,14 +1093,33 @@ export class TurnEngine {
 
     switch (event.type) {
       case 'text_delta': {
+        if (meta?.replay) break;
         const effectiveTurnId = event.turnId === 'background' ? `bg-${sessionKey}` : event.turnId;
-        const m = this.store.appendToTurnMessage(conversationId, effectiveTurnId, event.text, {
-          agentName: agent?.name ?? null,
-          senderId: agentId,
-        });
+        const mapKey = `${sessionKey}:${effectiveTurnId}`;
+        let entry = this.pendingTurnTexts.get(mapKey);
+        if (!entry) {
+          entry = {
+            sessionKey,
+            conversationId,
+            projectId,
+            turnId: effectiveTurnId,
+            agentName: agent?.name ?? null,
+            senderId: agentId,
+            pendingText: '',
+            message: null,
+            timer: null,
+          };
+          this.pendingTurnTexts.set(mapKey, entry);
+          entry.pendingText = event.text;
+          this.flushTurnTextEntry(entry);
+          this.scheduleTurnTextFlush(entry);
+        } else {
+          entry.pendingText += event.text;
+          if (entry.pendingText.length >= MAX_PENDING_TEXT_FLUSH_CHARS) this.flushTurnTextEntry(entry);
+          else this.scheduleTurnTextFlush(entry);
+        }
         const active = this.activeBySession.get(sessionKey);
         if (active && event.turnId === active.jobId) active.lastAssistantText = (active.lastAssistantText + event.text).slice(-20000);
-        this.emitStream({ kind: 'message_upsert', projectId, conversationId, data: m });
         break;
       }
       case 'thought_delta': {
@@ -1072,20 +1127,35 @@ export class TurnEngine {
         const key = `${sessionKey}:${event.turnId}:${event.messageId ?? 'turn'}`;
         if (!this.thoughtBuffers.has(key) && this.thoughtBuffers.size >= 512) {
           const oldest = this.thoughtBuffers.keys().next().value;
-          if (oldest !== undefined) this.thoughtBuffers.delete(oldest);
+          if (oldest !== undefined) {
+            this.thoughtBuffers.delete(oldest);
+            const stalePending = this.pendingThoughts.get(oldest);
+            if (stalePending) this.flushThoughtEntry(stalePending);
+            this.pendingThoughts.delete(oldest);
+          }
         }
         const prev = this.thoughtBuffers.get(key) ?? '';
         const next = (prev + event.text).slice(-16000);
         this.thoughtBuffers.set(key, next);
-        const { activity } = this.store.upsertActivity({
-          conversationId,
-          kind: 'thought',
-          externalId: `thought:${event.messageId ?? event.turnId}`,
-          title: 'Thinking (provider summary)',
-          status: 'streaming',
-          payload: { text: next },
-        });
-        this.emitStream({ kind: 'activity_upsert', projectId, conversationId, data: activity });
+        let p = this.pendingThoughts.get(key);
+        if (!p) {
+          p = {
+            sessionKey,
+            conversationId,
+            projectId,
+            externalId: `thought:${event.messageId ?? event.turnId}`,
+            text: next,
+            dirty: true,
+            timer: null,
+          };
+          this.pendingThoughts.set(key, p);
+          this.flushThoughtEntry(p);
+          this.scheduleThoughtFlush(p, key);
+        } else {
+          p.text = next;
+          p.dirty = true;
+          this.scheduleThoughtFlush(p, key);
+        }
         break;
       }
       case 'tool_call': {
@@ -1258,6 +1328,110 @@ export class TurnEngine {
         break;
       }
     }
+  }
+
+  configureStreamBatching(opts: { intervalMs?: number }): void {
+    if (opts.intervalMs !== undefined && Number.isFinite(opts.intervalMs)) {
+      this.streamFlushIntervalMs = Math.max(10, Math.min(2000, Math.round(opts.intervalMs)));
+    }
+  }
+
+  flushPendingStreams(): void {
+    for (const entry of [...this.pendingTurnTexts.values()]) this.flushTurnTextEntry(entry);
+    for (const entry of [...this.pendingThoughts.values()]) this.flushThoughtEntry(entry);
+  }
+
+  private flushSessionStreamBuffers(sessionKey: string): void {
+    for (const entry of this.pendingTurnTexts.values()) {
+      if (entry.sessionKey === sessionKey) this.flushTurnTextEntry(entry);
+    }
+    for (const entry of this.pendingThoughts.values()) {
+      if (entry.sessionKey === sessionKey) this.flushThoughtEntry(entry);
+    }
+  }
+
+  private clearSessionStreamBuffers(sessionKey: string): void {
+    for (const [k, entry] of this.pendingTurnTexts) {
+      if (entry.sessionKey !== sessionKey) continue;
+      this.flushTurnTextEntry(entry);
+      if (entry.timer) clearTimeout(entry.timer);
+      this.pendingTurnTexts.delete(k);
+    }
+    for (const [k, entry] of this.pendingThoughts) {
+      if (entry.sessionKey !== sessionKey) continue;
+      this.flushThoughtEntry(entry);
+      if (entry.timer) clearTimeout(entry.timer);
+      this.pendingThoughts.delete(k);
+    }
+  }
+
+  private clearAllStreamBuffers(): void {
+    for (const sessionKey of new Set([...this.pendingTurnTexts.values()].map((e) => e.sessionKey))) {
+      this.clearSessionStreamBuffers(sessionKey);
+    }
+  }
+
+  private scheduleTurnTextFlush(entry: PendingTurnText): void {
+    if (entry.timer || !entry.pendingText) return;
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
+      try {
+        this.flushTurnTextEntry(entry);
+      } catch {
+        // store may be closing during teardown
+      }
+    }, this.streamFlushIntervalMs);
+  }
+
+  private flushTurnTextEntry(entry: PendingTurnText): void {
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    if (!entry.pendingText) return;
+    const delta = entry.pendingText;
+    entry.pendingText = '';
+    let msg: Message | null = null;
+    if (entry.message) msg = this.store.appendTextToMessageById(entry.message.id, delta);
+    if (!msg) {
+      msg = this.store.appendToTurnMessage(entry.conversationId, entry.turnId, delta, {
+        agentName: entry.agentName,
+        senderId: entry.senderId,
+      });
+    }
+    entry.message = msg;
+    this.emitStream({ kind: 'message_upsert', projectId: entry.projectId, conversationId: entry.conversationId, data: msg });
+  }
+
+  private scheduleThoughtFlush(p: PendingThoughtFlush, key: string): void {
+    if (p.timer || !p.dirty) return;
+    p.timer = setTimeout(() => {
+      p.timer = null;
+      try {
+        this.flushThoughtEntry(p);
+      } catch {
+        // store may be closing during teardown
+      }
+      if (!p.dirty && !this.thoughtBuffers.has(key)) this.pendingThoughts.delete(key);
+    }, this.streamFlushIntervalMs);
+  }
+
+  private flushThoughtEntry(p: PendingThoughtFlush): void {
+    if (p.timer) {
+      clearTimeout(p.timer);
+      p.timer = null;
+    }
+    if (!p.dirty) return;
+    p.dirty = false;
+    const { activity } = this.store.upsertActivity({
+      conversationId: p.conversationId,
+      kind: 'thought',
+      externalId: p.externalId,
+      title: 'Thinking (provider summary)',
+      status: 'streaming',
+      payload: { text: p.text },
+    });
+    this.emitStream({ kind: 'activity_upsert', projectId: p.projectId, conversationId: p.conversationId, data: activity });
   }
 
   private accumulateReplay(sessionKey: string, key: string, role: 'user' | 'agent', text: string, agentName: string | null, senderId: string | null): void {
@@ -1727,6 +1901,7 @@ export class TurnEngine {
     }
 
     const isTimeout = event.error?.dataCode === 'TURN_TIMEOUT';
+    this.clearSessionStreamBuffers(sessionKey);
     this.activeBySession.delete(sessionKey);
     this.activeJobsById.delete(active.jobId);
     if (isTimeout) {
@@ -1848,6 +2023,7 @@ export class TurnEngine {
     if (this.closed) return;
     for (const key of sessionKeys) {
       const active = this.activeBySession.get(key);
+      try { this.clearSessionStreamBuffers(key); } catch { /* store may be closing */ }
       this.sessionTokens.get(key)?.();
       this.sessionTokens.delete(key);
       this.preApprovedWrites.delete(key);
@@ -1879,6 +2055,7 @@ export class TurnEngine {
   }
 
   private handleRuntimeSessionClosed(sessionKey: string): void {
+    try { this.clearSessionStreamBuffers(sessionKey); } catch { /* store may be closing */ }
     this.sessionTokens.get(sessionKey)?.();
     this.sessionTokens.delete(sessionKey);
     this.preApprovedWrites.delete(sessionKey);
@@ -2550,6 +2727,7 @@ export class TurnEngine {
   }
 
   async close(): Promise<void> {
+    try { this.clearAllStreamBuffers(); } catch { /* best effort flush before close */ }
     this.closed = true;
     clearInterval(this.approvalSweepTimer);
     await this.cancelAllForEmergencyStop().catch(() => undefined);

@@ -182,6 +182,19 @@ async function handlePrompt(msg) {
     process.stdout.write('{ this is not json\n');
   }
 
+  if (userText.includes('BURST_STREAM')) {
+    const parts = Array.from({ length: 200 }, (_, i) => ('burst-' + String(i).padStart(4, '0') + '-').padEnd(32, 'x'));
+    for (let i = 0; i < parts.length; i++) {
+      notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: msgId, content: { type: 'text', text: parts[i] } } });
+      if (i % 20 === 19) await sleep(5);
+    }
+    const reply = parts.join('');
+    s.history.push({ role: 'agent', text: reply });
+    persistSession(s);
+    respond(msg.id, { stopReason: 'end_turn' });
+    return;
+  }
+
   if (userText.includes('TIMEOUT_LATE_SETTLE')) {
     // Controlled fixture timeline: deterministic offsets from prompt start, independent of cancel,
     // so tests observe whether late text, permission and completion are isolated after timeout.
