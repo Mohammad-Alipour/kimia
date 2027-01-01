@@ -31,6 +31,28 @@
   - Terminal `kill()` remains non-destructive to map entry so `output()`/`waitForExit()` can be read after kill; explicit `release()`/`disposeAll()` remove tracking. Exited terminals remain in `list()` (marked `exited: true`) until released/manager disposed — unchanged list semantics.
   - Real Apple `SFSpeechRecognizer` permission/mic prompt path (`90 s` `startingTimer`) was not exercised against live TCC prompts (unit tests use protocol-accurate fixture helpers with real child processes; E2E step 38 uses its voice fixture). Live Persian `fa-IR` recognizer availability limitation on this Mac is unchanged.
 
+### Alignment with the original `14-native-session-lifecycle.md` file (located at `/Users/hossein/Documents/Kimia-review/14-native-session-lifecycle.md`)
+
+After the full bundle was located on disk, the original phase file was read and its remaining explicit items were implemented and pushed on top of the initial commit in the same PR #38 (branch `fix/native-session-lifecycle`):
+
+- **Item 1 — single oversized chunk & sealed exit vs timeout (`packages/tools/src/terminal.ts`):**
+  - `pushBytes` now bounds even a **single oversized chunk** (`while bytes > maxBytes`: slices the sole remaining `Buffer` to its last `maxBytes` bytes, sets `truncated: true`, exact `bytes` count). `maxBytes` floor is 1024 (`opts.maxOutputBytes` default 512 KB unchanged).
+  - `waitForExit` return type is now `{ exitCode?: number | null; signal?: string | null; timedOut: boolean }` (no external production callers previously — verified by grep). Timeout resolves with `timedOut: true` and `exitCode/signal = null` while `info.exited` stays `false` (sealed exit state separate from timeout state); settled exit resolves `timedOut: false` with actual `exitCode`/`signal`. No external callers broken.
+- **Item 2 — terminal release in `TerminalView.tsx` / orchestrator / `kb-pty`:**
+  - Previously `Orchestrator.terminalKill` only called `terminals.kill(id)` (leaving the entry in `terms` and `terminal.projectMap` KV forever), and `TerminalView.loadExisting` merged `prev` tabs indefinitely — closing a terminal tab and reopening Terminal overlay resurrected closed tabs and switching projects kept other projects' terminal tabs.
+  - Now `Orchestrator.terminalKill` is idempotent (returns `{ ok: true }` even if already gone) and calls `terminals.release(id)` (kill + remove from map) and deletes the `terminal.projectMap` entry from KV. `TerminalView.loadExisting` replaces tabs with the current project's server list and re-anchors `activeId` (`loadExisting` clears on null `projectId`); `closeTerm` surfaces failures via toast rather than throwing unhandled.
+  - Reopening Terminal overlay still reattaches to running user terminals (background sessions are intentionally kept alive while overlay is hidden — E2E step 14 closes overlay with terminal alive and passes). `kb-pty.swift` signal/EOF lifecycle reviewed and unchanged; after E2E and full tests, leftover `kb-pty` count is **0**.
+- **Item 3 — shared fixture & start→cancel→start:** added tests using `test/helpers/fake-speech-helper.mjs` (normal dictate stop + cancel each producing **exactly one** terminal `idle` outcome and zero errors) and an explicit slow-exit `start → cancel (unawaited) → start` overlap where the old helper emits its delayed `cancelled` after being superseded — asserting it never produces a duplicate/stale terminal outcome on the final session.
+- **Item 4 — CU lease expiry verified with injected fakes (`packages/tools/src/cu.ts`):**
+  - Reviewed `cu.ts` lease/watchdog (`leaseGen` checks, 40 ms watchdog aborting child via AbortSignal, TCC checks revoking lease with `CU_ACCESSIBILITY_DENIED`/`CU_SCREEN_DENIED`). Found and fixed one edge contract bug: `startLease` with `maxMinutes <= 0` / non-finite previously produced `expiresMs <= Date.now()` and returned `this.getLease()!` as **`null`** (which also would have crashed `Orchestrator.cuStartLease` at `lease.pid`). Now `startLease` rejects `maxMinutes` outside finite `(0, 1440]` with `AppError('INVALID_CU_LEASE_DURATION')` **before** touching an existing valid lease, and caps `expiresMs` to `MAX_SAFE_INTEGER`.
+  - Added deterministic tests with injected clock (`vi.spyOn(Date, 'now')`) and fake bash helper: exact `expiresAt` boundary (`expiresAt - 1` active, `expiresAt` expired & revoked), invalid durations rejected without disturbing a healthy lease, watchdog aborting an in-flight helper when clock crosses expiry (`CU_LEASE_INVALIDATED` and child effects stop), and TCC accessibility loss still rejecting with `CU_ACCESSIBILITY_DENIED` and revoking lease.
+
+- **Final verification after full-brief alignment (macOS arm64, Node v26.15.1, Electron 45.8.2):**
+  - Focused 5 suites (brief-named `voice-dictation`, `gapcode-and-hardening`, `cu-lifecycle` + new `native-session-lifecycle` + `native-terminal-release` / orchestrator release coverage): **5 files / 35 tests PASS**.
+  - `npm run lint` **PASS**, `npm run typecheck` **PASS**, `npm run build` **PASS**, `npm run secret:scan` **PASS (367 files, 0 hits)**, `git diff --check` **PASS**.
+  - Brief's exact full test command: `npm test -- --maxWorkers=3` → **38 files / 252 tests PASS** (zero flakes).
+  - Electron E2E on macOS (`KIMI_BOT_NO_LIVE_PROVIDER=1 node scripts/run-e2e.mjs`, after `npm run build`): **PASS=52 FAIL=0**, zero renderer page errors (UI steps **14** xterm PTY and **38** voice explicitly pass), **0** leftover `kb-pty` processes. TCC live prompt limitation unchanged as recorded above.
+
 ---
 
 # Implementation Status — Phase 07: Reduce SQLite and IPC amplification during streaming
