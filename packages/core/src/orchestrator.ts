@@ -596,14 +596,30 @@ export class Orchestrator {
 
   private decorateAgents(projectId?: string, includeArchived = false): Agent[] {
     const agents = this.store.listAgents(projectId, includeArchived);
-    const pending = this.store.listApprovals({ status: 'pending', limit: 500 });
+    const { pendingConversationIds, waitingAgentIds } = this.store.getPendingPresenceSets(projectId);
     const activeJobs = this.turnEngine.activeJobSummaries();
     const runningAgentIds = new Set(activeJobs.map((a) => a.agentId));
     const busyConvIds = new Set(activeJobs.map((a) => a.conversationId));
+
+    // Load conversations once per distinct project (never per agent) and group membership in memory.
+    const convIdsByProjectAgent = new Map<string, Map<string, string[]>>();
+    const pids = projectId ? [projectId] : [...new Set(agents.map((a) => a.projectId))];
+    for (const pid of pids) {
+      const convs = this.store.listConversations(pid, false);
+      const byAgent = new Map<string, string[]>();
+      for (const c of convs) {
+        for (const aid of c.agentIds) {
+          const arr = byAgent.get(aid);
+          if (arr) arr.push(c.id);
+          else byAgent.set(aid, [c.id]);
+        }
+      }
+      convIdsByProjectAgent.set(pid, byAgent);
+    }
+
     return agents.map((a) => {
-      const convs = this.store.listConversations(a.projectId).filter((c) => c.agentIds.includes(a.id)).map((c) => c.id);
-      const needsYou = pending.some((p) => convs.includes(p.conversationId ?? '')) ||
-        this.store.listTasks({ agentId: a.id, statuses: ['WAITING_FOR_USER'], limit: 5 }).length > 0;
+      const convs = convIdsByProjectAgent.get(a.projectId)?.get(a.id) ?? [];
+      const needsYou = convs.some((cid) => pendingConversationIds.has(cid)) || waitingAgentIds.has(a.id);
       const status: Agent['status'] =
         a.archivedAt || this.turnEngine.engineStatus.authState === 'auth_required'
           ? 'unavailable'
@@ -760,6 +776,10 @@ ${input.description}`;
 
   conversationsList(input: { projectId: string; includeArchived?: boolean }) {
     return this.store.listConversations(input.projectId, Boolean(input.includeArchived));
+  }
+
+  conversationPreviewsList(input: { projectId: string; limit?: number }) {
+    return this.store.listConversationPreviews(input.projectId, input.limit ?? 1000);
   }
 
   conversationCreate(input: { projectId: string; kind: 'direct' | 'group'; agentIds: string[]; title?: string }) {
@@ -1451,7 +1471,7 @@ ${input.description}`;
     return {
       emergencyStopped: Boolean(this.store.getKv('security.emergencyStopped', false)),
       activeRuns: this.turnEngine.activeJobSummaries().length,
-      pendingApprovals: this.store.listApprovals({ status: 'pending' }).length,
+      pendingApprovals: this.store.countApprovals('pending'),
       permissionModel: 'always-ask-default-plan-only',
       isolationLabel: 'trusted-local',
       isolationDisclosure: 'Kimi built-in tools run on this Mac under your OS user after permission prompts. API/local run_command uses a best-effort macOS sandbox-exec deny-list (blocks Kimia app data and common credential folders, NOT a full VM/container sandbox — network access and other readable paths remain accessible) and fails closed if sandbox-exec is unavailable. Git worktrees isolate git edits only. Modes auto/yolo are blocked by policy.',
@@ -2385,7 +2405,7 @@ ${input.description}`;
       activeJobSummaries: this.turnEngine.activeJobSummaries(),
       queuedJobs: this.turnEngine.queuedJobCount(),
       openingJobs: this.turnEngine.openingJobCount(),
-      pendingApprovals: this.store.listApprovals({ status: 'pending' }).length,
+      pendingApprovals: this.store.countApprovals('pending'),
       emergencyStopped: Boolean(this.store.getKv('security.emergencyStopped', false)),
       latestSeq: Number(this.store.db.get('SELECT COALESCE(MAX(seq),0) AS s FROM events')?.s ?? 0),
       schemaVersion: this.db.schemaVersion,

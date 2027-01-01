@@ -33,6 +33,7 @@ import { parseBudgetUsdInputToNusd } from '@kimi-bot/protocol';
 import { api } from '../api.js';
 import { useApp } from '../store.js';
 import { AppSelect } from '../components/app-select.js';
+import { createInsightsDataLoader } from '../insights-data-loader.js';
 import { ProviderIcon } from '../components/provider-ui.js';
 
 type InsightsTab = 'accounts' | 'usage' | 'benchmarks' | 'compare';
@@ -290,46 +291,56 @@ export function InsightsView(): React.ReactElement {
   const [syncStatus, setSyncStatus] = useState<Record<string, 'syncing' | 'ok' | 'error'>>({});
   const autoSyncedRef = useRef(false);
 
-  const loadAll = useCallback(async () => {
+  const loaderRef = useRef<ReturnType<typeof createInsightsDataLoader> | null>(null);
+  if (!loaderRef.current) {
+    loaderRef.current = createInsightsDataLoader((ch, payload) => api(ch as never, payload as never) as Promise<unknown>);
+  }
+  const pollerRef = useRef<ReturnType<ReturnType<typeof createInsightsDataLoader>['createBenchmarkPoller']> | null>(null);
+  if (!pollerRef.current) pollerRef.current = loaderRef.current.createBenchmarkPoller();
+
+  const applyTabPartial = useCallback((partial: Record<string, unknown>) => {
+    if ('overview' in partial) setOverview(partial.overview as InsightsOverview | null);
+    if ('analytics' in partial) setAnalytics(partial.analytics as UsageAnalyticsSummary);
+    if ('attempts' in partial) setAttempts(partial.attempts as UsageAttemptRecord[]);
+    if ('accounts' in partial) setAccounts(partial.accounts as AccountQuotaSnapshot[]);
+    if ('capabilities' in partial) setCapabilities(partial.capabilities as ProviderUsageCapability[]);
+    if ('budgets' in partial) setBudgets(partial.budgets as BudgetEvaluation[]);
+    if ('catalog' in partial) setCatalog(partial.catalog as ModelCatalogEntry[]);
+    if ('labCases' in partial) setLabCases(partial.labCases as { suiteVersion: string; cases: BenchmarkCase[] });
+    if ('labRuns' in partial) setLabRuns(partial.labRuns as BenchmarkRunSummary[]);
+    if ('extData' in partial) setExtData(partial.extData as { sources: ExternalBenchmarkSource[]; results: ExternalBenchmarkResult[] });
+  }, []);
+
+  const loadTabScoped = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const [ov, an, at, ac, cap, bg, cat, ext, lc, lr] = await Promise.all([
-        api('insightsOverview', {}) as Promise<InsightsOverview>,
-        api('insightsUsageAnalytics', {
-          preset,
-          providerId: providerFilter || undefined,
-          agentId: agentFilter || undefined,
-        }) as Promise<UsageAnalyticsSummary>,
-        api('insightsUsageAttempts', {
-          preset,
-          providerId: providerFilter || undefined,
-          agentId: agentFilter || undefined,
-          limit: 100,
-        }) as Promise<UsageAttemptRecord[]>,
-        api('insightsAccountsAndLimits', {}) as Promise<AccountQuotaSnapshot[]>,
-        api('insightsCapabilityMatrix', {}) as Promise<ProviderUsageCapability[]>,
-        api('insightsBudgetsList', {}) as Promise<BudgetEvaluation[]>,
-        api('insightsModelCatalog', {}) as Promise<ModelCatalogEntry[]>,
-        api('insightsExternalBenchmarks', {}) as Promise<{ sources: ExternalBenchmarkSource[]; results: ExternalBenchmarkResult[] }>,
-        api('insightsBenchmarkLabCases', {}) as Promise<{ suiteVersion: string; cases: BenchmarkCase[] }>,
-        api('insightsBenchmarkRunsList', {}) as Promise<BenchmarkRunSummary[]>,
-      ]);
-      setOverview(ov);
-      setAnalytics(an);
-      setAttempts(at);
-      setAccounts(ac);
-      setCapabilities(cap);
-      setBudgets(bg);
-      setCatalog(cat);
-      setExtData(ext);
-      setLabCases(lc);
-      setLabRuns(lr);
+      await loaderRef.current!.loadTab(tab, { preset, providerFilter, agentFilter, force }, applyTabPartial);
     } catch (err) {
       setToast(`Failed to load AI Insights: ${(err as Error).message}`);
     } finally {
       setLoading(false);
     }
-  }, [preset, providerFilter, agentFilter, setToast]);
+  }, [tab, preset, providerFilter, agentFilter, applyTabPartial, setToast]);
+
+  const loadAll = useCallback(async () => {
+    await loadTabScoped(true);
+  }, [loadTabScoped]);
+
+  const refreshBenchmarkRunsNarrow = useCallback(async () => {
+    try {
+      const runs = (await api('insightsBenchmarkRunsList', {})) as BenchmarkRunSummary[];
+      loaderRef.current?.invalidate('labRuns');
+      setLabRuns(runs);
+    } catch { /* status already surfaced */ }
+  }, []);
+
+  const refreshAccountsNarrow = useCallback(async () => {
+    try {
+      const ac = (await api('insightsAccountsAndLimits', {})) as AccountQuotaSnapshot[];
+      loaderRef.current?.invalidate('accounts');
+      setAccounts(ac);
+    } catch { /* non-fatal */ }
+  }, []);
 
   const loadRecommendations = useCallback(async () => {
     try {
@@ -347,12 +358,12 @@ export function InsightsView(): React.ReactElement {
   }, [taskType, priority, onlyConnected, setToast]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadTabScoped(false);
+  }, [loadTabScoped]);
 
   useEffect(() => {
-    void loadRecommendations();
-  }, [loadRecommendations]);
+    if (tab === 'compare') void loadRecommendations();
+  }, [tab, loadRecommendations]);
 
   const handleExport = async (format: 'csv' | 'json') => {
     try {
@@ -372,7 +383,8 @@ export function InsightsView(): React.ReactElement {
     try {
       const res = (await api('insightsSyncOpenRouterPricing', {})) as { synced: number; version: string };
       setToast(`Synced ${res.synced} OpenRouter model prices (${res.version})`);
-      await loadAll();
+      loaderRef.current?.invalidate('catalog');
+      await loadTabScoped(true);
     } catch (err) {
       setToast(`Pricing sync failed: ${(err as Error).message}`);
     }
@@ -397,7 +409,9 @@ export function InsightsView(): React.ReactElement {
         currency: 'USD',
       });
       setNewBudgetName('');
-      await loadAll();
+      loaderRef.current?.invalidate('budgets');
+      const bs = (await api('insightsBudgetsList', {})) as BudgetEvaluation[];
+      setBudgets(bs);
       setToast('Budget rule saved.');
     } catch (err) {
       setToast(`Failed to save budget: ${(err as Error).message}`);
@@ -407,7 +421,9 @@ export function InsightsView(): React.ReactElement {
   const handleDeleteBudget = async (id: string) => {
     try {
       await api('insightsBudgetDelete', { id });
-      await loadAll();
+      loaderRef.current?.invalidate('budgets');
+      const bs = (await api('insightsBudgetsList', {})) as BudgetEvaluation[];
+      setBudgets(bs);
     } catch (err) {
       setToast(`Failed to delete budget: ${(err as Error).message}`);
     }
@@ -503,7 +519,7 @@ export function InsightsView(): React.ReactElement {
       })) as BenchmarkRunSummary;
       setToast(`Benchmark run started (${run.id.slice(0, 10)}) in background.`);
       setActiveReviewRunId(run.id);
-      await loadAll();
+      await refreshBenchmarkRunsNarrow();
     } catch (err) {
       setToast(`Benchmark run failed: ${(err as Error).message}`);
     } finally {
@@ -530,7 +546,7 @@ export function InsightsView(): React.ReactElement {
         note: passed ? 'Approved via Human Review' : 'Rejected via Human Review',
       });
       if (activeReviewRunId) await handleOpenRunDetails(activeReviewRunId);
-      await loadAll();
+      await refreshBenchmarkRunsNarrow();
     } catch (err) {
       setToast(`Review failed: ${(err as Error).message}`);
     }
@@ -540,8 +556,10 @@ export function InsightsView(): React.ReactElement {
     const hasRunning = labRuns.some((r) => r.status === 'running' || r.status === 'pending');
     if (!hasRunning) return;
     const timer = setInterval(() => {
-      void loadAll();
-      if (activeReviewRunId) void handleOpenRunDetails(activeReviewRunId);
+      void pollerRef.current!.tick((runs, details) => {
+        setLabRuns(runs as BenchmarkRunSummary[]);
+        if (details) setActiveReviewCases((details as { cases: Array<Record<string, unknown>> }).cases ?? []);
+      }, activeReviewRunId);
     }, 1500);
     return () => clearInterval(timer);
   }, [labRuns, activeReviewRunId]);
@@ -550,7 +568,7 @@ export function InsightsView(): React.ReactElement {
     try {
       await api('insightsBenchmarkRunCancel', { runId });
       setToast('Benchmark run cancelled.');
-      await loadAll();
+      await refreshBenchmarkRunsNarrow();
     } catch (err) {
       setToast(`Cancel failed: ${(err as Error).message}`);
     }
@@ -574,7 +592,7 @@ export function InsightsView(): React.ReactElement {
         setSyncStatus((s) => ({ ...s, [connectionId]: 'ok' }));
         setToast(res.note);
       }
-      await loadAll();
+      await refreshAccountsNarrow();
     } catch (err) {
       setSyncStatus((s) => ({ ...s, [connectionId]: 'error' }));
       setToast(`Quota sync failed: ${(err as Error).message}`);
@@ -619,7 +637,7 @@ export function InsightsView(): React.ReactElement {
           setSyncStatus((s) => ({ ...s, [acc.connectionId]: 'error' }));
         }
       }
-      await loadAll();
+      await refreshAccountsNarrow();
       if (!onlyStale) {
         const parts = [`Synced ${ok} account(s)`];
         if (failed > 0) parts.push(`${failed} failed`);
@@ -629,7 +647,7 @@ export function InsightsView(): React.ReactElement {
     } finally {
       setLoading(false);
     }
-  }, [accounts, loadAll, setToast]);
+  }, [accounts, refreshAccountsNarrow, setToast]);
 
   // Auto-sync stale or never-synced accounts once when Usage opens, then every 5 min while open.
   useEffect(() => {

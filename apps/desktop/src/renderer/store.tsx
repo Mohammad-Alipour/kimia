@@ -87,8 +87,8 @@ interface AppContextValue {
   setLoginModalOpen(open: boolean): void;
   setSelectedTaskId(id: string | null): void;
   showToast(msg: string): void;
-  refreshProjects(): Promise<void>;
-  refreshProjectData(projectId?: string): Promise<void>;
+  refreshProjects(): Promise<Project[]>;
+  refreshProjectData(projectId?: string): Promise<Conversation[]>;
   refreshApprovals(): Promise<void>;
   refreshTasks(): Promise<void>;
   refreshEngine(): Promise<void>;
@@ -215,53 +215,55 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     toastTimer.current = setTimeout(() => setToast(null), 4500);
   }, []);
 
-  const refreshProjects = useCallback(async () => {
+  const refreshProjects = useCallback(async (): Promise<Project[]> => {
     const list: Project[] = await api('projectsList', { includeArchived: false });
     setProjects(list);
-    const cur = projectIdRef.current;
-    if (!cur || !list.some((p) => p.id === cur)) {
+    let nextId: string | null = projectIdRef.current;
+    if (!nextId || !list.some((p) => p.id === nextId)) {
       const saved = localStorage.getItem('kb.activeProjectId');
-      const nextId = (saved && list.some((p) => p.id === saved) ? saved : list[0]?.id) ?? null;
+      nextId = (saved && list.some((p) => p.id === saved) ? saved : list[0]?.id) ?? null;
+      projectIdRef.current = nextId;
       setProjectId(nextId);
     }
+    return list;
   }, []);
 
-  const refreshProjectData = useCallback(async (pid?: string) => {
+  const refreshProjectData = useCallback(async (pid?: string): Promise<Conversation[]> => {
     const target = pid ?? projectIdRef.current;
     if (!target) {
       setAgents([]);
       setConversations([]);
       setTasks([]);
       setRoutines([]);
-      return;
+      return [];
     }
-    const [a, c, t, r] = await Promise.all([
+    const [a, c, t, r, previewRows] = await Promise.all([
       api('agentsList', { projectId: target }),
       api('conversationsList', { projectId: target, includeArchived: false }),
       api('tasksList', { projectId: target }),
       api('routinesList', { projectId: target }),
+      api('conversationPreviewsList', { projectId: target, limit: 1000 }),
     ]);
-    if (projectIdRef.current !== target) return;
+    if (projectIdRef.current !== target) return [];
+    const convList: Conversation[] = c;
     setAgents(a);
-    setConversations(c.filter((x: Conversation) => x.kind !== 'task' || Boolean(x.taskId && false)));
+    setConversations(convList);
     setTasks(t);
     setRoutines(r);
-    const chatConvs = c.filter((x: Conversation) => x.kind === 'direct' || x.kind === 'group');
-    const entries = await Promise.all(chatConvs.map(async (cv: Conversation) => {
-      try {
-        const last = await api('messagesGet', { conversationId: cv.id, limit: 1 });
-        const m = Array.isArray(last) && last.length ? last[last.length - 1] : null;
-        return [cv.id, m && m.kind !== 'notice' ? { text: String(m.content), time: m.createdAt } : null] as const;
-      } catch {
-        return [cv.id, null] as const;
+    const previewMap = new Map<string, { text: string; time: string }>();
+    if (Array.isArray(previewRows)) {
+      for (const row of previewRows as Array<{ conversationId: string; text: string; createdAt: string }>) {
+        previewMap.set(row.conversationId, { text: row.text, time: row.createdAt });
       }
-    }));
-    if (projectIdRef.current !== target) return;
+    }
+    const chatIds = new Set(convList.filter((x) => x.kind === 'direct' || x.kind === 'group').map((x) => x.id));
     setPreviews((prev) => {
-      const next = { ...prev };
-      for (const [id, val] of entries) if (val) next[id] = val;
+      const next: Record<string, { text: string; time: string }> = { ...prev };
+      for (const id of chatIds) delete next[id];
+      for (const [cid, val] of previewMap) next[cid] = val;
       return next;
     });
+    return convList;
   }, []);
 
   const refreshApprovals = useCallback(async () => {
@@ -402,34 +404,28 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   useEffect(() => {
     void (async () => {
       try {
-        const [settingsRes, engineRes, stateRes, secRes, engStatus] = await Promise.all([
+        const [settingsRes, engineRes, stateRes, secRes] = await Promise.all([
           api('settingsGet'),
           api('engineGetStatus'),
           api('appGetState'),
           api('securityGetState'),
-          api('engineGetStatus'),
         ]);
-        void engStatus;
         setSettings(settingsRes);
         setEngineStatus(engineRes);
         setAppState(stateRes);
         setSecurityState(secRes);
-        await refreshProjects();
+        const list = await refreshProjects();
         await refreshApprovals();
-        const pids = (await api('projectsList', { includeArchived: false })).map((p: Project) => p.id);
+        const pids = list.map((p: Project) => p.id);
         const chosen = projectIdRef.current && pids.includes(projectIdRef.current) ? projectIdRef.current : pids[0] ?? null;
         if (chosen) {
           projectIdRef.current = chosen;
           setProjectId(chosen);
-          const [a, c] = await Promise.all([api('agentsList', { projectId: chosen }), api('conversationsList', { projectId: chosen, includeArchived: false })]);
-          setAgents(a);
-          setConversations(c);
+          const c = await refreshProjectData(chosen);
           const chatConvs = c.filter((x: Conversation) => x.kind === 'direct' || x.kind === 'group');
           const lastSaved = localStorage.getItem(`kb.lastConv.${chosen}`);
           const preferred = chatConvs.find((x: Conversation) => x.id === lastSaved) ?? chatConvs.find((x: Conversation) => x.kind === 'direct') ?? chatConvs[0];
           if (preferred) openConversation(preferred.id);
-          else if (a[0]) void api('conversationsList', { projectId: chosen, includeArchived: false }).then(() => undefined);
-          await refreshProjectData(chosen);
         }
         setBooted(true);
       } catch (err) {

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -774,6 +775,146 @@ describe('Phase 06 — task creation, worktree reservation and routine claim con
       const detail = orch.taskDetail({ taskId: parent.id });
       expect(detail.children.map((c) => c.id)).toContain(child1.id);
       expect(detail.children).toHaveLength(1);
+    } finally {
+      await orch.close();
+    }
+  }, 30000);
+});
+
+describe('Phase 08 — agent presence batching, uncapped badges and bounded preview IPC contract', () => {
+  function sqlCountAll(db: unknown, fn: () => unknown): number {
+    const target = db as { all: (...a: unknown[]) => unknown; get: (...a: unknown[]) => unknown; run: (...a: unknown[]) => unknown };
+    let n = 0;
+    const oa = target.all.bind(target), og = target.get.bind(target), or_ = target.run.bind(target);
+    target.all = (...args: unknown[]) => { n++; return oa(...args); };
+    target.get = (...args: unknown[]) => { n++; return og(...args); };
+    target.run = (...args: unknown[]) => { n++; return or_(...args); };
+    try { fn(); return n; } finally { target.all = oa; target.get = og; target.run = or_; }
+  }
+
+  function insertPendingApprovals(store: Orchestrator['store'], projectId: string, convIdsByAgent: Array<{ agentId: string; convId: string; count: number }>) {
+    const baseMs = Date.parse('2026-01-01T00:00:00.000Z');
+    let seq = 0;
+    store.db.tx(() => {
+      for (const group of convIdsByAgent) {
+        for (let i = 0; i < group.count; i++) {
+          const id = `ap-${seq}-${crypto.randomBytes(4).toString('hex')}`;
+          store.insertApproval({
+            id, projectId, conversationId: group.convId, taskId: null, runId: null, engineSessionKey: 'eng',
+            kind: 'permission', toolTitle: 't', toolKind: null, actionClass: 'shell_execute', description: 'd', command: null,
+            locations: [], argumentsSummary: '{}', rawInput: null, options: [], questions: null, scope: 's', digest: `dg-${id}`,
+            expiresAt: new Date(baseMs + 3600_000).toISOString(),
+          });
+          store.db.run('UPDATE approvals SET created_at = ? WHERE id = ?', new Date(baseMs + seq * 1000).toISOString(), id);
+          seq++;
+        }
+      }
+    });
+  }
+
+  it('agentsList SQL statement count stays bounded for (10 agents, 100 convs) vs (100 agents, 1000 convs) and preserves status precedence', async () => {
+    const orch = await makeOrch(tmp());
+    try {
+      // Small scale project
+      const pSmall = await orch.projectCreate({ name: 'ScaleSmall', path: tmp() });
+      const smallAgents = Array.from({ length: 10 }, (_, i) => orch.store.createAgent({
+        projectId: pSmall.id, name: `sA${i}`, role: 'general', avatarSeed: 'x', instructions: '', modelPref: null, thinkingPref: null, modePref: null,
+        scope: { repoIds: [], allowDelegation: false, allowBrowser: false, allowTerminal: false, allowComputerUse: false, allowMemoryWrite: true, maxDelegationDepth: 2, maxFanOut: 4 },
+        toolSettings: { allowedMcpServerIds: [], enabledSkillIds: [], fsViaClient: false, terminalViaClient: false },
+      }));
+      for (let c = 0; c < 100; c++) {
+        orch.store.createConversation({ projectId: pSmall.id, kind: 'group', title: `sg${c}`, agentIds: smallAgents.slice(0, 8).map((a) => a.id) });
+      }
+      const sSmall = sqlCountAll(orch.db, () => orch.agentsList({ projectId: pSmall.id }));
+
+      // Large scale project
+      const pLarge = await orch.projectCreate({ name: 'ScaleLarge', path: tmp() });
+      const largeAgents = Array.from({ length: 100 }, (_, i) => orch.store.createAgent({
+        projectId: pLarge.id, name: `lA${i}`, role: 'general', avatarSeed: 'x', instructions: '', modelPref: null, thinkingPref: null, modePref: null,
+        scope: { repoIds: [], allowDelegation: false, allowBrowser: false, allowTerminal: false, allowComputerUse: false, allowMemoryWrite: true, maxDelegationDepth: 2, maxFanOut: 4 },
+        toolSettings: { allowedMcpServerIds: [], enabledSkillIds: [], fsViaClient: false, terminalViaClient: false },
+      }));
+      for (let c = 0; c < 1000; c++) {
+        orch.store.createConversation({ projectId: pLarge.id, kind: 'group', title: `lg${c}`, agentIds: largeAgents.slice(0, 10).map((a) => a.id) });
+      }
+      const sLarge = sqlCountAll(orch.db, () => orch.agentsList({ projectId: pLarge.id }));
+      console.log(`[P08 metric] agentsList SQL statements small=${sSmall} large=${sLarge}`);
+      expect(sLarge).toBeLessThanOrEqual(sSmall + 3);
+
+      // Precedence checks on Large: agent0 idle, agent1 working, agent2 needs_you overrides working, archived agent unavailable.
+      const agent1Solo = orch.store.createConversation({ projectId: pLarge.id, kind: 'direct', title: 'solo1', agentIds: [largeAgents[1].id] });
+      const agent2Solo = orch.store.createConversation({ projectId: pLarge.id, kind: 'direct', title: 'solo2', agentIds: [largeAgents[2].id] });
+      const agentConvMap = [{ a: largeAgents[1], conv: agent1Solo }, { a: largeAgents[2], conv: agent2Solo }];
+      const jobsStub = [
+        { agentId: agentConvMap[0].a.id, conversationId: agent1Solo.id, jobId: 'j1', startedAt: new Date().toISOString() },
+        { agentId: agentConvMap[1].a.id, conversationId: agent2Solo.id, jobId: 'j2', startedAt: new Date().toISOString() },
+      ];
+      const teAny = orch.turnEngine as unknown as { activeJobSummaries: () => unknown[] };
+      const origJobs = teAny.activeJobSummaries.bind(orch.turnEngine);
+      teAny.activeJobSummaries = () => jobsStub;
+      // One pending approval in agent2's conversation (and many filler approvals so window cap tested elsewhere).
+      const onlyAgent2Conv = orch.store.createConversation({ projectId: pLarge.id, kind: 'group', title: 'only-agent2-needs-you', agentIds: [agentConvMap[1].a.id] });
+      insertPendingApprovals(orch.store, pLarge.id, [{ agentId: agentConvMap[1].a.id, convId: onlyAgent2Conv.id, count: 1 }]);
+      const decorated = orch.agentsList({ projectId: pLarge.id });
+      expect(decorated.find((a) => a.id === largeAgents[0].id)!.status).toBe('idle');
+      expect(decorated.find((a) => a.id === agentConvMap[0].a.id)!.status).toBe('working');
+      expect(decorated.find((a) => a.id === agentConvMap[1].a.id)!.status).toBe('needs_you');
+      teAny.activeJobSummaries = origJobs;
+    } finally {
+      await orch.close();
+    }
+  }, 45000);
+
+  it('presence and pending badges stay truthful with more than 500 pending approvals and no cross-project leak', async () => {
+    const orch = await makeOrch(tmp());
+    try {
+      const p1 = await orch.projectCreate({ name: 'P1', path: tmp() });
+      const p2 = await orch.projectCreate({ name: 'P2', path: tmp() });
+      const mkA = (pid: string, name: string) => orch.agentCreate({ projectId: pid, name, role: 'general', instructions: '' });
+      const aTarget = mkA(p1.id, 'TargetAgent');
+      const aFiller = mkA(p1.id, 'FillerAgent');
+      const aOther = mkA(p2.id, 'OtherAgent');
+      const convTarget = orch.conversationCreate({ projectId: p1.id, kind: 'direct', agentIds: [aTarget.id] });
+      const convFiller = orch.conversationCreate({ projectId: p1.id, kind: 'direct', agentIds: [aFiller.id] });
+      const convOther = orch.conversationCreate({ projectId: p2.id, kind: 'direct', agentIds: [aOther.id] });
+
+      // Target approval OLDEST (beyond first 500 when sorted created_at DESC LIMIT 500); 560 approvals on filler + 20 on other project.
+      insertPendingApprovals(orch.store, p1.id, [
+        { agentId: aTarget.id, convId: convTarget.id, count: 1 },
+        { agentId: aFiller.id, convId: convFiller.id, count: 559 },
+      ]);
+      insertPendingApprovals(orch.store, p2.id, [{ agentId: aOther.id, convId: convOther.id, count: 20 }]);
+
+      const list = orch.agentsList({ projectId: p1.id });
+      expect(list.find((a) => a.id === aTarget.id)!.status).toBe('needs_you');
+      // Project 2 approvals must never mark Project 1 agents beyond their own conversations — filler's own has approvals so also needs_you, check p2 agent only reflects p2 conv.
+      expect(list.find((a) => a.id === aFiller.id)!.status).toBe('needs_you');
+      expect(orch.agentsList({ projectId: p2.id }).find((a) => a.id === aOther.id)!.status).toBe('needs_you');
+      // A brand new agent in P2 with a conversation in P1 must NOT be needs_you from P1 approvals (create cross conv with same agentId disallowed, instead verify a clean new agent in P1 unaffected by P2 volume).
+      const cleanA = mkA(p1.id, 'CleanNoApproval');
+      expect(orch.agentsList({ projectId: p1.id }).find((a) => a.id === cleanA.id)!.status).toBe('idle');
+
+      expect(orch.securityGetState().pendingApprovals).toBe(580);
+      expect(orch.appGetState().pendingApprovals).toBe(580);
+    } finally {
+      await orch.close();
+    }
+  }, 45000);
+
+  it('exposes typed conversationPreviewsList on orchestrator and keeps messagesGet unchanged', async () => {
+    const orch = await makeOrch(tmp());
+    try {
+      const p = await orch.projectCreate({ path: tmp() });
+      const a = orch.agentCreate({ projectId: p.id, name: 'PrevA', role: 'general', instructions: '' });
+      const conv = orch.conversationCreate({ projectId: p.id, kind: 'direct', agentIds: [a.id] });
+      await orch.conversationSend({ conversationId: conv.id, text: 'preview-source-message', mentions: [], clientRequestId: 'pm1', attachmentIds: [], asTask: false });
+      await waitFor(() => orch.messagesGet({ conversationId: conv.id }).some((m: { content: string }) => m.content.includes('Fixture reply: preview-source-message')), 15000, 'fixture reply');
+      const previews = (orch as unknown as { conversationPreviewsList?: (i: { projectId: string }) => Array<{ conversationId: string; text: string; createdAt: string }> }).conversationPreviewsList?.({ projectId: p.id });
+      expect(Array.isArray(previews)).toBe(true);
+      expect(previews!.some((x) => x.conversationId === conv.id && x.text.includes('preview-source-message'))).toBe(true);
+      const full = orch.messagesGet({ conversationId: conv.id, limit: 5 });
+      expect(full.length).toBeGreaterThan(1);
+      expect(full[0]).toHaveProperty('senderType');
     } finally {
       await orch.close();
     }
