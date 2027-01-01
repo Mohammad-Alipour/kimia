@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Search, Plus, Plug, ChevronRight, Settings2, Layers3, Activity,
+  Search, Plus, Plug, BarChart3, ChevronRight, Settings2, Layers3, Activity,
   PanelLeft, Pencil, Pin, ArrowUp, ArrowDown, EyeOff, Users, Trash2, ShieldCheck, Terminal, Cpu, ListChecks, ShieldAlert, Database, Download, Palette, Bot, Info, MoreHorizontal,
 } from 'lucide-react';
 import type { Agent, Conversation, Project } from '../types.js';
@@ -423,6 +423,9 @@ export function MessengerSidebar(): React.ReactElement {
             )}
           </div>
         )}
+        <button className={`kb-side-action ${activeView === 'insights' ? 'active' : ''}`} onClick={() => navigate('insights')} data-testid="open-insights-btn">
+          <span className="kb-round"><BarChart3 size={15} /></span> <span className="fill">{t('insightsLabel')}</span>
+        </button>
         <button className={`kb-side-action ${activeView === 'plugins' ? 'active' : ''}`} onClick={() => openPlugins('discover')} data-testid="open-plugins-btn">
           <span className="kb-round"><Plug size={15} /></span> <span className="fill">{t('pluginsLabel')}</span>
         </button>
@@ -723,6 +726,16 @@ function RailSidebar({ items }: { items: RosterItem[] }): React.ReactElement {
           data-testid="rail-search-btn"
         >
           <Search size={17} />
+        </button>
+        <button
+          type="button"
+          className={`kb-rail-icon-btn ${app.activeView === 'insights' ? 'active' : ''}`}
+          onClick={() => app.navigate('insights')}
+          title={t('insightsLabel')}
+          aria-label={t('insightsLabel')}
+          data-testid="rail-insights-btn"
+        >
+          <BarChart3 size={18} />
         </button>
         <button
           type="button"

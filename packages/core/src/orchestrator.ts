@@ -41,6 +41,8 @@ import {
 import { TurnEngine } from './turn-engine.js';
 import { UniversalProviderManager } from './providers/manager.js';
 import { UniversalTurnRunner } from './providers/executors.js';
+import { InsightsService } from './insights/service.js';
+import { extractUsageFromRawPayload } from './insights/usage-ledger.js';
 import { assertTaskTransition, parseMentions, wouldCreateDependencyCycle } from './policy.js';
 import { GatewayBridgeServer, type GatewayIdentity } from './gateway.js';
 import { RoutineScheduler, nextCronAfter, previewCronRuns, validateCronAndTimezone } from './routines.js';
@@ -80,6 +82,7 @@ export class Orchestrator {
   readonly store: RepositoryStore;
   readonly turnEngine: TurnEngine;
   readonly providers: UniversalProviderManager;
+  readonly insights: InsightsService;
   readonly gateway: GatewayBridgeServer;
   readonly skills: SkillsManager;
   readonly routines: RoutineScheduler;
@@ -195,6 +198,40 @@ export class Orchestrator {
       getPtyHelperPath: () => opts.ptyHelperPath,
       emitStream: (ev) => this.turnEngine.emitStream(ev as Omit<Parameters<TurnEngine['emitStream']>[0], 'seq' | 'createdAt'>),
       onExternalSessionsCloseForConnection: (id) => { void this.turnEngine.closeExternalSessionsForConnection(id); },
+    });
+    this.insights = new InsightsService(this.db.db);
+    this.turnEngine.setUsageRecorder((ev) => {
+      try {
+        const extracted = extractUsageFromRawPayload(ev.usage, ev.apiStyle);
+        const hasAny = extracted.totalTokens !== null || extracted.inputTokens !== null || extracted.outputTokens !== null || extracted.actualReportedCostNusd !== null;
+        this.insights.recordAttempt({
+          requestId: ev.requestId,
+          attemptId: ev.attemptId,
+          turnId: ev.turnId,
+          sessionId: ev.sessionId,
+          conversationId: ev.conversationId,
+          projectId: ev.projectId,
+          agentId: ev.agentId,
+          providerId: ev.providerId,
+          connectionId: ev.connectionId,
+          requestedModel: ev.requestedModel,
+          servedModel: ev.servedModel,
+          status: ev.status,
+          usageSource: hasAny ? (ev.providerId === 'ollama' || ev.providerId === 'lm-studio' ? 'locally_measured' : 'provider_reported') : 'unavailable',
+          inputTokens: extracted.inputTokens,
+          outputTokens: extracted.outputTokens,
+          cachedInputTokens: extracted.cachedInputTokens,
+          cacheWriteTokens: extracted.cacheWriteTokens,
+          reasoningTokens: extracted.reasoningTokens,
+          totalTokens: extracted.totalTokens,
+          actualReportedCostNusd: extracted.actualReportedCostNusd,
+          durationMs: ev.durationMs,
+          apiStyle: ev.apiStyle,
+          isFinal: ev.isFinal ?? true,
+        });
+      } catch {
+        // Usage telemetry must never break an active turn.
+      }
     });
     const universalTurnRunner = new UniversalTurnRunner(this.providers, (info) => this.turnEngine.requestExternalPermission(info));
     this.turnEngine.setExternalTurnExecutor(universalTurnRunner);

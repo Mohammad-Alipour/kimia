@@ -126,6 +126,7 @@ export const en = {
   hiddenFromSidebar: 'Hidden from sidebar',
   showAction: 'Show',
   pluginsLabel: 'Plugins',
+  insightsLabel: 'AI Insights',
   kimiConnected: 'Kimi connected',
   checkingKimi: 'Checking Kimi…',
   engineSetupShort: 'Engine setup',

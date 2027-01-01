@@ -2478,6 +2478,58 @@ try {
     await closeOverlays();
   });
 
+  await step('51 AI Insights v0.6.0 standalone sidebar route, 5 tabs, Compact Rail entry, zero native select & Dark/Light screenshots', async () => {
+    const outDir = path.join(root, 'docs/validation/v0.6-ai-insights');
+    fs.mkdirSync(outDir, { recursive: true });
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await closeOverlays();
+    await ensureExpandedSidebar();
+    await page.click('[data-testid="open-insights-btn"]');
+    await page.waitForSelector('[data-testid="overlay-insights"]');
+    await page.waitForSelector('[data-testid="insights-overview"]');
+    await page.waitForTimeout(300);
+
+    // Pure #000000 dark background and zero native <select>
+    const darkCheck = await page.evaluate(() => ({
+      bg: getComputedStyle(document.querySelector('[data-testid="insights-page"]')).backgroundColor,
+      nativeSelects: document.querySelectorAll('[data-testid="insights-page"] select').length,
+    }));
+    assert(darkCheck.bg === 'rgb(0, 0, 0)', `AI Insights dark bg must be pure #000000, got ${darkCheck.bg}`);
+    assert(darkCheck.nativeSelects === 0, `AI Insights must use AppSelect (0 native <select>), got ${darkCheck.nativeSelects}`);
+    await page.screenshot({ path: path.join(outDir, '01-overview-dark.png') });
+
+    for (const [tabKey, shot] of [
+      ['usage', '02-usage-dark.png'],
+      ['accounts', '03-accounts-limits-dark.png'],
+      ['benchmarks', '04-benchmarks-dark.png'],
+      ['compare', '05-compare-recommendations-dark.png'],
+    ]) {
+      await page.click(`[data-testid="insights-tab-${tabKey}"]`);
+      await page.waitForSelector(`[data-testid="insights-${tabKey}"]`);
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: path.join(outDir, shot) });
+    }
+
+    // Light mode verification
+    await invoke('settingsUpdate', { patch: { theme: 'light' } });
+    await page.click('[data-testid="insights-tab-overview"]');
+    await page.waitForSelector('[data-testid="insights-overview"]');
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'light', null, { timeout: 8000 });
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: path.join(outDir, '06-overview-light.png') });
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await closeOverlays();
+
+    // Compact Rail button check
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForSelector('[data-testid="rail-insights-btn"]');
+    await page.click('[data-testid="rail-insights-btn"]');
+    await page.waitForSelector('[data-testid="overlay-insights"]');
+    await closeOverlays();
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await ensureExpandedSidebar();
+  });
+
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));
   record('Zero renderer page errors / unhandled exceptions across entire redesigned E2E session', fatalPageErrors.length === 0 ? 'PASS' : 'FAIL', fatalPageErrors.slice(0, 5).join(' | '));
 } catch (err) {

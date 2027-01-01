@@ -534,5 +534,51 @@ async function dispatch(
       shell.showItemInFolder(canonical);
       return { ok: true };
     }
+
+    // AI Insights & Model Intelligence (v0.6.0)
+    case 'insightsOverview':
+      return orch.insights.getOverview(orch.providers.listConnections());
+    case 'insightsUsageAnalytics':
+      return orch.insights.getUsageAnalytics((p ?? { preset: 'last_30_days' }) as never);
+    case 'insightsUsageAttempts':
+      return orch.insights.listUsageAttempts((p ?? { preset: 'last_30_days' }) as never, (p?.limit as number | undefined) ?? 200);
+    case 'insightsExportUsage': {
+      const data = orch.insights.exportUsage(p as never, p.format as 'csv' | 'json');
+      const r = await dialog.showSaveDialog(win, {
+        title: 'Export AI Insights Usage',
+        defaultPath: `kimia-usage-${new Date().toISOString().slice(0, 10)}.${p.format}`,
+      });
+      if (r.canceled || !r.filePath) return { exported: false, count: 0 };
+      fs.writeFileSync(r.filePath, data, 'utf8');
+      return { exported: true, path: r.filePath };
+    }
+    case 'insightsDeleteUsage':
+      return orch.insights.deleteUsageData({ beforeIso: p.beforeIso as string | undefined });
+    case 'insightsCapabilityMatrix':
+      return orch.insights.getCapabilityMatrix();
+    case 'insightsAccountsAndLimits':
+      return orch.insights.getAccountsAndLimits(orch.providers.listConnections());
+    case 'insightsModelCatalog':
+      return orch.insights.getModelCatalog(orch.providers.listConnections());
+    case 'insightsPricingList':
+      return orch.insights.listPricingRules(p?.providerId as string | undefined);
+    case 'insightsSyncOpenRouterPricing':
+      return orch.insights.syncOpenRouterPricing();
+    case 'insightsBudgetsList':
+      return orch.insights.evaluateBudgets();
+    case 'insightsBudgetUpsert':
+      return orch.insights.upsertBudget(p as never);
+    case 'insightsBudgetDelete':
+      return { deleted: orch.insights.deleteBudget(String(p.id)) };
+    case 'insightsExternalBenchmarks':
+      return { sources: orch.insights.getExternalSources(), results: orch.insights.listExternalBenchmarkResults() };
+    case 'insightsBenchmarkLabCases':
+      return { suiteVersion: orch.insights.getBenchmarkSuiteVersion(), cases: orch.insights.getBenchmarkLabCases() };
+    case 'insightsBenchmarkRunsList':
+      return orch.insights.listBenchmarkRuns();
+    case 'insightsBenchmarkEstimate':
+      return orch.insights.estimateBenchmarkRun(p as never);
+    case 'insightsRecommendModels':
+      return orch.insights.getRecommendations(p as never, orch.providers.listConnections());
   }
 }

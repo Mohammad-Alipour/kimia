@@ -123,6 +123,28 @@ export class TurnEngine {
   private externalTurnExecutor: ExternalTurnExecutor | null = null;
   private externalAborts = new Map<string, AbortController>();
   private toolLoopApprovalResolvers = new Map<string, (res: { approved: boolean; optionId: string | null }) => void>();
+  private usageRecorder: ((ev: {
+    requestId: string;
+    attemptId: string;
+    turnId: string | null;
+    sessionId: string | null;
+    conversationId: string;
+    projectId: string;
+    agentId: string;
+    providerId: string;
+    connectionId: string | null;
+    requestedModel: string | null;
+    servedModel: string | null;
+    status: 'completed' | 'failed' | 'cancelled' | 'rate_limited' | 'timeout';
+    usage: Record<string, unknown>;
+    durationMs: number | null;
+    apiStyle?: 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'acp' | 'cli';
+    isFinal?: boolean;
+  }) => void) | null = null;
+
+  setUsageRecorder(fn: TurnEngine['usageRecorder']): void {
+    this.usageRecorder = fn;
+  }
 
   setExternalTurnExecutor(executor: ExternalTurnExecutor | null): void {
     this.externalTurnExecutor = executor;
@@ -1134,8 +1156,33 @@ export class TurnEngine {
         break;
       }
       case 'usage': {
-        // Real context usage values only; surfaced via conversation metadata event.
+        // Real context usage values only; surfaced via conversation metadata event and persisted to UsageLedger.
         this.emitStream({ kind: 'run_event', projectId, conversationId, data: { type: 'usage', conversationId, usage: event.usage } });
+        if (this.usageRecorder) {
+          const active = this.activeBySession.get(sessionKey);
+          const sessionRow = this.store.getEngineSessionById(sessionKey);
+          const agentId = sessionRow ? String(sessionRow.agent_id ?? '') : '';
+          const agentRow = agentId ? this.store.getAgent(agentId) : null;
+          const reqId = active?.jobId ?? `${sessionKey}:${Date.now()}`;
+          this.usageRecorder({
+            requestId: reqId,
+            attemptId: '1',
+            turnId: active?.jobId ?? null,
+            sessionId: sessionKey,
+            conversationId,
+            projectId,
+            agentId,
+            providerId: 'moonshot',
+            connectionId: 'default-kimi',
+            requestedModel: agentRow?.modelPref ?? null,
+            servedModel: null,
+            status: 'completed',
+            usage: event.usage,
+            durationMs: null,
+            apiStyle: 'acp',
+            isFinal: false,
+          });
+        }
         break;
       }
       case 'commands':
