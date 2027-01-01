@@ -75,6 +75,10 @@ export class KimiPluginManager {
   private readonly pluginRoots = new Map<string, string>();
   private readonly catalogIconById = new Map<string, string | null>();
   private readonly iconCache = new Map<string, { dataUrl: string | null; at: number }>();
+  private readonly iconInFlight = new Map<string, Promise<{ dataUrl: string | null }>>();
+  private iconCacheHits = 0;
+  private iconCacheMisses = 0;
+  private lifecycleGen = 0;
   private disposed = false;
 
   constructor(private readonly opts: KimiPluginManagerOptions = {}) {
@@ -255,14 +259,26 @@ export class KimiPluginManager {
   dispose(): void {
     process.off('exit', this.onExitKill);
     this.disposed = true;
+    this.lifecycleGen++;
     this.marketCache = null;
     this.iconCache.clear();
     this.stopChild();
   }
 
+  private isTransportOrTimeoutError(err: unknown): boolean {
+    const e = err as { code?: string; name?: string; message?: string; cause?: unknown };
+    if (typeof e?.code === 'string' && e.code.startsWith('KIMI_PLUGIN_') && e.code !== 'KIMI_PLUGIN_TRANSPORT') return false;
+    if (e?.code === 'KIMI_PLUGIN_TRANSPORT') return true;
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return true;
+    if (/fetch failed|ECONNREFUSED|ECONNRESET|EPIPE|socket hang up/i.test(e?.message || '')) return true;
+    const causeCode = (e?.cause as { code?: unknown } | undefined)?.code;
+    return typeof causeCode === 'string' && /^(ECONNREFUSED|ECONNRESET|EPIPE|UND_ERR_)/.test(causeCode);
+  }
+
   private async http<T = unknown>(method: 'GET' | 'POST', pathSuffix: string, body?: unknown, timeoutMs = 20_000, retried = false): Promise<T> {
     await this.ensureServer();
     this.touchIdle();
+    const gen = this.lifecycleGen;
     const base = this.baseUrl!;
     const tok = this.token!;
     try {
@@ -280,7 +296,9 @@ export class KimiPluginManager {
       try {
         env = JSON.parse(text) as Envelope<T>;
       } catch {
-        throw new Error(`Plugin server returned non-JSON response (HTTP ${res.status}).`);
+        const err = new Error(`Plugin server returned non-JSON response (HTTP ${res.status}).`) as Error & { code?: string };
+        err.code = 'KIMI_PLUGIN_TRANSPORT';
+        throw err;
       }
       if (env.code !== 0 || env.data === undefined || env.data === null) {
         const err = new Error(env.msg || `Plugin request failed (code ${env.code ?? res.status}).`) as Error & { code?: string };
@@ -289,8 +307,31 @@ export class KimiPluginManager {
       }
       return env.data;
     } catch (err) {
-      const msg = (err as Error).message || String(err);
-      if (!retried && (msg.includes('fetch failed') || msg.includes('ECONNREFUSED') || (err as Error).name === 'AbortError' || (err as Error).name === 'TimeoutError')) {
+      const isTransport = this.isTransportOrTimeoutError(err);
+      const isMutationPost = method === 'POST' && pathSuffix !== '/plugins/preview';
+      if (isMutationPost && isTransport) {
+        // Ambiguous mutation outcome: never resubmit a POST that may have committed on the server.
+        this.marketCache = null;
+        let reconciled = false;
+        if (gen === this.lifecycleGen) {
+          try {
+            await this.http('GET', '/plugins', undefined, Math.min(timeoutMs, 15_000));
+            reconciled = true;
+          } catch {
+            reconciled = false;
+          }
+        }
+        const unknownErr = new Error(
+          `Plugin operation outcome is unknown because its response was lost or timed out after sending; the mutation was not retried (outcome unknown until reconciliation). ` +
+          (reconciled
+            ? 'Installed plugins were refreshed read-only from the server. Review the Installed list to confirm actual state before explicitly confirming another change.'
+            : 'The plugin server was shut down or unreachable for a read-only refresh; reconnect and review the Installed list before confirming another change.'),
+        ) as Error & { code?: string; reconciled?: boolean };
+        unknownErr.code = 'PLUGIN_MUTATION_UNKNOWN';
+        unknownErr.reconciled = reconciled;
+        throw unknownErr;
+      }
+      if (method === 'GET' && !retried && isTransport && gen === this.lifecycleGen) {
         this.stopChild();
         return this.http<T>(method, pathSuffix, body, timeoutMs, true);
       }
@@ -584,30 +625,106 @@ export class KimiPluginManager {
     return Date.now() - at < (dataUrl ? 30 * 60_000 : 60_000);
   }
 
+  getIconCacheStats(): { size: number; hits: number; misses: number; inFlight: number; hitRate: number | null } {
+    const lookups = this.iconCacheHits + this.iconCacheMisses;
+    return {
+      size: this.iconCache.size,
+      hits: this.iconCacheHits,
+      misses: this.iconCacheMisses,
+      inFlight: this.iconInFlight.size,
+      hitRate: lookups > 0 ? this.iconCacheHits / lookups : null,
+    };
+  }
+
+  private isAllowedIconUrl(u: URL): boolean {
+    return u.protocol === 'https:' && !u.username && !u.password && Boolean(u.hostname) && !u.hostname.startsWith('169.254.');
+  }
+
+  private async readIconStreamCapped(body: ReadableStream<Uint8Array> | null, maxBytes: number): Promise<Buffer | null> {
+    if (!body) return null;
+    const reader = body.getReader();
+    const parts: Buffer[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          total += value.byteLength;
+          if (total > maxBytes) {
+            try { await reader.cancel(); } catch { /* ignore */ }
+            return null;
+          }
+          parts.push(Buffer.from(value));
+        }
+      }
+    } finally {
+      try { reader.releaseLock(); } catch { /* ignore */ }
+    }
+    return total > 0 && total <= maxBytes ? Buffer.concat(parts, total) : null;
+  }
+
+  private async fetchRemoteIconCapped(rawUrl: string): Promise<Buffer | null> {
+    let current = new URL(rawUrl);
+    const maxBytes = 512 * 1024;
+    const maxRedirects = 3;
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      if (!this.isAllowedIconUrl(current)) return null;
+      const res = await this.fetchImpl(current.toString(), { signal: AbortSignal.timeout(10_000), redirect: 'manual' });
+      if ([301, 302, 303, 307, 308].includes(res.status)) {
+        const next = res.headers.get('location');
+        try { await res.body?.cancel(); } catch { /* ignore */ }
+        if (!next) return null;
+        try { current = new URL(next, current.toString()); } catch { return null; }
+        continue;
+      }
+      if (!res.ok) {
+        try { await res.body?.cancel(); } catch { /* ignore */ }
+        return null;
+      }
+      const len = Number(res.headers.get('content-length') || 0);
+      if (len > maxBytes) {
+        try { await res.body?.cancel(); } catch { /* ignore */ }
+        return null;
+      }
+      return this.readIconStreamCapped(res.body, maxBytes);
+    }
+    return null;
+  }
+
   async getIcon(input: { pluginId?: string; iconUrl?: string }): Promise<{ dataUrl: string | null }> {
+    const key = input.iconUrl ? `url:${input.iconUrl}` : input.pluginId ? `local:${input.pluginId}` : null;
+    if (!key) return { dataUrl: null };
+    const cached = this.iconCache.get(key);
+    if (cached && this.isIconCacheFresh(cached.at, cached.dataUrl)) {
+      this.iconCacheHits++;
+      return { dataUrl: cached.dataUrl };
+    }
+    const inflight = this.iconInFlight.get(key);
+    if (inflight) return inflight;
+    this.iconCacheMisses++;
+    const loadPromise = this.loadIconUncached(input, key);
+    this.iconInFlight.set(key, loadPromise);
+    void loadPromise.finally(() => {
+      if (this.iconInFlight.get(key) === loadPromise) this.iconInFlight.delete(key);
+    }).catch(() => undefined);
+    return loadPromise;
+  }
+
+  private async loadIconUncached(input: { pluginId?: string; iconUrl?: string }, key: string): Promise<{ dataUrl: string | null }> {
     if (input.iconUrl) {
-      const key = `url:${input.iconUrl}`;
-      const cached = this.iconCache.get(key);
-      if (cached && this.isIconCacheFresh(cached.at, cached.dataUrl)) return { dataUrl: cached.dataUrl };
       try {
         const u = new URL(input.iconUrl);
-        if (u.protocol !== 'https:') return this.cacheIcon(key, null);
-        const res = await this.fetchImpl(u.toString(), { signal: AbortSignal.timeout(10_000), redirect: 'follow' });
-        if (!res.ok) return this.cacheIcon(key, null);
-        const len = Number(res.headers.get('content-length') || 0);
-        if (len > 512 * 1024) return this.cacheIcon(key, null);
-        const ab = await res.arrayBuffer();
-        if (ab.byteLength > 512 * 1024 || ab.byteLength === 0) return this.cacheIcon(key, null);
-        return this.cacheIcon(key, this.toIconDataUrl(Buffer.from(ab)));
+        if (!this.isAllowedIconUrl(u)) return this.cacheIcon(key, null);
+        const buf = await this.fetchRemoteIconCapped(u.toString());
+        if (!buf || buf.byteLength === 0 || buf.byteLength > 512 * 1024) return this.cacheIcon(key, null);
+        return this.cacheIcon(key, this.toIconDataUrl(buf));
       } catch {
         return this.cacheIcon(key, null);
       }
     }
 
     if (input.pluginId) {
-      const key = `local:${input.pluginId}`;
-      const cached = this.iconCache.get(key);
-      if (cached && this.isIconCacheFresh(cached.at, cached.dataUrl)) return { dataUrl: cached.dataUrl };
       let root = this.pluginRoots.get(input.pluginId) || null;
       if (!root) {
         try {
@@ -633,7 +750,6 @@ export class KimiPluginManager {
           }
         } catch { /* fall back to catalog icon URL below */ }
       }
-      // Official marketplace icon_url fallback when the installed package has no local icon file
       const catalogUrl = this.catalogIconById.get(input.pluginId) ?? null;
       if (catalogUrl) {
         const res = await this.getIcon({ iconUrl: catalogUrl });
