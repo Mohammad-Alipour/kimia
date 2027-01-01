@@ -497,21 +497,30 @@ async function dispatch(
       return res;
     }
     case 'appCreateBackup': {
-      const dirRes = await dialog.showOpenDialog(win, { title: 'Choose backup folder (optional cancel uses default)', properties: ['openDirectory', 'createDirectory'] });
-      const customDir = !dirRes.canceled && dirRes.filePaths[0] ? dirRes.filePaths[0] : undefined;
-      return orch.appCreateBackup({ customDir });
+      if (p.useDefaultLocation === true) return orch.appCreateBackup({ useDefaultLocation: true });
+      const dirRes = await dialog.showOpenDialog(win, { title: 'Choose backup folder', properties: ['openDirectory', 'createDirectory'] });
+      if (dirRes.canceled || !dirRes.filePaths[0]) return orch.appCreateBackup({ canceled: true });
+      return orch.appCreateBackup({ customDir: dirRes.filePaths[0] });
     }
     case 'appListBackups':
       return orch.appListBackups();
     case 'appDryRunRestore':
       return orch.appDryRunRestore(p as never);
     case 'appRestoreBackup': {
-      const res = await orch.appRestoreBackup(p as never);
-      setTimeout(() => {
-        app.relaunch();
-        app.exit(0);
-      }, 800);
-      return res;
+      const scheduleRelaunch = () => {
+        setTimeout(() => {
+          app.relaunch();
+          app.exit(0);
+        }, 800);
+      };
+      try {
+        const res = await orch.appRestoreBackup(p as never);
+        if (res && res.restored) scheduleRelaunch();
+        return res;
+      } catch (err) {
+        if ((err as { details?: { relaunchRequired?: boolean } })?.details?.relaunchRequired === true) scheduleRelaunch();
+        throw err;
+      }
     }
     case 'attachmentsImportData':
       return orch.importAttachmentData(p as never);

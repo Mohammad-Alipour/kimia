@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { AppDatabase, RepositoryStore, MIGRATIONS, CONVERSATION_PREVIEWS_SQL } from '@kimi-bot/storage';
 import { AppSettingsSchema, ProjectPolicySchema, ToolSettingsSchema, AgentScopeSchema } from '@kimi-bot/protocol';
 import { createBackupFile, dryRunRestore } from '@kimi-bot/core';
@@ -331,4 +332,204 @@ describe('Phase 08 — batched membership, project repos and bounded previews', 
     expect(plan).not.toMatch(/SCAN m\b(?!.*INDEX)/);
     store.db.close();
   });
+});
+
+describe('Phase 13 — recoverable backup and restore safety', () => {
+  function makeLiveDbWithMarker(dir: string, marker: string) {
+    const file = path.join(dir, 'kimi-bot.sqlite');
+    const db = new AppDatabase(file);
+    db.exec('CREATE TABLE IF NOT EXISTS restore_markers (marker TEXT PRIMARY KEY, note TEXT NOT NULL);');
+    db.run('INSERT OR REPLACE INTO restore_markers (marker, note) VALUES (?, ?)', marker, 'live-original');
+    db.checkpoint();
+    return { db, file };
+  }
+  function readMarkers(file: string): string[] {
+    const db = new AppDatabase(file);
+    try {
+      return (db.all('SELECT marker FROM restore_markers ORDER BY marker') as Array<{ marker: string }>).map((r) => r.marker);
+    } finally {
+      db.close();
+    }
+  }
+
+  it('preflight failures (corrupt source, wrong schema, disk full, source changed during staging) never close or alter live DB', async () => {
+    const core = (await import('@kimi-bot/core')) as unknown as Record<string, any>;
+    const dir = tmp();
+    const { db, file } = makeLiveDbWithMarker(dir, 'live-original-row');
+    try {
+      const garbage = path.join(dir, 'garbage.sqlite');
+      fs.writeFileSync(garbage, Buffer.alloc(4096, 0x5a));
+      await expect(core.restoreBackupFile(db, dir, garbage)).rejects.toThrow();
+      // Live DB handle must still be open and writable after preflight failure.
+      db.run('INSERT INTO restore_markers (marker, note) VALUES (?, ?)', 'after-garbage', 'ok');
+      expect(db.integrityCheck()).toBe('ok');
+
+      // Insufficient disk simulated via statfsSync.
+      const validBak = await createBackupFile(db, dir);
+      const stSpy = vi.spyOn(fs, 'statfsSync').mockReturnValue({ bsize: 4096, bavail: 1, blocks: 1000 } as unknown as fs.StatsFs);
+      try {
+        await expect(core.restoreBackupFile(db, dir, validBak.path)).rejects.toMatchObject({ code: 'INSUFFICIENT_DISK_SPACE' });
+      } finally {
+        stSpy.mockRestore();
+      }
+      db.run('INSERT INTO restore_markers (marker, note) VALUES (?, ?)', 'after-disk-full', 'ok');
+
+      // Source modified during staging copy -> must abort before touching live DB.
+      const origCopy = fs.copyFileSync.bind(fs);
+      const copySpy = vi.spyOn(fs, 'copyFileSync').mockImplementation(((src: fs.PathLike, dest: fs.PathLike, mode?: number) => {
+        origCopy(src, dest, mode);
+        if (path.resolve(String(src)) === path.resolve(validBak.path)) {
+          fs.appendFileSync(validBak.path, Buffer.from('MUTATED-DURING-STAGING'));
+        }
+      }) as typeof fs.copyFileSync);
+      try {
+        await expect(core.restoreBackupFile(db, dir, validBak.path)).rejects.toMatchObject({ code: 'BACKUP_CHANGED_DURING_READ' });
+      } finally {
+        copySpy.mockRestore();
+      }
+
+      expect(readMarkersFromOpenDb(db)).toEqual(expect.arrayContaining(['live-original-row', 'after-garbage', 'after-disk-full']));
+      expect(db.integrityCheck()).toBe('ok');
+      expect(fs.existsSync(`${file}.restore-candidate`)).toBe(false);
+      expect(fs.existsSync(path.join(dir, '.kb-restore-work'))).toBe(false);
+    } finally {
+      try { db.close(); } catch { /* ignore */ }
+    }
+  });
+
+  function readMarkersFromOpenDb(db: AppDatabase): string[] {
+    return (db.all('SELECT marker FROM restore_markers ORDER BY marker') as Array<{ marker: string }>).map((r) => r.marker);
+  }
+
+  it('rolls back atomically when final swap rename fails after live close and keeps safety backup', async () => {
+    const core = (await import('@kimi-bot/core')) as unknown as Record<string, any>;
+    const dir = tmp();
+    const { db, file } = makeLiveDbWithMarker(dir, 'original-before-swap');
+    const backupDbDir = path.join(dir, 'src-backup');
+    fs.mkdirSync(backupDbDir);
+    const backupDb = new AppDatabase(path.join(backupDbDir, 'b.sqlite'));
+    backupDb.exec('CREATE TABLE IF NOT EXISTS restore_markers (marker TEXT PRIMARY KEY, note TEXT NOT NULL);');
+    backupDb.run('INSERT INTO restore_markers (marker, note) VALUES (?, ?)', 'from-backup', 'backup-row');
+    await backupDb.createBackup(path.join(dir, 'backup-source.sqlite'));
+    const backupPath = path.join(dir, 'backup-source.sqlite');
+    backupDb.close();
+
+    const origRename = fs.renameSync.bind(fs);
+    let failedOnce = false;
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation(((src: fs.PathLike, dest: fs.PathLike) => {
+      if (!failedOnce && path.resolve(String(dest)) === path.resolve(file) && String(src).endsWith('.restore-candidate')) {
+        failedOnce = true;
+        throw new Error('simulated rename failure at final swap step');
+      }
+      return origRename(src, dest);
+    }) as typeof fs.renameSync);
+    let err: { details?: { relaunchRequired?: boolean; rolledBack?: boolean } } | null = null;
+    try {
+      await core.restoreBackupFile(db, dir, backupPath);
+    } catch (e) {
+      err = e as typeof err;
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(err).not.toBeNull();
+    expect(err!.details?.relaunchRequired).toBe(true);
+    expect(err!.details?.rolledBack).toBe(true);
+    // Original file content on disk was restored, opens cleanly and has original marker.
+    expect(readMarkers(file)).toEqual(['original-before-swap']);
+    expect(fs.existsSync(file + '-wal')).toBe(false);
+    const backups = fs.readdirSync(path.join(dir, 'backups')).filter((f) => f.startsWith('pre-restore-') && f.endsWith('.sqlite'));
+    expect(backups.length).toBeGreaterThanOrEqual(1);
+    expect(fs.existsSync(path.join(dir, '.kb-restore-work'))).toBe(false);
+  });
+
+  it('recovers deterministically from interrupted startup journal at each swap boundary', async () => {
+    const core = (await import('@kimi-bot/core')) as unknown as Record<string, any>;
+    const dir = tmp();
+    const workDir = path.join(dir, '.kb-restore-work');
+    fs.mkdirSync(workDir, { recursive: true });
+
+    // Boundary A: crash after original moved to originalMovedPath, partial new file at target, stale sidecars present.
+    const { db: dA, file: fA } = makeLiveDbWithMarker(dir, 'journal-original-row');
+    dA.close();
+    const originalMoved = path.join(workDir, 'original.sqlite');
+    fs.renameSync(fA, originalMoved);
+    fs.writeFileSync(fA, Buffer.alloc(1024, 0x11)); // corrupt partial candidate
+    fs.writeFileSync(fA + '-wal', Buffer.from('STALE_WAL'));
+    fs.writeFileSync(path.join(workDir, 'journal.json'), JSON.stringify({
+      version: 1, phase: 'swapping', target: fA, safetyPath: path.join(dir, 'safety.sqlite'),
+      stagedReadyPath: path.join(workDir, 'staged.sqlite'), candidatePath: fA + '.restore-candidate',
+      originalMovedPath: originalMoved, stagedSha256: '',
+    }));
+    const rA = core.recoverInterruptedRestore(dir, fA);
+    expect(rA.action).toBe('restored-original-on-startup');
+    expect(readMarkers(fA)).toEqual(['journal-original-row']);
+    expect(fs.existsSync(fA + '-wal')).toBe(false);
+    expect(fs.existsSync(workDir)).toBe(false);
+
+    // Boundary B: journal phase 'prepared' -> live DB untouched, leftover work dir cleaned, WAL untouched.
+    const dirB = path.join(dir, 'boundary-b');
+    fs.mkdirSync(dirB, { recursive: true });
+    const workDirB = path.join(dirB, '.kb-restore-work');
+    const { db: dB, file: fB } = makeLiveDbWithMarker(dirB, 'prepared-original-row');
+    fs.mkdirSync(workDirB, { recursive: true });
+    fs.writeFileSync(path.join(workDirB, 'journal.json'), JSON.stringify({
+      version: 1, phase: 'prepared', target: fB, safetyPath: '', stagedReadyPath: '',
+      candidatePath: fB + '.restore-candidate', originalMovedPath: '', stagedSha256: '',
+    }));
+    const rB = core.recoverInterruptedRestore(dirB, fB);
+    expect(rB.action).toBe('cleaned-unswapped');
+    dB.close();
+    expect(readMarkers(fB)).toEqual(['prepared-original-row']);
+    expect(fs.existsSync(workDirB)).toBe(false);
+  });
+
+  it('old schema backup is migrated on the staged copy only and safety backup keeps prior live rows', async () => {
+    const core = (await import('@kimi-bot/core')) as unknown as Record<string, any>;
+    const dir = tmp();
+    const legacyPath = path.join(dir, 'legacy-src.sqlite');
+    const raw = new (await import('node:sqlite')).DatabaseSync(legacyPath);
+    raw.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);');
+    raw.exec(MIGRATIONS[0]!.sql);
+    raw.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (1, ?, ?)').run(MIGRATIONS[0]!.name, new Date().toISOString());
+    raw.prepare("INSERT INTO projects (id, name, description, rules, policy_json, created_at, updated_at) VALUES ('p-legacy-restore', 'Legacy Restore Proj', '', '', '{}', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')").run();
+    raw.close();
+    expect(dryRunRestore(legacyPath).schemaVersion).toBe(1);
+
+    const { db } = makeLiveDbWithMarker(dir, 'modern-live-marker');
+    const res = await core.restoreBackupFile(db, dir, legacyPath);
+    expect(res.restored).toBe(true);
+    expect(fs.existsSync(res.preRestoreBackupPath)).toBe(true);
+    // Live file now holds migrated legacy project; safety backup retains modern-live-marker.
+    const restoredDb = new AppDatabase(path.join(dir, 'kimi-bot.sqlite'));
+    expect(restoredDb.schemaVersion).toBe(Math.max(...MIGRATIONS.map((m) => m.version)));
+    expect(restoredDb.get("SELECT name FROM projects WHERE id = 'p-legacy-restore'")?.name).toBe('Legacy Restore Proj');
+    restoredDb.close();
+    const safetyDb = new AppDatabase(res.preRestoreBackupPath);
+    expect((safetyDb.all('SELECT marker FROM restore_markers') as Array<{ marker: string }>).map((r) => r.marker)).toContain('modern-live-marker');
+    safetyDb.close();
+  });
+
+  it('streams SHA-256 with bounded memory on a large synthetic database and matches external shasum', async () => {
+    const core = (await import('@kimi-bot/core')) as unknown as Record<string, any>;
+    const dir = tmp();
+    const db = new AppDatabase(path.join(dir, 'big.sqlite'));
+    db.exec('CREATE TABLE IF NOT EXISTS blob_rows (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);');
+    const payload = 'x'.repeat(1024);
+    db.tx(() => {
+      for (let i = 0; i < 50_000; i++) db.run('INSERT INTO blob_rows (payload) VALUES (?)', payload);
+    });
+    const before = process.memoryUsage().arrayBuffers;
+    const b = await createBackupFile(db, dir);
+    const after = process.memoryUsage().arrayBuffers;
+    db.close();
+    expect(b.sizeBytes).toBeGreaterThan(40 * 1024 * 1024);
+    const expected = execFileSync('shasum', ['-a', '256', b.path], { encoding: 'utf8' }).split(/\s+/)[0];
+    expect(b.sha256).toBe(expected);
+    const streamHash = await core.sha256FileStreaming(b.path);
+    expect(streamHash).toBe(expected);
+    const delta = after - before;
+    // Old readFileSync retained a ~50 MB ArrayBuffer; streaming stays well below 32 MB.
+    expect(delta).toBeLessThan(32 * 1024 * 1024);
+  }, 30000);
 });

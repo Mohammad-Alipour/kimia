@@ -126,14 +126,36 @@ function GeneralSection(): React.ReactElement {
             <button
               className="btn btn-sm btn-primary"
               onClick={async () => {
-                const r = await api('appCreateBackup');
-                showToast(te('backupCreatedToast', { path: r.path }));
-                await loadBackups();
+                try {
+                  const r = await api('appCreateBackup');
+                  if (r && (r.outcome === 'cancelled' || r.canceled)) {
+                    showToast('Backup cancelled');
+                    return;
+                  }
+                  showToast(te('backupCreatedToast', { path: r.path }));
+                  await loadBackups();
+                } catch (e) {
+                  showToast((e as Error)?.message || 'Backup failed');
+                }
               }}
               data-testid="create-backup-btn"
             >
               <DatabaseBackup size={13} /> {t('createBackup')}
             </button>
+            <button
+              className="btn btn-sm"
+              title="Save backup directly to the default app backups folder without choosing a folder"
+              onClick={async () => {
+                try {
+                  const r = await api('appCreateBackup', { useDefaultLocation: true });
+                  showToast(te('backupCreatedToast', { path: r.path }));
+                  await loadBackups();
+                } catch (e) {
+                  showToast((e as Error)?.message || 'Backup failed');
+                }
+              }}
+              data-testid="create-default-backup-btn"
+            >Default folder</button>
             <button
               className="btn btn-sm"
               onClick={async () => {
@@ -154,7 +176,7 @@ function GeneralSection(): React.ReactElement {
             {backups.map((b) => (
               <div key={b.path} className="kb-backup-row">
                 <div className="truncate mono small grow" dir="ltr">{b.name} ({Math.round(b.sizeBytes / 1024)} KB)</div>
-                <button className="btn btn-sm" onClick={async () => setRestoreInfo({ path: b.path, report: await api('appDryRunRestore', { backupPath: b.path }) })}>{te('dryRunRestoreBtn')}</button>
+                <button className="btn btn-sm" onClick={async () => { try { setRestoreInfo({ path: b.path, report: await api('appDryRunRestore', { backupPath: b.path }) }); } catch (e) { showToast((e as Error)?.message || 'Dry-run check failed'); } }}>{te('dryRunRestoreBtn')}</button>
               </div>
             ))}
           </div>
@@ -184,10 +206,17 @@ function GeneralSection(): React.ReactElement {
           danger
           onCancel={() => setRestoreConfirm(false)}
           onConfirm={async () => {
-            await api('appRestoreBackup', { backupPath: restoreInfo.path, confirmed: true });
-            setRestoreConfirm(false);
-            setRestoreInfo(null);
-            showToast(te('restoringRestartToast'));
+            try {
+              const res = await api('appRestoreBackup', { backupPath: restoreInfo.path, confirmed: true });
+              if (res?.restored) {
+                setRestoreConfirm(false);
+                setRestoreInfo(null);
+                showToast(te('restoringRestartToast'));
+              }
+            } catch (e) {
+              setRestoreConfirm(false);
+              showToast((e as Error)?.message || 'Restore failed; existing database was left unchanged');
+            }
           }}
         />
       )}
