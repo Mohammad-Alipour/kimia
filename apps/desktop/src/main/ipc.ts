@@ -640,7 +640,8 @@ async function dispatch(
         }
         throw new AppError('NOT_FOUND', 'Provider connection not found');
       }
-      const key = orch.providers.getDecryptedKeyForExecution(stored.secretRef);
+      let expectedSecretRef = stored.secretRef;
+      const expectedBaseUrl = stored.baseUrl;
       let extraEnv: Record<string, string> | undefined;
       if (stored.cliKind === 'gapcode') {
         try {
@@ -650,14 +651,23 @@ async function dispatch(
           extraEnv = undefined;
         }
       }
+      // Re-read after async runtime prep in case connection was edited or deleted meanwhile.
+      const freshStored = orch.providers.getStoredInternal(connId);
+      if (!freshStored) throw new AppError('NOT_FOUND', 'Provider connection not found');
+      expectedSecretRef = freshStored.secretRef;
+      const key = orch.providers.getDecryptedKeyForExecution(freshStored.secretRef);
       return orch.insights.refreshAccountQuota({
-        connectionId: stored.id,
-        providerId: stored.providerId,
+        connectionId: freshStored.id,
+        providerId: freshStored.providerId,
         apiKey: key,
-        baseUrl: stored.baseUrl,
-        binaryPath: stored.binaryPath,
-        cliKind: stored.cliKind ?? null,
+        baseUrl: freshStored.baseUrl,
+        binaryPath: freshStored.binaryPath,
+        cliKind: freshStored.cliKind ?? null,
         extraEnv,
+        isCurrent: () => {
+          const cur = orch.providers.getStoredInternal(connId);
+          return Boolean(cur && cur.secretRef === expectedSecretRef && cur.baseUrl === expectedBaseUrl && cur.providerId === freshStored.providerId);
+        },
         expectedAccountId: typeof p.expectedAccountId === 'string' && p.expectedAccountId ? p.expectedAccountId : null,
       });
     }

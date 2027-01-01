@@ -16,6 +16,20 @@ export async function testMcpConnection(transport: McpTransport, timeoutMs = 120
   const started = Date.now();
   const client = new Client({ name: 'kimi-bot-mcp-inspector', version: '0.1.0' }, { capabilities: {} });
   let timer: NodeJS.Timeout | undefined;
+  let clientTransport: StdioClientTransport | StreamableHTTPClientTransport | undefined;
+  const closeBounded = async (fn: () => Promise<unknown>) => {
+    let closeTimer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        fn(),
+        new Promise<void>((resolve) => { closeTimer = setTimeout(resolve, 2000); }),
+      ]);
+    } catch {
+      // ignore close failure
+    } finally {
+      if (closeTimer) clearTimeout(closeTimer);
+    }
+  };
   try {
     const env: Record<string, string> = {};
     if (transport.type === 'stdio') {
@@ -24,8 +38,7 @@ export async function testMcpConnection(transport: McpTransport, timeoutMs = 120
         if (/token|secret|password|key/i.test(k)) continue;
         env[k] = v;
       }
-      // Explicit user-configured env values are passed via StdioClientTransport env below (merged over safe base).
-      const clientTransport = new StdioClientTransport({
+      clientTransport = new StdioClientTransport({
         command: transport.command,
         args: transport.args,
         env: { ...minimalChildEnv(env), ...transport.env } as Record<string, string>,
@@ -40,7 +53,7 @@ export async function testMcpConnection(transport: McpTransport, timeoutMs = 120
     } else {
       const url = new URL(transport.url);
       if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only HTTP/HTTPS MCP URLs are allowed');
-      const clientTransport = new StreamableHTTPClientTransport(url, { requestInit: { headers: transport.headers } });
+      clientTransport = new StreamableHTTPClientTransport(url, { requestInit: { headers: transport.headers } });
       await Promise.race([
         client.connect(clientTransport),
         new Promise<never>((_, rej) => {
@@ -66,10 +79,7 @@ export async function testMcpConnection(transport: McpTransport, timeoutMs = 120
     return { ok: false, tools: [], error: (err as Error).message.slice(0, 600), durationMs: Date.now() - started };
   } finally {
     if (timer) clearTimeout(timer);
-    try {
-      await client.close();
-    } catch {
-      // ignore close failure
-    }
+    await closeBounded(() => client.close());
+    if (clientTransport) await closeBounded(() => clientTransport!.close());
   }
 }

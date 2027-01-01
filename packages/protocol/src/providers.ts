@@ -187,6 +187,7 @@ export const ProviderConnectionPublicSchema = z.object({
   envKeyName: z.string().max(80).nullable().default(null),
   hasSecret: z.boolean().default(false),
   defaultModel: z.string().max(200).nullable().default(null),
+  defaultModelUnsupported: z.boolean().default(false),
   customModelsText: z.string().max(2000).default(''),
   models: z.array(ProviderModelInfoSchema).default([]),
   capabilities: ProviderCapabilitiesSchema,

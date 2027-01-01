@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { sanitizeUrlForStorage, presentBrowserSubmitOutcome } from '@kimi-bot/core';
 import { AppError, TaskStatus } from '@kimi-bot/protocol';
 import {
   TASK_TRANSITIONS,
@@ -108,5 +109,34 @@ describe('DAG and mentions', () => {
 
   it('parses mentions including unicode/Persian names', () => {
     expect(parseMentions('hi @Sara and @علی please review')).toEqual(['sara', 'علی']);
+  });
+});
+
+describe('Phase 12 — browser URL sanitization and honest submit outcomes', () => {
+  it('redacts sensitive query values and strips URL fragments while keeping page identity', () => {
+    const raw = 'https://example.com/search?q=hello&token=secret-token-123&page=2#access_token=frag-secret';
+    const clean = sanitizeUrlForStorage(raw);
+    expect(clean).toContain('q=hello');
+    expect(clean).toContain('page=2');
+    expect(clean).toContain('token=redacted');
+    expect(clean).not.toContain('secret-token-123');
+    expect(clean).not.toContain('frag-secret');
+    expect(clean).not.toContain('#');
+  });
+
+  it('maps local DOM submit outcomes to truthful non-overclaiming messages', () => {
+    const ok = presentBrowserSubmitOutcome({ code: 'SUBMISSION_REQUESTED', navigated: false });
+    expect(ok.isError).toBe(false);
+    expect(ok.text).toMatch(/submission requested/i);
+    expect(ok.text).not.toMatch(/successfully processed|submitted successfully/i);
+
+    for (const code of ['SUBMIT_PREVENTED', 'SUBMIT_NOT_DISPATCHED', 'BLOCKED_NO_FORM', 'BLOCKED_DESCRIPTOR_CHANGED', 'BLOCKED_TOKEN_INVALID'] as const) {
+      const r = presentBrowserSubmitOutcome({ code });
+      expect(r.isError).toBe(true);
+      expect(r.text.length).toBeGreaterThan(15);
+      expect(r.text).not.toMatch(/form was submitted\.|form submitted with/i);
+    }
+    expect(presentBrowserSubmitOutcome({ code: 'SUBMIT_PREVENTED' }).text).toMatch(/preventDefault|cancelled/i);
+    expect(presentBrowserSubmitOutcome({ code: 'BLOCKED_NO_FORM' }).text).toMatch(/input|not.*submitted|no.*form/i);
   });
 });

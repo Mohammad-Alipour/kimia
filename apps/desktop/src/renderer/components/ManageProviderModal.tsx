@@ -236,6 +236,7 @@ export function ManageProviderModal({
                 <ModelMenu
                   items={modelItems}
                   value={conn.defaultModel || ''}
+                  buttonContent={conn.defaultModelUnsupported && conn.defaultModel ? `${conn.defaultModel} (unsupported)` : undefined}
                   onSelect={(v) => void runTask('default-model', async () => {
                     const c = await api('providersUpdateConnection', { connectionId: conn.id, patch: { defaultModel: v || null } }) as ProviderConnectionPublic;
                     await applyConn(c);
@@ -250,6 +251,11 @@ export function ManageProviderModal({
               )}
             </div>
           </div>
+          {conn.defaultModelUnsupported && conn.defaultModel && (
+            <div className="small" style={{ color: 'var(--danger)', padding: '6px 0 4px' }} data-testid="manage-unsupported-model-warning">
+              Selected model <code dir="ltr">{conn.defaultModel}</code> is no longer in the provider model list. Choose a model below or add it as a custom model ID — Kimia does not switch models automatically.
+            </div>
+          )}
         </div>
       </div>
 

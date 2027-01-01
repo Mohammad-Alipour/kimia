@@ -213,6 +213,7 @@ const BENCHMARK_API_STYLES: readonly BenchmarkApiStyle[] = ['openai', 'anthropic
 
 export class InsightsService {
   private readonly activeBenchmarkAborts = new Map<string, AbortController>();
+  private readonly quotaSyncGenerations = new Map<string, number>();
 
   constructor(private readonly db: DatabaseSync, private readonly options?: InsightsServiceOptions) {}
 
@@ -776,7 +777,10 @@ export class InsightsService {
     extraEnv?: Record<string, string>;
     expectedAccountId?: string | null;
     fetchFn?: typeof fetch;
+    isCurrent?: () => boolean;
   }): Promise<LiveQuotaSyncResult> {
+    const gen = (this.quotaSyncGenerations.get(opts.connectionId) ?? 0) + 1;
+    this.quotaSyncGenerations.set(opts.connectionId, gen);
     let expectedAccountId = opts.expectedAccountId ?? null;
     if (!expectedAccountId) {
       const prevRow = this.db.prepare(
@@ -789,7 +793,16 @@ export class InsightsService {
         } catch { /* ignore */ }
       }
     }
-    const res = await fetchOfficialAccountQuota({ ...opts, expectedAccountId });
+    const { isCurrent, ...fetchOpts } = opts;
+    const res = await fetchOfficialAccountQuota({ ...fetchOpts, expectedAccountId });
+    let stillCurrent = this.quotaSyncGenerations.get(opts.connectionId) === gen;
+    if (stillCurrent && isCurrent) {
+      try { stillCurrent = isCurrent(); } catch { stillCurrent = false; }
+    }
+    if (!stillCurrent) {
+      // Superseded by a newer sync or connection deleted/credentials rotated: never overwrite current snapshot.
+      return { ...res, stale: true };
+    }
     const now = new Date().toISOString();
     if (res.error) {
       // Preserve last valid snapshot on transient failure; record last_error so UI shows Stale.
