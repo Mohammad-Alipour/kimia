@@ -21,6 +21,7 @@ export interface LiveQuotaSyncResult {
   note: string;
   error: string | null;
   httpStatus?: number;
+  stale?: boolean;
 }
 
 function windowMetaFromDuration(mins: number | null | undefined, idx: number): { kind: QuotaWindow['kind']; label: string } {
