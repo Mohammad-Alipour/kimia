@@ -583,7 +583,25 @@ async function dispatch(
     case 'insightsRefreshAccountQuota': {
       const connId = String(p.connectionId);
       const stored = orch.providers.getStoredInternal(connId);
-      if (!stored) throw new AppError('NOT_FOUND', 'Provider connection not found');
+      if (!stored) {
+        const pub = orch.providers.listConnections().find((c) => c.id === connId);
+        if (pub && pub.isBuiltin) {
+          return {
+            supported: false,
+            providerId: pub.providerId,
+            balanceNusd: null,
+            remainingCredits: null,
+            currency: 'USD',
+            subscriptionPlan: null,
+            windows: [],
+            dashboardUrl: pub.providerId === 'moonshot' ? 'https://platform.kimi.ai' : null,
+            syncMethod: 'unavailable',
+            note: 'Kimi Code CLI runs /usage only in its fullscreen TUI; no non-interactive quota API.',
+            error: null,
+          };
+        }
+        throw new AppError('NOT_FOUND', 'Provider connection not found');
+      }
       const key = orch.providers.getDecryptedKeyForExecution(stored.secretRef);
       let extraEnv: Record<string, string> | undefined;
       if (stored.cliKind === 'gapcode') {

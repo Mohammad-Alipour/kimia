@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning (`MAJOR.MINOR.PATCH`).
 Historical entries refer to the previous product name **Kimi Bot**; starting in `0.2.0` the display brand is **Kimia**.
 
+## [0.6.1] - 2027-01-01 (Patch — fix/v0.6-audit)
+
+- **Accurate account sync eligibility (`canSync`):** determines real sync support from provider, connection method, binary presence, and official balance endpoints instead of `quotaSupport !== 'unavailable'`. Keeps `Moonshot API` and `DeepSeek` (balance-only APIs) enabled for auto-sync while excluding unsupported CLIs (`Kimi Code` built-in, `OpenCode` ACP, `Claude Code`, `Cursor`). `Refresh All` reports `Synced`, `failed`, and `unsupported` counts separately and never counts unsupported accounts as synced.
+- **Built-in Kimi & unsupported provider sync fixes:** `insightsRefreshAccountQuota` returns `{ supported: false, error: null }` for built-in Kimi Code instead of throwing `Provider connection not found`. `fetchOfficialAccountQuota` checks whether the provider exposes an official balance API before returning `Authentication required`, fixing the false error on OpenCode and other non-balance providers.
+- **Fail-closed Codex `app-server` timeout handling:** only skips optional `account/usage/read` (`id:4`) on timeout when **both** `account/read` (`id:2`) and `account/rateLimits/read` (`id:3`) already responded. Never fabricates `account/read`, preserving fail-closed `expectedAccountId` verification. Always includes `/opt/homebrew/bin:/usr/local/bin` in child `PATH` for Finder-launched macOS apps.
+- **Capability Matrix & minor UI polish:** marks `openai-codex-oauth` and `gapcode-cli` `accountQuota`/`resetWindow` as `provider_reported` (matching live-verified `app-server` support), keeps account card `Sync` headers on a single line (`flexShrink: 0`, `whiteSpace: 'nowrap'`), and prevents `Max Req:` from wrapping in Benchmarks.
+
 ## [0.6.0] - 2027-01-01 (Release Candidate — PR #20, feat/v0.6-ai-insights)
 
 - **Settings → Usage (moved out of main sidebar & Compact Rail):** placed immediately after `Providers` (10 Settings sections total; legacy `insights` maps to `usage`). Organized into 4 compact tabs: `Accounts` (default), `Activity`, `Benchmarks`, and `Compare Models`, using Kimia's pure `#000000` dark / light design system, `AppSelect` (zero native `<select>`), `ProviderIcon` brand logos, English-only UI chrome, and full RTL content support.
