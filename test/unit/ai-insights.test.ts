@@ -1109,4 +1109,15 @@ rl.on('line', (line) => {
     expect(byId['codex-ok']!.canSync).toBe(true);
     expect(byId['codex-nobin']!.canSync).toBe(false);
   });
+
+  it('clears syncStatus when res.supported === false so Sync button never stays stuck loading', async () => {
+    const fs = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const src = fs.readFileSync(
+      fileURLToPath(new URL('../../apps/desktop/src/renderer/views/InsightsView.tsx', import.meta.url)),
+      'utf8',
+    );
+    const matches = src.match(/else if \(res\.supported === false\) \{[\s\S]*?delete next\[/g) ?? [];
+    expect(matches.length).toBeGreaterThanOrEqual(2);
+  });
 });

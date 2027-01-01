@@ -535,6 +535,13 @@ export function InsightsView(): React.ReactElement {
       if (res.error) {
         setSyncStatus((s) => ({ ...s, [connectionId]: 'error' }));
         setToast(`Quota sync error: ${res.error}`);
+      } else if (res.supported === false) {
+        setSyncStatus((s) => {
+          const next = { ...s };
+          delete next[connectionId];
+          return next;
+        });
+        setToast(res.note);
       } else {
         setSyncStatus((s) => ({ ...s, [connectionId]: 'ok' }));
         setToast(res.note);
@@ -570,6 +577,11 @@ export function InsightsView(): React.ReactElement {
             setSyncStatus((s) => ({ ...s, [acc.connectionId]: 'error' }));
           } else if (res.supported === false) {
             unsupported++;
+            setSyncStatus((s) => {
+              const next = { ...s };
+              delete next[acc.connectionId];
+              return next;
+            });
           } else {
             ok++;
             setSyncStatus((s) => ({ ...s, [acc.connectionId]: 'ok' }));
