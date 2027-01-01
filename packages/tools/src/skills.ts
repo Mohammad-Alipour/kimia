@@ -239,44 +239,86 @@ export class SkillsManager {
   importFromSource(sourcePath: string): SkillInfo {
     const canonical = canonicalExisting(sourcePath);
     const st = fs.statSync(canonical);
-    let targetName: string;
     const dirName = safeSlug(path.basename(canonical, path.extname(canonical)));
+    const maxBytes = 5 * 1024 * 1024;
+    const maxFiles = 200;
+
+    let targetName: string;
+    let singleBody: string | null = null;
+    let singleName = '';
+    let singleDesc = '';
+    let dirFiles: Array<{ relPath: string; fullPath: string; size: number; sha256: string }> | null = null;
 
     if (st.isFile()) {
       if (!canonical.endsWith('.md')) throw new AppError('INVALID_SKILL', 'Only .md skill files or skill folders with SKILL.md can be imported');
       targetName = dirName;
-      const targetDir = path.join(this.stagingRoot, targetName);
-      if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
-      fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
-      const raw = fs.readFileSync(canonical, 'utf8');
+      if (st.size > maxBytes) throw new AppError('SKILL_TOO_LARGE', 'Skill exceeds 5 MB single-file import limit');
+      const buf = fs.readFileSync(canonical);
+      if (buf.byteLength > maxBytes) throw new AppError('SKILL_TOO_LARGE', 'Skill exceeds 5 MB single-file import limit');
+      if (buf.includes(0)) throw new AppError('INVALID_SKILL', 'Skill markdown file must be valid UTF-8 text without NUL bytes');
+      const raw = buf.toString('utf8');
+      if (!raw.trim()) throw new AppError('INVALID_SKILL', 'Skill markdown file is empty');
+      const lines = raw.split(/\r?\n/);
+      if (lines[0].trim() === '---' && !lines.some((l, idx) => idx > 0 && l.trim() === '---')) {
+        throw new AppError('INVALID_SKILL', 'Skill frontmatter is missing its closing --- delimiter');
+      }
       const { frontmatter, body } = parseFrontmatter(raw);
-      const name = typeof frontmatter.name === 'string' ? frontmatter.name : dirName;
-      const desc = typeof frontmatter.description === 'string' ? frontmatter.description : body.trim().split('\n')[0]?.slice(0, 200) || 'Imported skill';
-      fs.writeFileSync(path.join(targetDir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${desc.replace(/\n/g, ' ')}\n---\n\n${body.trim()}\n`);
+      const rawName = typeof frontmatter.name === 'string' && frontmatter.name.trim() ? frontmatter.name.trim() : dirName;
+      singleName = rawName.replace(/[^a-zA-Z0-9_-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || targetName;
+      singleDesc = (typeof frontmatter.description === 'string' ? frontmatter.description : body.trim().split('\n')[0]?.slice(0, 200) || 'Imported skill').replace(/[\r\n]+/g, ' ').slice(0, 300);
+      singleBody = body.trim();
     } else if (st.isDirectory()) {
       const skillMd = path.join(canonical, 'SKILL.md');
-      if (!fs.existsSync(skillMd)) throw new AppError('INVALID_SKILL', 'Skill directory must contain SKILL.md');
-      const { frontmatter } = parseFrontmatter(fs.readFileSync(skillMd, 'utf8'));
+      if (!fs.existsSync(skillMd) || !fs.statSync(skillMd).isFile()) throw new AppError('INVALID_SKILL', 'Skill directory must contain a non-symlink SKILL.md');
+      const skillStat = fs.statSync(skillMd);
+      if (skillStat.size > maxBytes) throw new AppError('SKILL_TOO_LARGE', 'Skill SKILL.md exceeds 5 MB import limit');
+      const mdBuf = fs.readFileSync(skillMd);
+      if (mdBuf.includes(0)) throw new AppError('INVALID_SKILL', 'Skill SKILL.md must be valid text without NUL bytes');
+      const { frontmatter } = parseFrontmatter(mdBuf.toString('utf8'));
       targetName = safeSlug(typeof frontmatter.name === 'string' ? frontmatter.name : dirName);
-      const targetDir = path.join(this.stagingRoot, targetName);
-      if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
       const files = listSkillFiles(canonical);
       const totalBytes = files.reduce((a, f) => a + f.size, 0);
-      if (files.length > 200 || totalBytes > 5 * 1024 * 1024) throw new AppError('SKILL_TOO_LARGE', 'Skill exceeds 200 files or 5 MB import limit');
-      fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
-      for (const f of files) {
-        const dest = path.join(targetDir, f.relPath);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.copyFileSync(f.fullPath, dest);
-        fs.chmodSync(dest, 0o600);
-      }
+      if (files.length > maxFiles || totalBytes > maxBytes) throw new AppError('SKILL_TOO_LARGE', 'Skill exceeds 200 files or 5 MB import limit');
+      if (!files.some((f) => f.relPath === 'SKILL.md')) throw new AppError('INVALID_SKILL', 'Skill directory must contain SKILL.md');
+      dirFiles = files;
     } else {
       throw new AppError('INVALID_SKILL', 'Unsupported skill source');
     }
 
-    const metaPath = path.join(this.stagingRoot, targetName);
-    writeStagedMeta(metaPath, { reviewState: 'staged', id: targetName });
-    return this.inspectFolder(metaPath, 'staged', 'staged', targetName, true, [])!;
+    const targetDir = path.join(this.stagingRoot, targetName);
+    const libraryDir = path.join(this.libraryRoot, targetName);
+    if (fs.existsSync(targetDir) || fs.existsSync(libraryDir)) {
+      throw new AppError('SKILL_COLLISION', `A staged or library skill with slug '${targetName}' already exists. Delete it explicitly before importing a replacement.`);
+    }
+
+    const tmpDir = fs.mkdtempSync(path.join(this.stagingRoot, '.kb-import-'));
+    let published = false;
+    try {
+      if (singleBody !== null) {
+        fs.writeFileSync(path.join(tmpDir, 'SKILL.md'), `---\nname: ${singleName}\ndescription: ${singleDesc}\n---\n\n${singleBody}\n`, { mode: 0o600 });
+      } else if (dirFiles) {
+        for (const f of dirFiles) {
+          const dest = path.join(tmpDir, f.relPath);
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.copyFileSync(f.fullPath, dest);
+          fs.chmodSync(dest, 0o600);
+        }
+      }
+      writeStagedMeta(tmpDir, { reviewState: 'staged', id: targetName });
+      const inspected = this.inspectFolder(tmpDir, 'staged', 'staged', targetName, true, []);
+      if (!inspected || inspected.files.length < 1 || inspected.files.length > maxFiles || inspected.files.reduce((a, f) => a + f.size, 0) > maxBytes) {
+        throw new AppError('INVALID_SKILL', 'Imported skill failed pre-publish staging inspection');
+      }
+      if (fs.existsSync(targetDir)) throw new AppError('SKILL_COLLISION', `A staged skill with slug '${targetName}' already exists.`);
+      fs.renameSync(tmpDir, targetDir);
+      published = true;
+    } finally {
+      if (!published) {
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best-effort temp cleanup */ }
+      }
+    }
+
+    return this.inspectFolder(targetDir, 'staged', 'staged', targetName, true, [])!;
   }
 
   approveStaged(skillId: string): SkillInfo {
