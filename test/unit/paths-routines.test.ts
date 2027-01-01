@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError, ProjectPolicySchema } from '@kimi-bot/protocol';
 import { AppDatabase, RepositoryStore } from '@kimi-bot/storage';
 import { assertWithinScope, canonicalTarget, resolveRelativeInRoot, inspectGitRepo, createGitWorktree, getRepoDiff, runGit, SkillsManager, parseFrontmatter } from '@kimi-bot/tools';
@@ -248,5 +248,115 @@ describe('Skills frontmatter & staging safety', () => {
     expect(() => {
       fs.rmSync(fakeDest);
     }).not.toThrow();
+  });
+});
+
+describe('Skill staging collision, atomic publish and single-file size limits (Phase 05)', () => {
+  function writeSkillFolder(root: string, folder: string, name: string, body: string): string {
+    const dir = path.join(root, folder);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: Test skill ${name}\n---\n\n${body}\n`);
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'extra notes\n');
+    return dir;
+  }
+
+  function expectCode(fn: () => unknown, code: string): void {
+    let caught: { code?: string } | null = null;
+    try { fn(); } catch (e) { caught = e as { code?: string }; }
+    expect(caught, `expected throw ${code}`).not.toBeNull();
+    expect(caught!.code).toBe(code);
+  }
+
+  it('rejects same-slug import collisions without disturbing staged, approved, enabled or library originals', () => {
+    const sm = new SkillsManager(tmp());
+    const proj = tmp();
+    fs.mkdirSync(path.join(proj, '.git'));
+    const stagingDir = path.join(path.dirname(sm.libraryDir), 'skills-staging');
+
+    const srcA = writeSkillFolder(tmp(), 'source-a', 'collision-skill', 'Original body content');
+    const first = sm.importFromSource(srcA);
+    expect(first.reviewState).toBe('staged');
+    const approved = sm.approveStaged(first.id);
+    expect(approved.reviewState).toBe('approved');
+    const link = sm.setEnabled(approved, 'project', { projectRoot: proj, enabled: true });
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.realpathSync(link)).toBe(fs.realpathSync(approved.sourcePath));
+
+    const srcB = writeSkillFolder(tmp(), 'source-b', 'collision-skill', 'Replacement body must not overwrite');
+    expectCode(() => sm.importFromSource(srcB), 'SKILL_COLLISION');
+
+    const origSkillMd = fs.readFileSync(path.join(approved.sourcePath, 'SKILL.md'), 'utf8');
+    expect(origSkillMd).toContain('Original body content');
+    expect(origSkillMd).not.toContain('Replacement body must not overwrite');
+    const afterCollision = sm.findSkillById(first.id, proj);
+    expect(afterCollision.reviewState).toBe('approved');
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.realpathSync(link)).toBe(fs.realpathSync(approved.sourcePath));
+    expect(fs.readFileSync(path.join(fs.realpathSync(link), 'SKILL.md'), 'utf8')).toContain('Original body content');
+
+    // Malformed replacement (unclosed frontmatter) for the same slug also leaves the original intact.
+    const malformedPath = path.join(tmp(), 'collision-skill.md');
+    fs.writeFileSync(malformedPath, Buffer.concat([Buffer.from('---\nname: collision-skill\n---\n\n'), Buffer.from([0, 1, 2, 255])]));
+    expectCode(() => sm.importFromSource(malformedPath), 'INVALID_SKILL');
+    expect(fs.readFileSync(path.join(approved.sourcePath, 'SKILL.md'), 'utf8')).toContain('Original body content');
+
+    // Oversized single-file replacement (same derived slug) must be rejected before touching staging.
+    const oversizedSameSlug = path.join(tmp(), 'collision-skill.md');
+    fs.writeFileSync(oversizedSameSlug, '---\nname: collision-skill\n---\n\n' + 'a'.repeat(5 * 1024 * 1024 + 128));
+    expectCode(() => sm.importFromSource(oversizedSameSlug), 'SKILL_TOO_LARGE');
+    expect(fs.readFileSync(path.join(approved.sourcePath, 'SKILL.md'), 'utf8')).toContain('Original body content');
+
+    // Oversized brand-new single file must be rejected with no partial staging directory.
+    const uniqueBig = path.join(tmp(), 'brand-new-big-skill.md');
+    fs.writeFileSync(uniqueBig, '# Big\n' + 'x'.repeat(5 * 1024 * 1024 + 256));
+    expectCode(() => sm.importFromSource(uniqueBig), 'SKILL_TOO_LARGE');
+
+    // Disabled state is distinct from approved state; disabling only removes the owned symlink.
+    sm.setEnabled(approved, 'project', { projectRoot: proj, enabled: false });
+    expect(fs.existsSync(link)).toBe(false);
+    expect(sm.findSkillById(first.id, proj).reviewState).toBe('approved');
+    expect(fs.existsSync(path.join(approved.sourcePath, 'SKILL.md'))).toBe(true);
+
+    // Existing library custom skill is also protected from import collision.
+    sm.writeCustomSkill('Library Custom Skill', 'Lib desc', 'Library body', false);
+    const srcLibCollision = writeSkillFolder(tmp(), 'lib-imp', 'library-custom-skill', 'Should not shadow library');
+    expectCode(() => sm.importFromSource(srcLibCollision), 'SKILL_COLLISION');
+
+    // Staging root must contain no leftover hidden .kb-import temp directories.
+    expect(fs.readdirSync(stagingDir).filter((n) => n.startsWith('.kb-'))).toEqual([]);
+  });
+
+  it('cleans private temporary staging siblings when copy or publish fails midway', () => {
+    const sm = new SkillsManager(tmp());
+    const stagingDir = path.join(path.dirname(sm.libraryDir), 'skills-staging');
+    const src = writeSkillFolder(tmp(), 'copy-fail-src', 'atomic-copy-skill', 'Atomic publish body');
+
+    const spy = vi.spyOn(fs, 'copyFileSync').mockImplementationOnce(() => { throw new Error('simulated disk full mid-copy'); });
+    try {
+      expect(() => sm.importFromSource(src)).toThrow(/disk full mid-copy/);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fs.existsSync(path.join(stagingDir, 'atomic-copy-skill'))).toBe(false);
+    expect(fs.readdirSync(stagingDir).filter((n) => n.startsWith('.'))).toEqual([]);
+
+    const src2 = writeSkillFolder(tmp(), 'copy-fail-src-2', 'atomic-rename-skill', 'Atomic rename body');
+    const spy2 = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('simulated rename interruption'); });
+    try {
+      expect(() => sm.importFromSource(src2)).toThrow(/simulated rename interruption/);
+    } finally {
+      spy2.mockRestore();
+    }
+    expect(fs.existsSync(path.join(stagingDir, 'atomic-rename-skill'))).toBe(false);
+    expect(fs.readdirSync(stagingDir).filter((n) => n.startsWith('.'))).toEqual([]);
+  });
+
+  it('imports a valid new single .md file atomically and applies 5 MB limit', () => {
+    const sm = new SkillsManager(tmp());
+    const md = path.join(tmp(), 'single-good.md');
+    fs.writeFileSync(md, '---\nname: single-good\ndescription: Single file\n---\n\nSingle file body.');
+    const info = sm.importFromSource(md);
+    expect(info.reviewState).toBe('staged');
+    expect(info.files.map((f) => f.path)).toContain('SKILL.md');
   });
 });
