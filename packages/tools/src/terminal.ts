@@ -84,7 +84,7 @@ export class TerminalManager {
   create(opts: TerminalOptions): ManagedTerminal {
     const cwd = canonicalExisting(assertWithinScope(opts.cwd, opts.allowedRoots));
     const id = randomUUID();
-    const maxBytes = opts.maxOutputBytes ?? 512 * 1024;
+    const maxBytes = Math.max(1024, opts.maxOutputBytes ?? 512 * 1024);
 
     let proc: ChildProcessWithoutNullStreams;
     let detached = false;
@@ -161,7 +161,14 @@ export class TerminalManager {
       if (!buf.byteLength) return;
       internal.chunks.push(buf);
       internal.bytes += buf.byteLength;
-      while (internal.bytes > internal.maxBytes && internal.chunks.length > 1) {
+      while (internal.bytes > internal.maxBytes && internal.chunks.length > 0) {
+        if (internal.chunks.length === 1) {
+          const only = internal.chunks[0]!;
+          internal.chunks[0] = only.subarray(only.byteLength - internal.maxBytes);
+          internal.bytes = internal.chunks[0].byteLength;
+          internal.info.truncated = true;
+          break;
+        }
         const removed = internal.chunks.shift()!;
         internal.bytes -= removed.byteLength;
         internal.info.truncated = true;
@@ -247,7 +254,7 @@ export class TerminalManager {
     };
   }
 
-  async waitForExit(id: string, timeoutMs = 30000): Promise<{ exitCode?: number | null; signal?: string | null }> {
+  async waitForExit(id: string, timeoutMs = 30000): Promise<{ exitCode?: number | null; signal?: string | null; timedOut: boolean }> {
     const t = this.terms.get(id);
     if (!t) throw new AppError('TERMINAL_NOT_FOUND', 'Terminal not found');
     if (!t.info.exited) {
@@ -267,7 +274,10 @@ export class TerminalManager {
         if (t.info.exited) finish();
       });
     }
-    return { exitCode: t.info.exitCode, signal: t.info.signal };
+    // Sealed exit fields are reported only for an exited terminal; timeout reports timedOut separately.
+    return t.info.exited
+      ? { exitCode: t.info.exitCode, signal: t.info.signal, timedOut: false }
+      : { exitCode: null, signal: null, timedOut: true };
   }
 
   kill(id: string): void {
