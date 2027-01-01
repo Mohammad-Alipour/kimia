@@ -196,3 +196,229 @@ describe('ACP transport with fake subprocess', () => {
     }
   });
 });
+
+describe('ACP turn timeout disposition and late-event isolation', () => {
+  it('isolates late text/permission/completion from timed-out turn A and blocks auto-dispatch of queued B until explicit recovery', async () => {
+    const dir = tmp();
+    const events: Array<{ key: string; e: ProviderEvent; meta?: { replay?: boolean } }> = [];
+    const permissions: string[] = [];
+    const runtime: KimiRuntime = new KimiRuntime({
+      onEvent: (key, e, meta) => events.push({ key, e, meta }),
+      onPermissionRequest: (info) => {
+        permissions.push(info.externalKey);
+        runtime.respondPermission(info.externalKey, 'allow-once-fix');
+      },
+    });
+    try {
+      const initial = await runtime.openSession({
+        sessionKey: 'iso-s',
+        binaryPath: fakeCli,
+        cwd: dir,
+        promptTimeoutMs: 200,
+        cancelGraceMs: 2000,
+      });
+      const a = runtime.submitPrompt('iso-s', { text: 'TIMEOUT_LATE_SETTLE job A', turnId: 'turn-A' });
+      const b = runtime.submitPrompt('iso-s', { text: 'PROMPT_B_FOR_JOB_B', turnId: 'turn-B' });
+      expect(a.queued).toBe(false);
+      expect(b.queued).toBe(true);
+
+      await waitFor(() => fs.existsSync(path.join(dir, '.fake-late-done')), 8000);
+      await new Promise((r) => setTimeout(r, 150));
+
+      const evs = events.filter((x) => x.key === 'iso-s');
+      const termA = evs.filter((x): x is { key: string; e: Extract<ProviderEvent, { type: 'turn_finished' }>; meta?: { replay?: boolean } } => x.e.type === 'turn_finished' && x.e.turnId === 'turn-A');
+      expect(termA).toHaveLength(1);
+      expect(termA[0].e.stopReason).toBe('interrupted');
+      expect(termA[0].e.error?.dataCode).toBe('TURN_TIMEOUT');
+
+      expect(fs.existsSync(path.join(dir, '.fake-cancel-received'))).toBe(true);
+      expect(fs.existsSync(path.join(dir, '.fake-late-perm.json'))).toBe(true);
+      const latePerm = JSON.parse(fs.readFileSync(path.join(dir, '.fake-late-perm.json'), 'utf8')) as { chosen: string };
+      expect(latePerm.chosen).toBe('cancelled');
+      expect(fs.existsSync(path.join(dir, 'late-a.txt'))).toBe(false);
+      expect(permissions).toHaveLength(0);
+
+      const texts = evs.filter((x) => x.e.type === 'text_delta').map((x) => (x.e as Extract<ProviderEvent, { type: 'text_delta' }>).text);
+      expect(texts.join('')).not.toContain('LATE_TEXT_FROM_A_TIMEOUT');
+      expect(texts.join('')).not.toContain('POST_COMPLETION_LATE_A');
+      expect(evs.some((x) => (x.e.type === 'text_delta' || x.e.type === 'thought_delta') && x.e.turnId === 'turn-B')).toBe(false);
+      expect(evs.some((x) => x.e.type === 'turn_finished' && x.e.turnId === 'turn-B')).toBe(false);
+
+      const promptsLog = fs.readFileSync(path.join(dir, '.fake-prompts.jsonl'), 'utf8');
+      expect(promptsLog).toContain('TIMEOUT_LATE_SETTLE');
+      expect(promptsLog).not.toContain('PROMPT_B_FOR_JOB_B');
+
+      expect(runtime.getSessionInfo('iso-s')?.recoveryRequired).toBe(true);
+      let submitErr: { code?: string } | null = null;
+      try {
+        runtime.submitPrompt('iso-s', { text: 'try while quarantined', turnId: 'turn-after' });
+      } catch (err) {
+        submitErr = err as { code?: string };
+      }
+      expect(submitErr?.code).toBe('SESSION_RECOVERY_REQUIRED');
+
+      const reopened = await runtime.openSession({ sessionKey: 'iso-s', binaryPath: fakeCli, cwd: dir, externalSessionId: initial.externalSessionId });
+      expect(reopened.recoveryRequired).toBe(false);
+      expect(reopened.alive).toBe(true);
+      expect(reopened.externalSessionId).toBe(initial.externalSessionId);
+      runtime.submitPrompt('iso-s', { text: 'Explicit turn after recovery', turnId: 'turn-recovered' });
+      await waitFor(() => events.some((x) => x.key === 'iso-s' && x.e.type === 'turn_finished' && x.e.turnId === 'turn-recovered'));
+      const recTexts = events
+        .filter((x) => x.key === 'iso-s' && x.e.type === 'text_delta' && x.e.turnId === 'turn-recovered')
+        .map((x) => (x.e as Extract<ProviderEvent, { type: 'text_delta' }>).text)
+        .join('');
+      expect(recTexts).toContain('Fixture reply:');
+      expect(recTexts).not.toContain('LATE_');
+      expect(reopened.externalSessionId).toBeTruthy();
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('retires process when cancel cannot prove settlement within grace and never runs queued B', async () => {
+    const dir = tmp();
+    const events: ProviderEvent[] = [];
+    const runtime = new KimiRuntime({
+      onEvent: (_k, e) => events.push(e),
+      onPermissionRequest: (info) => runtime.respondPermission(info.externalKey, null),
+    });
+    let pid: number | undefined;
+    try {
+      const info = await runtime.openSession({
+        sessionKey: 'retire-s',
+        binaryPath: fakeCli,
+        cwd: dir,
+        promptTimeoutMs: 200,
+        cancelGraceMs: 250,
+      });
+      pid = info.pid;
+      runtime.submitPrompt('retire-s', { text: 'TIMEOUT_IGNORE_CANCEL never settles', turnId: 'turn-hang' });
+      runtime.submitPrompt('retire-s', { text: 'B_AFTER_IGNORED_CANCEL', turnId: 'turn-b-never' });
+
+      await waitFor(() => events.some((e) => e.type === 'turn_finished' && e.turnId === 'turn-hang'), 5000);
+      await waitFor(() => runtime.getSessionInfo('retire-s') === null, 8000);
+      if (pid !== undefined) {
+        await waitFor(() => {
+          try { process.kill(pid!, 0); return false; } catch { return true; }
+        }, 5000);
+      }
+      await new Promise((r) => setTimeout(r, 200));
+      expect(fs.existsSync(path.join(dir, '.fake-cancel-received'))).toBe(true);
+      const term = events.filter((e) => e.type === 'turn_finished');
+      expect(term.filter((e) => e.turnId === 'turn-hang')).toHaveLength(1);
+      expect(term.some((e) => e.turnId === 'turn-b-never')).toBe(false);
+      expect(fs.existsSync(path.join(dir, '.fake-prompts.jsonl'))).toBe(true);
+      expect(fs.readFileSync(path.join(dir, '.fake-prompts.jsonl'), 'utf8')).not.toContain('B_AFTER_IGNORED_CANCEL');
+      expect(() => runtime.submitPrompt('retire-s', { text: 'still blocked' })).toThrow();
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('preserves user cancel queue semantics, settles crash once, recovers after failed open and separates replay from background', async () => {
+    const dir = tmp();
+    const events: Array<{ e: ProviderEvent; meta?: { replay?: boolean } }> = [];
+    const runtime = new KimiRuntime({
+      onEvent: (_k, e, meta) => events.push({ e, meta }),
+      onPermissionRequest: (info) => runtime.respondPermission(info.externalKey, null),
+    });
+    try {
+      await expect(runtime.openSession({ sessionKey: 'reopen-s', binaryPath: fakeCli, cwd: dir, extraEnv: { FAKE_EXIT_ON_OPEN: '1' } })).rejects.toThrow();
+      expect(runtime.getSessionInfo('reopen-s')).toBeNull();
+      const info = await runtime.openSession({ sessionKey: 'reopen-s', binaryPath: fakeCli, cwd: dir });
+      expect(info.alive).toBe(true);
+
+      // User cancel keeps queue unless clearQueue requested.
+      runtime.submitPrompt('reopen-s', { text: 'SLOW_TURN', turnId: 'user-cancel-1' });
+      await waitFor(() => events.some((x) => x.e.type === 'text_delta' && x.e.text.includes('tick')));
+      runtime.submitPrompt('reopen-s', { text: 'QUEUED_AFTER_USER_CANCEL', turnId: 'queued-after-user-cancel' });
+      await runtime.cancelTurn('reopen-s');
+      await waitFor(() => events.some((x) => x.e.type === 'turn_finished' && x.e.turnId === 'user-cancel-1' && x.e.stopReason === 'cancelled'));
+      await waitFor(() => events.some((x) => x.e.type === 'turn_finished' && x.e.turnId === 'queued-after-user-cancel'));
+
+      // clearQueue: true drops queued turn without running it.
+      runtime.submitPrompt('reopen-s', { text: 'SLOW_TURN second', turnId: 'user-cancel-2' });
+      await waitFor(() => events.filter((x) => x.e.type === 'text_delta' && x.e.text.includes('tick')).length > 1);
+      runtime.submitPrompt('reopen-s', { text: 'QUEUED_DROPPED_BY_CLEAR', turnId: 'queued-dropped' });
+      await runtime.cancelTurn('reopen-s', { clearQueue: true });
+      await waitFor(() => events.some((x) => x.e.type === 'turn_finished' && x.e.turnId === 'user-cancel-2'));
+      await new Promise((r) => setTimeout(r, 250));
+      expect(events.some((x) => x.e.type === 'turn_finished' && x.e.turnId === 'queued-dropped')).toBe(false);
+
+      // Replay load marks meta.replay and does not emit live turn events.
+      runtime.submitPrompt('reopen-s', { text: 'history item for replay', turnId: 'hist-turn' });
+      await waitFor(() => events.some((x) => x.e.type === 'turn_finished' && x.e.turnId === 'hist-turn'));
+      const externalId = runtime.getSessionInfo('reopen-s')!.externalSessionId;
+      await runtime.closeSession('reopen-s');
+      events.length = 0;
+      await runtime.openSession({ sessionKey: 'reopen-s', binaryPath: fakeCli, cwd: dir, externalSessionId: externalId, loadWithReplay: true });
+      expect(events.some((x) => x.meta?.replay && x.e.type === 'text_delta')).toBe(true);
+      expect(events.some((x) => x.e.type === 'turn_finished')).toBe(false);
+
+      // Background update after live turn completion stays background, not replay and not bound to finished turn.
+      events.length = 0;
+      runtime.submitPrompt('reopen-s', { text: 'EMIT_BACKGROUND_AFTER_REPLY', turnId: 'live-before-bg' });
+      await waitFor(() => events.some((x) => x.e.type === 'turn_finished' && x.e.turnId === 'live-before-bg'));
+      await waitFor(() => events.some((x) => x.e.type === 'text_delta' && x.e.text === 'BACKGROUND_IDLE_UPDATE'));
+      const bg = events.find((x) => x.e.type === 'text_delta' && x.e.text === 'BACKGROUND_IDLE_UPDATE')!;
+      expect(bg.meta?.replay).toBe(false);
+      expect(bg.e.type === 'text_delta' && bg.e.background).toBe(true);
+      expect(bg.e.type === 'text_delta' && bg.e.turnId).toBe('background');
+
+      // Crash settles active turn with exactly one terminal outcome.
+      events.length = 0;
+      runtime.submitPrompt('reopen-s', { text: 'CRASH_NOW', turnId: 'crash-turn-once' });
+      await waitFor(() => events.some((x) => x.e.type === 'process_exit'));
+      await new Promise((r) => setTimeout(r, 300));
+      const crashTerm = events.filter((x) => x.e.type === 'turn_finished' && x.e.turnId === 'crash-turn-once');
+      expect(crashTerm).toHaveLength(1);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('blocks queued steering after timeout and tolerates rejected session/cancel while cleaning permissions', async () => {
+    const dir = tmp();
+    const events: ProviderEvent[] = [];
+    const permKeys: string[] = [];
+    const runtime = new KimiRuntime({
+      onEvent: (_k, e) => events.push(e),
+      onPermissionRequest: (info) => {
+        permKeys.push(info.externalKey);
+        // Leave permission pending so timeout/cancel cleanup must resolve it.
+      },
+    });
+    try {
+      await runtime.openSession({ sessionKey: 'steer-q', binaryPath: fakeCli, cwd: dir, promptTimeoutMs: 250, cancelGraceMs: 2000 });
+      runtime.submitPrompt('steer-q', { text: 'TIMEOUT_LATE_SETTLE', turnId: 'steer-active' });
+      await new Promise((r) => setTimeout(r, 60));
+      const st = await runtime.steer('steer-q', 'QUEUED_STEER_AFTER_TIMEOUT');
+      expect(st.mode).toBe('queued');
+      await waitFor(() => fs.existsSync(path.join(dir, '.fake-late-done')), 8000);
+      await new Promise((r) => setTimeout(r, 150));
+      expect(fs.readFileSync(path.join(dir, '.fake-prompts.jsonl'), 'utf8')).not.toContain('QUEUED_STEER_AFTER_TIMEOUT');
+      await expect(runtime.steer('steer-q', 'steer while quarantined')).rejects.toMatchObject({ code: 'SESSION_RECOVERY_REQUIRED' });
+      await runtime.closeSession('steer-q');
+
+      // Unsupported/rejected session/cancel on user cancel still cancels pending permissions and never throws.
+      await runtime.openSession({ sessionKey: 'bad-cancel', binaryPath: fakeCli, cwd: dir });
+      runtime.submitPrompt('bad-cancel', { text: 'PERMISSION_WRITE', turnId: 'perm-active' });
+      await waitFor(() => permKeys.length === 1);
+      const live = (runtime as unknown as { sessions: Map<string, { process: AcpProcess }> }).sessions.get('bad-cancel')!;
+      const origCancel = live.process.conn.cancel.bind(live.process.conn);
+      live.process.conn.cancel = (async () => { throw new Error('Method not found: session/cancel'); }) as typeof live.process.conn.cancel;
+      try {
+        await expect(runtime.cancelTurn('bad-cancel')).resolves.toBeUndefined();
+      } finally {
+        live.process.conn.cancel = origCancel;
+      }
+      // Pending permission was resolved cancelled -> fixture finishes turn without writing file and without further cancel RPC.
+      await waitFor(() => events.some((e) => e.type === 'turn_finished' && e.turnId === 'perm-active'), 5000);
+      expect(events.filter((e) => e.type === 'text_delta').map((e) => (e as Extract<ProviderEvent, { type: 'text_delta' }>).text).join('')).toContain('Write rejected by user');
+      expect(fs.existsSync(path.join(dir, 'permission-target.txt'))).toBe(false);
+      expect(runtime.respondPermission(permKeys[0], 'allow-once-fix')).toBe(false);
+    } finally {
+      await runtime.close();
+    }
+  });
+});
