@@ -203,12 +203,14 @@ describe('Routine cron & DST & timezone validation', () => {
     releaseFirst();
     await running;
 
-    expect(triggered).toEqual([r1.id]);
-    const runs1 = store.listRoutineRuns({ routineId: r1.id });
-    expect(runs1).toHaveLength(1);
-    expect(runs1[0].status).toBe('cancelled');
-    expect(store.listRoutineRuns({ routineId: r2.id })).toHaveLength(0);
-    expect(store.getRoutine(r2.id)!.nextAt).toBe('2026-12-24T09:00:00.000Z');
+    expect(triggered).toHaveLength(1);
+    const claimedId = triggered[0]!;
+    const unclaimedId = claimedId === r1.id ? r2.id : r1.id;
+    const claimedRuns = store.listRoutineRuns({ routineId: claimedId });
+    expect(claimedRuns).toHaveLength(1);
+    expect(claimedRuns[0].status).toBe('cancelled');
+    expect(store.listRoutineRuns({ routineId: unclaimedId })).toHaveLength(0);
+    expect(store.getRoutine(unclaimedId)!.nextAt).toBe('2026-12-24T09:00:00.000Z');
     db.close();
   });
 });

@@ -18,6 +18,7 @@ import {
   recommendModels,
   usdStringToNusd,
 } from '@kimi-bot/core';
+import { parseBudgetUsdInputToNusd } from '@kimi-bot/protocol';
 import type { PricingRule, ProviderConnectionPublic } from '@kimi-bot/protocol';
 
 const sampleOpenAiRule: PricingRule = {
@@ -44,6 +45,7 @@ const sampleOpenAiRule: PricingRule = {
 };
 
 const sampleConn: ProviderConnectionPublic = {
+  defaultModelUnsupported: false,
   id: 'conn-1',
   providerId: 'openai',
   label: 'OpenAI Test',
@@ -1119,5 +1121,240 @@ rl.on('line', (line) => {
     );
     const matches = src.match(/else if \(res\.supported === false\) \{[\s\S]*?delete next\[/g) ?? [];
     expect(matches.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('Phase 04 — benchmark budget and dispatch guards', () => {
+  const openaiRule: PricingRule = { ...sampleOpenAiRule };
+
+  function connFixture(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'conn-openai',
+      providerId: 'openai',
+      transportKind: 'api',
+      apiStyle: 'openai',
+      models: [{ id: 'gpt-test' }],
+      defaultModel: 'gpt-test',
+      customModelsText: '',
+      ...overrides,
+    };
+  }
+
+  function makeService(conns: Record<string, ReturnType<typeof connFixture>>, rules: PricingRule[] = [openaiRule]) {
+    const appDb = new AppDatabase(':memory:');
+    const svc = new InsightsService(appDb.db, { getConnection: (id: string) => conns[id] ?? null });
+    for (const r of rules) svc.upsertPricingRule(r);
+    return { appDb, svc };
+  }
+
+  function cfg(overrides: Record<string, unknown> = {}) {
+    return {
+      targets: [{ connectionId: 'conn-openai', providerId: 'openai', modelId: 'gpt-test' }],
+      categories: ['mathematics'],
+      trials: 1,
+      maxBudgetNusd: null,
+      maxRequests: 10,
+      maxTotalTokens: 10000,
+      timeoutMs: 10000,
+      concurrency: 1,
+      temperature: 0,
+      reasoningEffort: null,
+      judgeConnectionId: null,
+      judgeModelId: null,
+      confirmedCost: true,
+      ...overrides,
+    } as Parameters<InsightsService['createAndRunBenchmark']>[0];
+  }
+
+  it('distinguishes deliberately empty budget from invalid input with exact integer nanodollars', () => {
+    expect(parseBudgetUsdInputToNusd(null)).toEqual({ ok: true, nusd: null });
+    expect(parseBudgetUsdInputToNusd('')).toEqual({ ok: true, nusd: null });
+    expect(parseBudgetUsdInputToNusd('   ')).toEqual({ ok: true, nusd: null });
+    expect(parseBudgetUsdInputToNusd('0.25')).toEqual({ ok: true, nusd: '250000000' });
+    expect(parseBudgetUsdInputToNusd('0.000000001')).toEqual({ ok: true, nusd: '1' });
+    for (const bad of ['0', '0.00', '-1', 'abc', 'NaN', 'Infinity', '1.1234567895', '-0.5']) {
+      const res = parseBudgetUsdInputToNusd(bad);
+      expect(res.ok, `expected ${bad} to be rejected`).toBe(false);
+    }
+  });
+
+  it('rejects invalid/zero/malformed budgets, duplicate targets, duplicate/unknown categories, mismatched provider/connection, missing connection, unsupported transport and unknown model before creating a record', async () => {
+    const conns = {
+      'conn-openai': connFixture(),
+      'conn-cli': connFixture({ id: 'conn-cli', transportKind: 'cli' }),
+      'conn-ollama': connFixture({ id: 'conn-ollama', providerId: 'ollama', transportKind: 'local', apiStyle: 'ollama', models: [{ id: 'llama3.2' }], defaultModel: 'llama3.2' }),
+    };
+    const { appDb, svc } = makeService(conns);
+    const countRuns = () => Number((appDb.db.prepare('SELECT COUNT(*) AS c FROM benchmark_runs').get() as { c: number }).c);
+    let calls = 0;
+    const spy = async () => { calls++; return { text: '11', usage: null, durationMs: 1 }; };
+
+    for (const bad of ['0', '-100', '', '   ', 'abc', '1.5', '1e9']) {
+      await expect(svc.createAndRunBenchmark(cfg({ maxBudgetNusd: bad }), spy)).rejects.toThrow(/maxBudgetNusd|budget/i);
+      await expect(svc.startBenchmarkRunAsync ? Promise.resolve().then(() => svc.startBenchmarkRunAsync(cfg({ maxBudgetNusd: bad }), spy)) : null).rejects.toThrow();
+    }
+    await expect(svc.createAndRunBenchmark(cfg({ categories: ['mathematics', 'mathematics'] }), spy)).rejects.toThrow(/duplicate/i);
+    await expect(svc.createAndRunBenchmark(cfg({ categories: ['not_a_category'] }), spy)).rejects.toThrow(/category/i);
+    await expect(svc.createAndRunBenchmark(cfg({
+      targets: [
+        { connectionId: 'conn-openai', providerId: 'openai', modelId: 'gpt-test' },
+        { connectionId: 'conn-openai', providerId: 'openai', modelId: 'gpt-test' },
+      ],
+    }), spy)).rejects.toThrow(/duplicate/i);
+    await expect(svc.createAndRunBenchmark(cfg({
+      targets: [{ connectionId: 'conn-openai', providerId: 'anthropic', modelId: 'gpt-test' }],
+    }), spy)).rejects.toThrow(/does not match|mismatch/i);
+    await expect(svc.createAndRunBenchmark(cfg({
+      targets: [{ connectionId: 'missing-conn', providerId: 'openai', modelId: 'gpt-test' }],
+    }), spy)).rejects.toThrow(/not found/i);
+    await expect(svc.createAndRunBenchmark(cfg({
+      targets: [{ connectionId: 'conn-cli', providerId: 'openai', modelId: 'gpt-test' }],
+    }), spy)).rejects.toThrow(/transport/i);
+    await expect(svc.createAndRunBenchmark(cfg({
+      targets: [{ connectionId: 'conn-openai', providerId: 'openai', modelId: 'unknown-model' }],
+    }), spy)).rejects.toThrow(/model/i);
+
+    expect(countRuns()).toBe(0);
+    expect(calls).toBe(0);
+  });
+
+  it('blocks capped paid run on missing output pricing or subscription billing, allows explicitly free model, and never counts unknown actual cost as zero', async () => {
+    const partialRule: PricingRule = { ...openaiRule, id: 'openai:partial-model:v1', modelId: 'partial-model', inputNusdPer1M: '1000000000', outputNusdPer1M: null };
+    const freeRule: PricingRule = {
+      ...openaiRule, id: 'freeprov:free-model:v1', providerId: 'freeprov', modelId: 'free-model', billingModel: 'free_tier', isFreeTier: true,
+      inputNusdPer1M: null, outputNusdPer1M: null,
+    };
+    const subRule: PricingRule = { ...openaiRule, id: 'subprov:sub-model:v1', providerId: 'subprov', modelId: 'sub-model', billingModel: 'subscription', inputNusdPer1M: null, outputNusdPer1M: null };
+    const conns = {
+      'conn-openai': connFixture({ models: [{ id: 'gpt-test' }, { id: 'partial-model' }] }),
+      'conn-free': connFixture({ id: 'conn-free', providerId: 'freeprov', models: [{ id: 'free-model' }], defaultModel: 'free-model' }),
+      'conn-sub': connFixture({ id: 'conn-sub', providerId: 'subprov', models: [{ id: 'sub-model' }], defaultModel: 'sub-model' }),
+    };
+    const { svc } = makeService(conns, [openaiRule, partialRule, freeRule, subRule]);
+    let calls = 0;
+    const spy = async () => { calls++; return { text: '11', usage: { prompt_tokens: 60, completion_tokens: 10 }, durationMs: 10 }; };
+
+    const partialRun = await svc.createAndRunBenchmark(cfg({
+      targets: [{ connectionId: 'conn-openai', providerId: 'openai', modelId: 'partial-model' }],
+      maxBudgetNusd: '1000000000',
+    }), spy);
+    expect(partialRun.status).toBe('budget_stopped');
+    expect(partialRun.error).toMatch(/output|incomplete|pricing/i);
+
+    const subRun = await svc.createAndRunBenchmark(cfg({
+      targets: [{ connectionId: 'conn-sub', providerId: 'subprov', modelId: 'sub-model' }],
+      maxBudgetNusd: '1000000000',
+    }), spy);
+    expect(subRun.status).toBe('budget_stopped');
+    expect(subRun.error).toMatch(/subscription|pricing|cost/i);
+
+    const freeRun = await svc.createAndRunBenchmark(cfg({
+      targets: [{ connectionId: 'conn-free', providerId: 'freeprov', modelId: 'free-model' }],
+      maxBudgetNusd: '1',
+    }), spy);
+    expect(freeRun.status).toBe('completed');
+    expect(freeRun.passedCases).toBe(1);
+    expect(calls).toBe(1);
+
+    // Missing actual usage under a dollar cap uses the conservative reservation (never $0), so trial 2 cannot run.
+    let unknownCostCalls = 0;
+    const unknownCostRun = await svc.createAndRunBenchmark(cfg({
+      categories: ['mathematics'],
+      trials: 2,
+      maxBudgetNusd: '380000', // math-01 reserve = 60k in + 320k out = 380,000 nUSD (exact fit for 1 case only)
+      maxTotalTokens: 10000,
+    }), async () => { unknownCostCalls++; return { text: '11', usage: null, durationMs: 10 }; });
+    expect(unknownCostCalls).toBe(1);
+    expect(unknownCostRun.status).toBe('budget_stopped');
+  });
+
+  it.each(['completed', 'failed'])('keeps the full cost reservation for partial usage on a %s attempt', async (status) => {
+    const { svc } = makeService({ 'conn-openai': connFixture() });
+    let calls = 0;
+    const run = await svc.createAndRunBenchmark(cfg({ trials: 2, maxBudgetNusd: '440000' }), async () => {
+      calls++;
+      const usage = { prompt_tokens: 60 };
+      if (status === 'failed') throw Object.assign(new Error('Interrupted'), { usage });
+      return { text: '11', usage, durationMs: 10 };
+    });
+    expect(calls).toBe(1);
+    expect(run.status).toBe('budget_stopped');
+  });
+
+  it('enforces token reserve on the FIRST case and conservative reservation after unknown usage, with exact-fit allowed', async () => {
+    const { svc } = makeService({ 'conn-openai': connFixture() });
+    let calls1 = 0;
+    const firstOver = await svc.createAndRunBenchmark(
+      cfg({ categories: ['debugging'], maxTotalTokens: 200 }), // debug-01 reserve = 80 + 200 = 280 > 200
+      async () => { calls1++; return { text: 'binary floating cents', usage: { prompt_tokens: 80, completion_tokens: 20 }, durationMs: 10 }; },
+    );
+    expect(firstOver.status).toBe('budget_stopped');
+    expect(calls1).toBe(0);
+
+    let calls2 = 0;
+    const unknownUsage = await svc.createAndRunBenchmark(
+      cfg({ categories: ['debugging', 'mathematics'], maxTotalTokens: 400 }),
+      // debug-01 runs first (reserve 280), returns NO usage; math-01 needs reserve 140 -> 280+140=420 > 400
+      async () => { calls2++; return { text: '11', usage: null, durationMs: 10 }; },
+    );
+    expect(unknownUsage.status).toBe('budget_stopped');
+    expect(calls2).toBe(1);
+
+    let exactCalls = 0;
+    const exactFit = await svc.createAndRunBenchmark(
+      cfg({ categories: ['debugging'], maxTotalTokens: 280, maxBudgetNusd: '880000' }), // 80*1e9/1e6 + 200*4e9/1e6 = 80,000 + 800,000 = 880,000
+      async () => { exactCalls++; return { text: 'IEEE 754 binary floating point with integer cents', usage: { prompt_tokens: 80, completion_tokens: 200 }, durationMs: 10 }; },
+    );
+    expect(exactFit.status).toBe('completed');
+    expect(exactCalls).toBe(1);
+  });
+
+  it('never counts timed-out or late callbacks as success and stops hung cancelled callbacks with precise records', async () => {
+    const { svc } = makeService({ 'conn-openai': connFixture() });
+    let resolveLate!: (v: { text: string; usage: Record<string, number>; durationMs: number }) => void;
+    const lateRun = await svc.createAndRunBenchmark(
+      cfg({ timeoutMs: 40 }),
+      () => new Promise((resolve) => { resolveLate = resolve; }),
+    );
+    expect(lateRun.passedCases).toBe(0);
+    expect(lateRun.failedCases).toBe(1);
+    const caseAfterTimeout = svc.getBenchmarkRunDetails(lateRun.id).cases[0]!;
+    expect(caseAfterTimeout.status).toBe('failed');
+    expect(String(caseAfterTimeout.failure_reason || caseAfterTimeout.eval_note || '')).toMatch(/timed out|timeout/i);
+    resolveLate({ text: '11', usage: { prompt_tokens: 60, completion_tokens: 5 }, durationMs: 90 });
+    await new Promise((r) => setTimeout(r, 120));
+    const finalAfterLate = svc.getBenchmarkRunDetails(lateRun.id);
+    expect(finalAfterLate.run?.passedCases).toBe(0);
+    expect(finalAfterLate.cases[0]?.status).toBe('failed');
+
+    let cancelledCalls = 0;
+    const started = svc.startBenchmarkRunAsync(cfg(), () => {
+      cancelledCalls++;
+      return new Promise(() => { /* hangs forever, ignores signal */ });
+    });
+    expect(cancelledCalls).toBe(1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(svc.cancelBenchmarkRun(started.id)).toBe(true);
+    await new Promise((r) => setTimeout(r, 100));
+    const cancelledDetails = svc.getBenchmarkRunDetails(started.id);
+    expect(cancelledDetails.run?.status).toBe('cancelled');
+    expect(cancelledDetails.cases.every((c) => c.status !== 'passed')).toBe(true);
+  });
+
+  it('UI keeps budget validation, binds confirmation to config key and invalidates on config edits', async () => {
+    const fs = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const src = fs.readFileSync(
+      fileURLToPath(new URL('../../apps/desktop/src/renderer/views/InsightsView.tsx', import.meta.url)),
+      'utf8',
+    );
+    expect(src).toContain('parseBudgetUsdInputToNusd');
+    expect(src).toContain('labEstimateConfigKey');
+    expect(src).not.toContain('budgetNum > 0 ?');
+    const mainIpc = fs.readFileSync(
+      fileURLToPath(new URL('../../apps/desktop/src/main/ipc.ts', import.meta.url)),
+      'utf8',
+    );
+    expect(mainIpc).toMatch(/streamOllamaChat\(\{[^}]*maxTokens: maxOutputTokens[^}]*\}\)/);
   });
 });
