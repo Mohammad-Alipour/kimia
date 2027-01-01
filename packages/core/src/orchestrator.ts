@@ -39,6 +39,8 @@ import {
   testMcpConnection,
 } from '@kimi-bot/tools';
 import { TurnEngine } from './turn-engine.js';
+import { UniversalProviderManager } from './providers/manager.js';
+import { UniversalTurnRunner } from './providers/executors.js';
 import { assertTaskTransition, parseMentions, wouldCreateDependencyCycle } from './policy.js';
 import { GatewayBridgeServer, type GatewayIdentity } from './gateway.js';
 import { RoutineScheduler, nextCronAfter, previewCronRuns, validateCronAndTimezone } from './routines.js';
@@ -77,6 +79,7 @@ export class Orchestrator {
   readonly db: AppDatabase;
   readonly store: RepositoryStore;
   readonly turnEngine: TurnEngine;
+  readonly providers: UniversalProviderManager;
   readonly gateway: GatewayBridgeServer;
   readonly skills: SkillsManager;
   readonly routines: RoutineScheduler;
@@ -187,6 +190,15 @@ export class Orchestrator {
       },
     });
 
+    this.providers = new UniversalProviderManager(this.store, this.appDataDir, this.secretCipher, this.turnEngine.terminals, {
+      getBuiltinKimiStatus: () => this.turnEngine.engineStatus,
+      getPtyHelperPath: () => opts.ptyHelperPath,
+      emitStream: (ev) => this.turnEngine.emitStream(ev as Omit<Parameters<TurnEngine['emitStream']>[0], 'seq' | 'createdAt'>),
+      onExternalSessionsCloseForConnection: (id) => { void this.turnEngine.closeExternalSessionsForConnection(id); },
+    });
+    const universalTurnRunner = new UniversalTurnRunner(this.providers, (info) => this.turnEngine.requestExternalPermission(info));
+    this.turnEngine.setExternalTurnExecutor(universalTurnRunner);
+
     this.routines = new RoutineScheduler(
       this.store,
       async (routine, scheduledAt) => this.runRoutineTask(routine, false, scheduledAt),
@@ -274,6 +286,22 @@ export class Orchestrator {
 
   engineStartLogin() {
     return this.turnEngine.engineStartLogin();
+  }
+
+  async setAgentEngineAssignment(
+    agentId: string,
+    connectionId: string,
+    model?: string | null,
+    opts?: { contextConfirmed?: boolean; contextMode?: 'fresh' | 'with-history' },
+  ) {
+    const prev = this.providers.getAgentAssignment(agentId);
+    const changing = prev.connectionId !== connectionId;
+    if (changing && !opts?.contextConfirmed) {
+      throw new AppError('CONTEXT_CONFIRMATION_REQUIRED', 'Explicit confirmation is required before changing an agent connection or transferring context.');
+    }
+    if (changing) await this.turnEngine.prepareAgentEngineSwitch(agentId);
+    const result = this.providers.setAgentAssignment(agentId, connectionId, model, { contextConfirmed: opts?.contextConfirmed ?? true, contextMode: opts?.contextMode ?? 'fresh' });
+    return result;
   }
 
   engineCancelLogin() {
@@ -1155,7 +1183,7 @@ ${input.description}`;
       pendingApprovals: this.store.listApprovals({ status: 'pending' }).length,
       permissionModel: 'always-ask-default-plan-only',
       isolationLabel: 'trusted-local',
-      isolationDisclosure: 'Kimi built-in tools run on this Mac under your OS user after permission prompts. Git worktrees isolate git edits only, not OS filesystem access. Modes auto/yolo are blocked by policy.',
+      isolationDisclosure: 'Kimi built-in tools run on this Mac under your OS user after permission prompts. API/local run_command uses a best-effort macOS sandbox-exec deny-list (blocks Kimia app data and common credential folders, NOT a full VM/container sandbox — network access and other readable paths remain accessible) and fails closed if sandbox-exec is unavailable. Git worktrees isolate git edits only. Modes auto/yolo are blocked by policy.',
     };
   }
 

@@ -6,6 +6,7 @@ import { Badge, EmptyState, Markdown, Modal, StatusBadge } from '../components/c
 import { BotAvatar } from '../components/BotAvatar.js';
 import { useApp } from '../store.js';
 import { localizeStatus } from '../i18n.js';
+import { AppSelect } from '../components/app-select.js';
 
 const STATUS_FILTERS: Array<{ key: string; label: string; statuses?: TaskStatus[] }> = [
   { key: 'all', label: 'All', },
@@ -65,14 +66,7 @@ export function TasksView(): React.ReactElement {
             </button>
           ))}
         </div>
-        <select className="select" style={{ width: 'auto', minWidth: 150 }} value={agentFilter} onChange={(e) => setAgentFilter(e.target.value)} aria-label={'Filter by agent'}>
-          <option value="">{'All agents'}</option>
-          {agents.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
+        <AppSelect style={{ width: 'auto', minWidth: 150 }} value={agentFilter} onChange={setAgentFilter} ariaLabel="Filter by agent" options={[{ value: '', label: 'All agents' }, ...agents.map((a) => ({ value: a.id, label: a.name }))]} />
       </div>
 
       <div className="split-row">
@@ -317,13 +311,7 @@ function CreateTaskModal({ projectId, onClose }: { projectId: string; onClose: (
         <div className="form-grid">
           <div>
             <label className="field-label">{'Assignee'}</label>
-            <select className="select" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} ({a.role})
-                </option>
-              ))}
-            </select>
+            <AppSelect value={agentId} onChange={setAgentId} options={agents.map((a) => ({ value: a.id, label: `${a.name} (${a.role})` }))} />
           </div>
           <div>
             <label className="field-label">{'Priority (0–100)'}</label>
@@ -334,14 +322,7 @@ function CreateTaskModal({ projectId, onClose }: { projectId: string; onClose: (
           <div className="form-grid">
             <div>
               <label className="field-label">{'Repository target'}</label>
-              <select className="select" value={repoId} onChange={(e) => setRepoId(e.target.value)}>
-                <option value="">{'Project default'}</option>
-                {project.repos.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.canonicalPath.split('/').pop()}
-                  </option>
-                ))}
-              </select>
+              <AppSelect value={repoId} onChange={setRepoId} options={[{ value: '', label: 'Project default' }, ...project.repos.map((r) => ({ value: r.id, label: r.canonicalPath.split('/').pop() || r.canonicalPath }))]} />
             </div>
             <label className="check-row" style={{ alignSelf: 'end', paddingBottom: 8 }}>
               <input dir="auto" type="checkbox" checked={useWorktree} onChange={(e) => setUseWorktree(e.target.checked)} />

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Notification, Tray, nativeImage, shell, dialog } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, nativeImage, powerMonitor, shell, dialog } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +43,7 @@ if (/^boot-marker-\d+\.json$/.test(updateBootMarkerName)) {
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let trayToolTipValue = 'Kimia';
+let lastTrayState: 'idle' | 'running' | 'pending' | 'error' = 'idle';
 let mainWindowReady = false;
 let windowCreating: Promise<BrowserWindow> | null = null;
 const pendingMenuActions: string[] = [];
@@ -218,72 +219,176 @@ function scheduleTrayUpdate(): void {
   }, 600);
 }
 
+function computeTrayState(): 'idle' | 'running' | 'pending' | 'error' {
+  if (!orch) return 'idle';
+  const sec = orch.securityGetState();
+  if (sec.emergencyStopped) return 'error';
+  const pending = orch.store.listApprovals({ status: 'pending' }).length;
+  if (pending > 0) return 'pending';
+  const active = orch.turnEngine.activeJobSummaries().length;
+  if (active > 0) return 'running';
+  const es = orch.turnEngine.engineStatus;
+  if (es.authState === 'auth_required' && !es.healthy) return 'error';
+  return 'idle';
+}
+
+function buildTrayImage(state: 'idle' | 'running' | 'pending' | 'error'): Electron.NativeImage {
+  const file = state === 'idle' ? 'trayTemplate.png' : `trayTemplate-${state}.png`;
+  const p = iconPath(file) || iconPath('trayTemplate.png');
+  const img = p ? nativeImage.createFromPath(p) : nativeImage.createEmpty();
+  if (!img.isEmpty()) img.setTemplateImage(true);
+  return img;
+}
+
+function buildNativeTrayMenu(): Electron.Menu {
+  const state = computeTrayState();
+  const activeJobs = orch ? orch.turnEngine.activeJobSummaries() : [];
+  const allTasks = orch ? orch.store.listTasks({}) : [];
+  const runningTasks = allTasks.filter((t) => String(t.status) === 'RUNNING');
+  const uniqueActiveAgents = new Set(activeJobs.map((j) => j.agentId));
+  const pendingApprovals = orch ? orch.store.listApprovals({ status: 'pending' }) : [];
+  const emergencyStopped = orch ? orch.securityGetState().emergencyStopped : false;
+  const stateLabel = emergencyStopped
+    ? 'Stopped'
+    : state === 'pending'
+      ? 'Needs Approval'
+      : state === 'running'
+        ? 'Running'
+        : state === 'error'
+          ? 'Attention'
+          : 'Idle';
+
+  const agentSubmenu: Electron.MenuItemConstructorOptions[] = activeJobs.length
+    ? activeJobs.slice(0, 12).map((j) => {
+        const ag = orch!.store.getAgent(j.agentId);
+        const secs = Math.max(1, Math.round((Date.now() - Date.parse(j.startedAt)) / 1000));
+        return {
+          label: `${ag?.name ?? 'Agent'} · ${secs}s`,
+          submenu: [
+            { label: 'Open Chat', click: () => dispatchMenuAction(`open-conv:${j.conversationId}`) },
+            {
+              label: 'Stop Agent',
+              click: () => {
+                void orch?.turnEngine.conversationCancel({ conversationId: j.conversationId, agentId: j.agentId });
+                scheduleTrayUpdate();
+              },
+            },
+          ],
+        };
+      })
+    : [];
+
+  const taskSubmenu: Electron.MenuItemConstructorOptions[] = runningTasks.length
+    ? runningTasks.slice(0, 12).map((t) => {
+        const ag = orch!.store.getAgent(t.agentId);
+        return {
+          label: `${t.brief.slice(0, 42)}${t.brief.length > 42 ? '…' : ''} · ${ag?.name ?? 'Agent'} (${String(t.status).replace('_', ' ')})`,
+          click: () => {
+            if (t.conversationId) dispatchMenuAction(`open-conv:${t.conversationId}`);
+            else dispatchMenuAction('nav-tasks');
+          },
+        };
+      })
+    : [];
+
+  const approvalSubmenu: Electron.MenuItemConstructorOptions[] = pendingApprovals.length
+    ? [
+        ...pendingApprovals.slice(0, 10).map((a) => ({
+          label: `${a.toolTitle} — ${a.description.slice(0, 38)}`,
+          click: () => dispatchMenuAction('nav-approvals'),
+        })),
+        { type: 'separator' as const },
+        { label: 'Review All Approvals…', click: () => dispatchMenuAction('nav-approvals') },
+      ]
+    : [];
+
+  const upd = updater?.getState();
+  const updLabel = upd?.status === 'available' && upd.latestVersion
+    ? `Check for Updates… (${upd.latestVersion} available)`
+    : 'Check for Updates…';
+
+  const template: Electron.MenuItemConstructorOptions[] = [
+    { label: `Kimia — ${stateLabel}`, enabled: false },
+    { label: 'Open Kimia', click: () => showMainWindow() },
+    { label: 'New Agent', click: () => dispatchMenuAction('new-bot') },
+    { label: 'New Chat', click: () => dispatchMenuAction('new-chat') },
+    { type: 'separator' },
+    uniqueActiveAgents.size
+      ? { label: `Active Agents (${uniqueActiveAgents.size})`, submenu: agentSubmenu }
+      : { label: 'Active Agents (0)', enabled: false },
+    runningTasks.length
+      ? { label: `Running Tasks (${runningTasks.length})`, submenu: taskSubmenu }
+      : { label: 'Running Tasks (0)', enabled: false },
+    pendingApprovals.length
+      ? { label: `Pending Approvals (${pendingApprovals.length})`, submenu: approvalSubmenu }
+      : { label: 'Pending Approvals (0)', enabled: false },
+    { type: 'separator' },
+    { label: 'Settings…', click: () => dispatchMenuAction('open-settings') },
+    { label: updLabel, click: () => { dispatchMenuAction('open-updates'); void updater?.check(true).catch(() => undefined); } },
+    { type: 'separator' },
+    emergencyStopped
+      ? {
+          label: 'Resume Agents',
+          click: () => {
+            orch?.securityResumeAfterStop();
+            scheduleTrayUpdate();
+          },
+        }
+      : {
+          label: 'Stop All Agents…',
+          click: async () => {
+            const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null;
+            const opts: Electron.MessageBoxOptions = {
+              type: 'warning',
+              title: 'Stop All Agents',
+              message: 'Stop all active agent work?',
+              detail: 'This cancels all running turns and pauses scheduled execution until you resume.',
+              buttons: ['Cancel', 'Stop All Agents'],
+              defaultId: 0,
+              cancelId: 0,
+            };
+            const res = parent ? await dialog.showMessageBox(parent, opts) : await dialog.showMessageBox(opts);
+            if (res.response === 1) {
+              await orch?.securityEmergencyStop({ reason: 'Menu bar Stop All Agents' });
+              scheduleTrayUpdate();
+            }
+          },
+        },
+    { label: 'Quit Kimia', click: () => void handleQuitRequest(true) },
+  ];
+
+  trayTopLabels = template.map((it) => it.label || '').filter(Boolean);
+  return Menu.buildFromTemplate(template);
+}
+
 function updateTray(): void {
   if (!orch) return;
   const settings = orch.settingsGet();
   const shouldShow = Boolean(settings.trayEnabled || settings.backgroundModeEnabled || keepAliveInBackground);
+  const nextState = computeTrayState();
   if (shouldShow && !tray) {
-    const p = iconPath('trayTemplate.png');
-    const img = p ? nativeImage.createFromPath(p) : nativeImage.createEmpty();
-    if (!img.isEmpty()) img.setTemplateImage(true);
-    tray = new Tray(img);
+    tray = new Tray(buildTrayImage(nextState));
+    lastTrayState = nextState;
     tray.setToolTip('Kimia');
   } else if (!shouldShow && tray) {
     tray.destroy();
     tray = null;
   }
   if (tray) {
+    if (nextState !== lastTrayState) {
+      tray.setImage(buildTrayImage(nextState));
+      lastTrayState = nextState;
+    }
     const activeJobs = orch.turnEngine.activeJobSummaries();
     const pending = orch.store.listApprovals({ status: 'pending' }).length;
-    const L = trayMenuLabels({ active: activeJobs.length, running: activeJobs.length, pending });
+    const uniqueAgentsCount = new Set(activeJobs.map((j) => j.agentId)).size;
+    const runningCount = orch.store.listTasks({}).filter((t) => String(t.status) === 'RUNNING').length;
+    const L = trayMenuLabels({ active: uniqueAgentsCount, running: runningCount, pending });
     trayToolTipValue = L.tooltip;
     tray.setToolTip(L.tooltip);
-
-    const agentMenuItems: Electron.MenuItemConstructorOptions[] = [];
-    const seenAgents = new Set<string>();
-    for (const j of activeJobs) {
-      if (seenAgents.has(j.agentId)) continue;
-      seenAgents.add(j.agentId);
-      const ag = orch.store.getAgent(j.agentId);
-      const fallbackName = 'Agent';
-      agentMenuItems.push({
-        label: `${ag?.name ?? fallbackName} — ${L.runningSuffix}`,
-        click: () => { dispatchMenuAction(`open-conv:${j.conversationId}`); },
-      });
-    }
-
-    const taskMenuItems: Electron.MenuItemConstructorOptions[] = activeJobs.length
-      ? activeJobs.slice(0, 12).map((j) => {
-          const ag = orch!.store.getAgent(j.agentId);
-          const secs = Math.max(1, Math.round((Date.now() - Date.parse(j.startedAt)) / 1000));
-          return {
-            label: `${ag?.name ?? 'Kimia'} · ${secs}s`,
-            click: () => { dispatchMenuAction(`open-conv:${j.conversationId}`); },
-          };
-        })
-      : [{ label: L.runningTasksEmpty, enabled: false }];
-
-    const menu = Menu.buildFromTemplate([
-      { label: L.open, click: () => showMainWindow() },
-      { type: 'separator' },
-      { label: L.activeAgents, submenu: agentMenuItems.length ? agentMenuItems : [{ label: L.activeAgentsEmpty, enabled: false }] },
-      { label: L.runningTasks, submenu: taskMenuItems },
-      { label: L.pendingApprovals, click: sendMenuOpenApprovals },
-      { type: 'separator' },
-      { label: L.newAgent, click: () => { dispatchMenuAction('new-bot'); } },
-      { label: L.settings, click: () => { dispatchMenuAction('open-settings'); } },
-      { label: L.checkUpdates, click: () => { dispatchMenuAction('open-updates'); void updater?.check(true).catch(() => undefined); } },
-      { type: 'separator' },
-      { label: L.emergencyStop, click: () => void orch?.securityEmergencyStop({ reason: 'Tray emergency stop' }) },
-      { label: L.quit, click: () => void handleQuitRequest(true) },
-    ]);
-    tray.setContextMenu(menu);
-    trayTopLabels = menu.items.map((it) => it.label).filter((l) => Boolean(l));
+    // Native macOS NSMenu provides authentic Liquid Glass / frosted vibrancy, submenus, and zero extra renderer overhead.
+    tray.setContextMenu(buildNativeTrayMenu());
   }
-}
-
-function sendMenuOpenApprovals(): void {
-  dispatchMenuAction('nav-approvals');
 }
 
 async function handleQuitRequest(forceQuit = false): Promise<void> {
@@ -473,6 +578,7 @@ if (!gotLock) {
       sendToRenderer('kb:stream', ev);
       scheduleTrayUpdate();
     });
+    powerMonitor.on('resume', () => { scheduleTrayUpdate(); });
 
     await orch.init({ autoProbeEngine: false });
     iconCtl = new DockIconController(appRoot, () => orch!.settingsGet().appIcon, (s) => sendToRenderer('kb:icon-state', s));

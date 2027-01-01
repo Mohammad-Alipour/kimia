@@ -18,6 +18,7 @@ import { BotAvatar } from './BotAvatar.js';
 import { GitWorktreePanel } from './Inspector.js';
 import { useApp } from '../store.js';
 import type { TranslateFn } from '../i18n.js';
+import { AppSelect } from './app-select.js';
 
 type BaseItem =
   | { type: 'msg'; m: Message; ts: number; seq: number }
@@ -542,10 +543,14 @@ export function ChatView(): React.ReactElement {
                     <ModelSelect cfgId="thinking" label={t('labelThinking')} snapshot={snapshot} engineThinking={engineStatus?.availableThinking ?? []} conversationId={conversation.id} onUpdated={async () => setSnapshot(await api('sessionConfigSnapshot', { conversationId: conversation.id }))} />
                     <div className="kb-model-row">
                       <span>{t('labelMode')}</span>
-                      <select className="select" value={snapshot?.currentModeId === 'plan' ? 'plan' : 'default'} onChange={async (e) => { await api('conversationSetMode', { conversationId: conversation.id, modeId: e.target.value }); setSnapshot(await api('sessionConfigSnapshot', { conversationId: conversation.id })); }} data-testid="mode-select">
-                        <option value="default">{t('alwaysAskDefaultOpt')}</option>
-                        <option value="plan">{t('planModeOpt')}</option>
-                      </select>
+                      <AppSelect
+                        testId="mode-select"
+                        size="sm"
+                        style={{ width: 'auto', minWidth: 180 }}
+                        value={snapshot?.currentModeId === 'plan' ? 'plan' : 'default'}
+                        onChange={async (v) => { await api('conversationSetMode', { conversationId: conversation.id, modeId: v }); setSnapshot(await api('sessionConfigSnapshot', { conversationId: conversation.id })); }}
+                        options={[{ value: 'default', label: t('alwaysAskDefaultOpt') }, { value: 'plan', label: t('planModeOpt') }]}
+                      />
                     </div>
                 </FloatingMenu>
               )}
@@ -901,12 +906,15 @@ function ModelSelect({ cfgId, label, snapshot, engineModels, engineThinking, con
   return (
     <label className="kb-model-row">
       <span>{label}</span>
-      <select className="select" value={current} onChange={async (e) => {
-        try { await api('conversationSetOption', { conversationId, configId: cfgId, value: e.target.value }); await onUpdated(); } catch (err) { showToast((err as Error).message); }
-      }}>
-        {current === '' && <option value="">{t('defaultOptionLabel')}</option>}
-        {choices.map((c) => <option key={c.value} value={c.value}>{c.name}</option>)}
-      </select>
+      <AppSelect
+        size="sm"
+        style={{ width: 'auto', minWidth: 150 }}
+        value={current}
+        onChange={async (v) => {
+          try { await api('conversationSetOption', { conversationId, configId: cfgId, value: v }); await onUpdated(); } catch (err) { showToast((err as Error).message); }
+        }}
+        options={[...(current === '' ? [{ value: '', label: t('defaultOptionLabel') }] : []), ...choices.map((c) => ({ value: c.value, label: c.name }))]}
+      />
     </label>
   );
 }
@@ -1119,7 +1127,7 @@ function DelegateModal({ conversation, agents, onClose }: { conversation: { id: 
     <Modal title={t('delegateModalTitle')} onClose={onClose} footer={<><button className="btn" onClick={onClose}>{t('cancelAction')}</button><button className="btn btn-primary" disabled={busy || !brief.trim() || specialists.length === 0} onClick={() => void run()} data-testid="run-delegation-btn">{t('startDelegationBtn')}</button></>}>
       <div className="form-grid-1">
         <label className="field-label">{t('goalBriefLabel')}<textarea className="textarea" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} /></label>
-        <label className="field-label">{t('coordinatorLabel')}<select className="select" value={coordId} onChange={(e) => setCoordId(e.target.value)}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+        <label className="field-label">{t('coordinatorLabel')}<AppSelect value={coordId} onChange={setCoordId} options={members.map((m) => ({ value: m.id, label: m.name }))} /></label>
         <div className="field-label">{t('specialistsLabel')}</div>
         {members.filter((m) => m.id !== coordId).map((m) => (
           <label key={m.id} className="check-row"><input type="checkbox" checked={specialists.includes(m.id)} onChange={(e) => setSpecialists((prev) => e.target.checked ? [...prev, m.id] : prev.filter((x) => x !== m.id))} />{m.name}</label>

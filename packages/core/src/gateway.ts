@@ -31,13 +31,28 @@ export class GatewayBridgeServer {
   private tokens = new Map<string, GatewayIdentity>();
   private sockets = new Set<net.Socket>();
   readonly socketPath: string;
+  private ownedSocketDir: string | null = null;
+  private readonly onProcessExit = (): void => {
+    this.cleanupSocketAndDirSync();
+  };
   private handler: GatewayToolHandler | null = null;
   private authorizer: GatewayToolAuthorizer | null = null;
 
   constructor(private runDir: string, socketFileName = `gateway-${process.pid}.sock`) {
     fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
     fs.chmodSync(runDir, 0o700);
-    this.socketPath = path.join(runDir, socketFileName.slice(0, 60));
+    const candidate = path.join(runDir, socketFileName.slice(0, 60));
+    // macOS sockaddr_un.sun_path is strictly limited to 104 bytes (incl. null terminator).
+    // Fall back to a random private /tmp directory (0700) when runDir produces a path too long for Unix sockets (EINVAL).
+    if (process.platform === 'darwin' && Buffer.byteLength(candidate, 'utf8') > 100) {
+      const shortDir = fs.mkdtempSync(path.join('/tmp', 'kb-gw-'));
+      fs.chmodSync(shortDir, 0o700);
+      this.ownedSocketDir = shortDir;
+      process.once('exit', this.onProcessExit);
+      this.socketPath = path.join(shortDir, `g-${process.pid}.sock`);
+    } else {
+      this.socketPath = candidate;
+    }
   }
 
   onToolCall(handler: GatewayToolHandler): void {
@@ -169,6 +184,23 @@ export class GatewayBridgeServer {
     return n;
   }
 
+  private cleanupSocketAndDirSync(): void {
+    try {
+      if (fs.existsSync(this.socketPath)) fs.unlinkSync(this.socketPath);
+    } catch {
+      // ignore
+    }
+    if (this.ownedSocketDir) {
+      const dir = this.ownedSocketDir;
+      this.ownedSocketDir = null;
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   async close(): Promise<void> {
     this.tokens.clear();
     for (const s of this.sockets) s.destroy();
@@ -177,10 +209,7 @@ export class GatewayBridgeServer {
       await new Promise<void>((resolve) => this.server!.close(() => resolve()));
       this.server = null;
     }
-    try {
-      if (fs.existsSync(this.socketPath)) fs.unlinkSync(this.socketPath);
-    } catch {
-      // ignore
-    }
+    process.off('exit', this.onProcessExit);
+    this.cleanupSocketAndDirSync();
   }
 }

@@ -50,6 +50,8 @@ export interface ClientBridgeHooks {
 export interface SpawnAcpOptions {
   traceFile?: string;
   binaryPath: string;
+  args?: string[];
+  clientInfo?: { name: string; title: string; version: string };
   cwd: string;
   extraEnv?: Record<string, string>;
   fsCapable?: boolean;
@@ -103,7 +105,7 @@ export class AcpProcess {
       }
     };
     trace({ ev: 'spawn', binary: opts.binaryPath, cwd: opts.cwd });
-    const child = spawn(opts.binaryPath, ['acp'], {
+    const child = spawn(opts.binaryPath, opts.args ?? ['acp'], {
       cwd: opts.cwd,
       env: minimalChildEnv(opts.extraEnv),
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -220,7 +222,7 @@ export class AcpProcess {
         inst.exitWaiters = [];
         if (!settled) {
           settled = true;
-          reject(new Error(`kimi acp exited during startup (code=${code}, signal=${signal}): ${inst.stderrTail.slice(-5).join(' | ')}`));
+          reject(new Error(`ACP process exited during startup (code=${code}, signal=${signal}): ${inst.stderrTail.slice(-5).join(' | ')}`));
           return;
         }
         opts.hooks.onProcessExit({ code, signal, expected: inst.expectedExit });
@@ -265,7 +267,7 @@ export class AcpProcess {
           session: opts.noticesCapable ? { notices: {} } : undefined,
           elicitation: opts.elicitationCapable ? { form: {} } : undefined,
         },
-        clientInfo: { name: 'kimi-bot', title: 'Kimi Bot', version: '0.1.0' },
+        clientInfo: opts.clientInfo ?? { name: 'kimi-bot', title: 'Kimi Bot', version: '0.1.0' },
       }),
       opts.timeoutMs ?? 20000,
       'ACP initialize',

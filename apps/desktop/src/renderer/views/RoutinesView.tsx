@@ -4,6 +4,7 @@ import type { Routine } from '@kimi-bot/protocol';
 import { api, fmtDateTime } from '../api.js';
 import { Badge, EmptyState, Modal } from '../components/common.js';
 import { useApp } from '../store.js';
+import { AppSelect } from '../components/app-select.js';
 
 const CRON_PRESETS = [
   { label: 'Every 15 minutes', cron: '*/15 * * * *' },
@@ -198,13 +199,7 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
           </div>
           <div>
             <label className="field-label">{'Assigned teammate'}</label>
-            <select className="select" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} ({a.role})
-                </option>
-              ))}
-            </select>
+            <AppSelect value={agentId} onChange={setAgentId} options={agents.map((a) => ({ value: a.id, label: `${a.name} (${a.role})` }))} />
           </div>
         </div>
 
@@ -260,10 +255,7 @@ function RoutineModal({ initial, onClose }: { initial: Routine | null; onClose: 
         <div className="form-grid">
           <div>
             <label className="field-label">{'Missed-run policy (after sleep/offline)'}</label>
-            <select className="select" value={missedPolicy} onChange={(e) => setMissedPolicy(e.target.value as 'skip' | 'catch_up_once')}>
-              <option value="skip">{'Skip missed runs (no surprise catch-up)'}</option>
-              <option value="catch_up_once">{'Catch up once when awake'}</option>
-            </select>
+            <AppSelect value={missedPolicy} onChange={(v) => setMissedPolicy(v as 'skip' | 'catch_up_once')} options={[{ value: 'skip', label: 'Skip missed runs (no surprise catch-up)' }, { value: 'catch_up_once', label: 'Catch up once when awake' }]} />
           </div>
           <div className="row" style={{ gap: 10 }}>
             <div className="grow">

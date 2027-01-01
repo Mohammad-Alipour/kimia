@@ -14,6 +14,7 @@ import type {
   UiStreamEvent,
   Artifact,
 } from './types.js';
+import type { ProviderLoginFlow } from '@kimi-bot/protocol';
 import { api } from './api.js';
 import { makeT, type TranslateFn } from './i18n.js';
 import { isSettingsSection, mapLegacySettingsTab, type SettingsSection } from './settings-sections.js';
@@ -51,6 +52,8 @@ interface AppContextValue {
   quickSwitchOpen: boolean;
   agentModal: { open: boolean; agent: Agent | null } | null;
   loginModalOpen: boolean;
+  providerLoginFlow: ProviderLoginFlow | null;
+  startProviderLoginFlow(flow: ProviderLoginFlow): void;
   toast: string | null;
   browserTabs: BrowserTabInfo[];
   terminalRevision: number;
@@ -172,7 +175,16 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [quickSwitchOpen, setQuickSwitchOpen] = useState(false);
   const [agentModal, setAgentModal] = useState<{ open: boolean; agent: Agent | null } | null>(null);
-  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [loginModalOpen, setLoginModalOpenState] = useState(false);
+  const [providerLoginFlow, setProviderLoginFlowState] = useState<ProviderLoginFlow | null>(null);
+  const setLoginModalOpen = useCallback((open: boolean) => {
+    setProviderLoginFlowState(null);
+    setLoginModalOpenState(open);
+  }, []);
+  const startProviderLoginFlow = useCallback((flow: ProviderLoginFlow) => {
+    setProviderLoginFlowState(flow);
+    setLoginModalOpenState(true);
+  }, []);
   const [toast, setToast] = useState<string | null>(null);
   const [browserTabs, setBrowserTabs] = useState<BrowserTabInfo[]>([]);
   const [terminalRevision, setTerminalRevision] = useState(0);
@@ -578,7 +590,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       if (action === 'toggle-sidebar') toggleSidebar();
       else if (action === 'toggle-rail') setSidebarRailMode(!sidebarCollapsed);
       else if (action === 'open-settings') openSettings();
+      else if (action === 'open-settings:providers') openSettings('providers');
       else if (action === 'new-bot') setAgentModal({ open: true, agent: null });
+      else if (action === 'new-chat') navigate('chat');
       else if (action === 'new-group') window.dispatchEvent(new CustomEvent('kb:internal-menu', { detail: 'new-group' }));
       else if (action === 'open-about') openSettings('about');
       else if (action === 'open-updates') openSettings('updates');
@@ -687,6 +701,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     quickSwitchOpen,
     agentModal,
     loginModalOpen,
+    providerLoginFlow,
+    startProviderLoginFlow,
     toast,
     browserTabs,
     terminalRevision,

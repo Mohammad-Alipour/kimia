@@ -1,7 +1,7 @@
 {
   "name": "kimi-bot",
   "productName": "Kimia",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Kimia — Your personal AI workspace. Independent local-first macOS desktop agent workspace powered by Kimi Code CLI over ACP. Not affiliated with Moonshot AI.",
   "license": "Apache-2.0",

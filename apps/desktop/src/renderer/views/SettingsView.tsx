@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, KeyRound, Download, DatabaseBackup, ArrowDownToLine, RotateCcw, ExternalLink, Plus, ShieldAlert } from 'lucide-react';
+import { RefreshCw, Download, DatabaseBackup, ArrowDownToLine, RotateCcw, ExternalLink, Plus, ShieldAlert } from 'lucide-react';
 import { api, fmtDateTime } from '../api.js';
-import { Badge, ConfirmModal, Modal, StatusBadge } from '../components/common.js';
+import { Badge, ConfirmModal, Modal } from '../components/common.js';
 import { BotAvatar } from '../components/BotAvatar.js';
 import { useApp } from '../store.js';
 import { useUpdateState } from '../useUpdates.js';
@@ -9,7 +9,9 @@ import { t} from '../i18n.js';
 import { te } from '../locales-extra.js';
 import { settingsSectionLabel, settingsSectionSubtitle } from '../settings-sections.js';
 import { MemoryView } from './MemoryView.js';
+import { UniversalProvidersPanel } from '../components/ProvidersHub.js';
 import type { Agent, AppIconMode } from '../types.js';
+import { AppSelect } from '../components/app-select.js';
 
 type PatchFn = (patch: Record<string, unknown>) => Promise<void>;
 
@@ -62,10 +64,12 @@ export function SettingsView(): React.ReactElement {
   const { settingsSection} = useApp();
   return (
     <div className="settings-pane" data-testid="settings-view" data-section={settingsSection}>
-      <div className="settings-section-head">
-        <h2 className="settings-section-title">{settingsSectionLabel(settingsSection)}</h2>
-        <p className="settings-section-sub">{settingsSectionSubtitle(settingsSection)}</p>
-      </div>
+      {settingsSection !== 'providers' && (
+        <div className="settings-section-head">
+          <h2 className="settings-section-title">{settingsSectionLabel(settingsSection)}</h2>
+          <p className="settings-section-sub">{settingsSectionSubtitle(settingsSection)}</p>
+        </div>
+      )}
       {settingsSection === 'general' && <GeneralSection />}
       {settingsSection === 'appearance' && <AppearanceSection />}
       {settingsSection === 'providers' && <ProvidersSection />}
@@ -197,17 +201,10 @@ function AppearanceSection(): React.ReactElement {
     <div data-testid="section-appearance">
       <Group title={te('grpInterface')}>
         <Row label={t('interfaceTheme')} desc={te('descTheme')}>
-          <select className="select kb-control-select" value={settings.theme} onChange={(e) => void set({ theme: e.target.value })} data-testid="theme-select">
-            <option value="system">{t('themeSystem')}</option>
-            <option value="dark">{t('themeDark')}</option>
-            <option value="light">{t('themeLight')}</option>
-          </select>
+          <AppSelect className="kb-control-select" testId="theme-select" value={settings.theme} onChange={(v) => void set({ theme: v })} options={[{ value: 'system', label: t('themeSystem') }, { value: 'dark', label: t('themeDark') }, { value: 'light', label: t('themeLight') }]} />
         </Row>
         <Row label={t('reducedMotion')} desc={te('descReducedMotion')}>
-          <select className="select kb-control-select" value={settings.reducedMotion ? 'yes' : 'no'} onChange={(e) => void set({ reducedMotion: e.target.value === 'yes' })} data-testid="reduced-motion-select">
-            <option value="no">{t('off')}</option>
-            <option value="yes">{t('on')}</option>
-          </select>
+          <AppSelect className="kb-control-select" testId="reduced-motion-select" value={settings.reducedMotion ? 'yes' : 'no'} onChange={(v) => void set({ reducedMotion: v === 'yes' })} options={[{ value: 'no', label: t('off') }, { value: 'yes', label: t('on') }]} />
         </Row>
       </Group>
 
@@ -230,79 +227,7 @@ function AppearanceSection(): React.ReactElement {
 }
 
 function ProvidersSection(): React.ReactElement {
-  const { settings, engineStatus, setLoginModalOpen, refreshEngine, showToast } = useApp();
-  const [overrideInput, setOverrideInput] = useState(settings.enginePathOverride ?? '');
-  const [probing, setProbing] = useState(false);
-
-  useEffect(() => setOverrideInput(settings.enginePathOverride ?? ''), [settings.enginePathOverride]);
-
-  const probe = async (override?: string | null) => {
-    setProbing(true);
-    try {
-      const res = await api('engineProbe', { overridePath: override, force: true });
-      await refreshEngine();
-      showToast(res?.detected && res?.authState === 'authenticated' ? te('engineConnectedToast', { version: res.version }) : te('engineProbeFinishedToast', { detail: String(res?.error ?? res?.authState ?? '') }));
-    } catch (err) {
-      showToast(te('probeFailedToast', { msg: (err as Error).message }));
-    } finally {
-      setProbing(false);
-    }
-  };
-
-  return (
-    <div data-testid="section-providers">
-      <Group title={t('engineTitle')} footer={te('providerOnlyKimiNote')}>
-        <div className="kb-set-row-block" data-testid="engine-status-card">
-          <div className="row space-between row-wrap">
-            <div className="row small muted"><span>Kimi Code CLI</span></div>
-            <div className="row">
-              <StatusBadge status={engineStatus?.authState ?? 'unknown'} />
-              {engineStatus?.detected && <Badge tone="ok">{engineStatus.version}</Badge>}
-            </div>
-          </div>
-          <div className="pre-box mt-12" dir="ltr">
-            Binary: {engineStatus?.path ?? te('cliNotFoundText')}
-            {'\n'}Arch: {engineStatus?.arch ?? '—'}
-            {'\n'}Source: {engineStatus?.source ?? '—'} · Protocol version: {engineStatus?.protocolVersion ?? '—'}
-            {'\n'}Auth detail: {engineStatus?.authDetail ?? engineStatus?.error ?? 'unknown'}
-          </div>
-          {engineStatus && engineStatus.availableModels.length > 0 && (
-            <div className="small muted mt-8" dir="auto">
-              {te('negotiatedModelsLabel', { count: engineStatus.availableModels.length })} <span dir="ltr">{engineStatus.availableModels.map((m) => m.name).join(', ')}</span>
-            </div>
-          )}
-          <div className="row-wrap mt-12">
-            <button className="btn btn-sm btn-primary" onClick={() => setLoginModalOpen(true)} data-testid="settings-signin-btn">
-              <KeyRound size={12} /> {t('signInKimi')}
-            </button>
-            <button className="btn btn-sm" disabled={probing} onClick={() => void probe()}>
-              <RefreshCw size={12} /> {probing ? te('probingLabel') : t('reprobe')}
-            </button>
-            <button className="btn btn-sm" onClick={async () => { await api('engineSelectBinary'); await refreshEngine(); }}>
-              {t('chooseBinary')}
-            </button>
-            <button className="btn btn-sm" onClick={() => void api('engineOpenInstallGuide')}>
-              {te('officialInstallGuideBtn')}
-            </button>
-          </div>
-          <div className="row mt-12">
-            <input className="input mono grow" value={overrideInput} onChange={(e) => setOverrideInput(e.target.value)} placeholder="/Users/you/.kimi-code/bin/kimi" style={{ direction: 'ltr' }} />
-            <button className="btn btn-sm" onClick={() => void probe(overrideInput.trim() || null)}>{t('applyPath')}</button>
-            {settings.enginePathOverride && (
-              <button className="btn btn-sm btn-ghost" onClick={() => { setOverrideInput(''); void probe(null); }}>{t('autoDetect')}</button>
-            )}
-          </div>
-        </div>
-      </Group>
-
-      <Group title={te('officialInstallOnlyTitle')}>
-        <div className="kb-set-row-block">
-          <p className="small muted">{te('officialInstallHelp')}</p>
-          <pre className="pre-box mt-8" dir="ltr">{engineStatus?.officialInstallCommand ?? 'curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash'}</pre>
-        </div>
-      </Group>
-    </div>
-  );
+  return <UniversalProvidersPanel />;
 }
 
 function AgentsSection(): React.ReactElement {
@@ -314,21 +239,13 @@ function AgentsSection(): React.ReactElement {
     <div data-testid="section-agents">
       <Group title={te('execDefaultsTitle')}>
         <Row label={te('defaultModelLabel')} desc={te('descDefaultModel')}>
-          <select className="select kb-control-select" value={settings.defaultModel ?? ''} onChange={(e) => void set({ defaultModel: e.target.value || null })} data-testid="default-model-select">
-            <option value="">{te('cliSessionDefaultOpt')}</option>
-            {(engineStatus?.availableModels ?? []).map((m) => <option key={m.value} value={m.value}>{m.name} ({m.value})</option>)}
-          </select>
+          <AppSelect className="kb-control-select" testId="default-model-select" value={settings.defaultModel ?? ''} onChange={(v) => void set({ defaultModel: v || null })} options={[{ value: '', label: te('cliSessionDefaultOpt') }, ...(engineStatus?.availableModels ?? []).map((m) => ({ value: m.value, label: `${m.name} (${m.value})` }))]} />
         </Row>
         <Row label={te('defaultThinkingLabel')} desc={te('descDefaultThinking')}>
-          <select className="select kb-control-select" value={settings.defaultThinking ?? ''} onChange={(e) => void set({ defaultThinking: e.target.value || null })} data-testid="default-thinking-select">
-            <option value="">{te('cliSessionDefaultOpt')}</option>
-            {(engineStatus?.availableThinking ?? []).map((th) => <option key={th.value} value={th.value}>{th.name}</option>)}
-          </select>
+          <AppSelect className="kb-control-select" testId="default-thinking-select" value={settings.defaultThinking ?? ''} onChange={(v) => void set({ defaultThinking: v || null })} options={[{ value: '', label: te('cliSessionDefaultOpt') }, ...(engineStatus?.availableThinking ?? []).map((m) => ({ value: m.value, label: m.name }))]} />
         </Row>
         <Row label={te('concurrencyLimitLabel')} desc={te('descConcurrency')}>
-          <select className="select kb-control-select" value={settings.concurrencyLimit} onChange={(e) => void set({ concurrencyLimit: Number(e.target.value) })} data-testid="concurrency-select">
-            {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{te('parallelRunsOpt', { n })}</option>)}
-          </select>
+          <AppSelect className="kb-control-select" testId="concurrency-select" value={settings.concurrencyLimit} onChange={(v) => void set({ concurrencyLimit: Number(v) })} options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: te('parallelRunsOpt', { n }) }))} />
         </Row>
       </Group>
 
@@ -373,10 +290,7 @@ function PermissionsSection(): React.ReactElement {
     <div data-testid="section-permissions">
       <Group title={te('grpPermPolicy')} footer={securityState?.isolationDisclosure}>
         <Row label={te('defaultPermModeLabel')} desc={te('descPermMode')}>
-          <select className="select kb-control-select" value={settings.defaultPermissionMode} onChange={(e) => void set({ defaultPermissionMode: e.target.value })} data-testid="default-permission-select">
-            <option value="default">{te('defaultAlwaysAskOpt')}</option>
-            <option value="plan">{te('planReadOnlyOpt')}</option>
-          </select>
+          <AppSelect className="kb-control-select" testId="default-permission-select" value={settings.defaultPermissionMode} onChange={(v) => void set({ defaultPermissionMode: v })} options={[{ value: 'default', label: te('defaultAlwaysAskOpt') }, { value: 'plan', label: te('planReadOnlyOpt') }]} />
         </Row>
         <div className="kb-set-row-block">
           <div className="row-wrap">
@@ -573,10 +487,7 @@ function UpdatesCard(): React.ReactElement {
       </label>
       <div className="row mt-8 update-channel-row" style={{ gap: 12, alignItems: 'center' }}>
         <label className="field-label" style={{ marginBottom: 0 }}>{t('updatesChannel')}</label>
-        <select className="select" style={{ maxWidth: 200 }} value={settings.betaUpdates ? 'beta' : 'stable'} onChange={(e) => void setPref({ betaUpdates: e.target.value === 'beta' })} data-testid="update-channel-select">
-          <option value="stable">{t('channelStable')}</option>
-          <option value="beta">{t('channelBeta')}</option>
-        </select>
+        <AppSelect testId="update-channel-select" style={{ maxWidth: 200 }} value={settings.betaUpdates ? 'beta' : 'stable'} onChange={(v) => void setPref({ betaUpdates: v === 'beta' })} options={[{ value: 'stable', label: t('channelStable') }, { value: 'beta', label: t('channelBeta') }]} />
       </div>
 
       {update?.postInstallNotice && (

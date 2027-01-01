@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { RequestError, type ContentBlock, type McpServer } from '@agentclientprotocol/sdk';
 import {
   AppError,
+  DEFAULT_KIMI_CONNECTION_ID,
   type Agent,
   type AppSettings,
   type Approval,
@@ -33,6 +34,8 @@ import { newId, nowIso, type RepositoryStore } from '@kimi-bot/storage';
 import { TerminalManager, canonicalTarget, isPathInside } from '@kimi-bot/tools';
 import { assertTaskTransition, computeApprovalDigest } from './policy.js';
 import { buildAgentContextPreamble, contextFingerprint, formatGroupTranscript } from './context.js';
+import type { ExternalTurnExecutor, ExternalTurnInput } from './providers/executors.js';
+import type { ToolApprovalRequest } from './providers/tool-loop.js';
 
 export interface QueuedTurnJob {
   jobId: string;
@@ -49,6 +52,7 @@ export interface QueuedTurnJob {
 }
 
 interface ActiveTurnJob extends QueuedTurnJob {
+  external?: boolean;
   engineSessionKey: string;
   runId: string | null;
   hadSideEffects: boolean;
@@ -116,6 +120,13 @@ export class TurnEngine {
   private activeProbePromise: Promise<EngineStatus> | null = null;
   private backgroundTasks = new Set<Promise<unknown>>();
   private closed = false;
+  private externalTurnExecutor: ExternalTurnExecutor | null = null;
+  private externalAborts = new Map<string, AbortController>();
+  private toolLoopApprovalResolvers = new Map<string, (res: { approved: boolean; optionId: string | null }) => void>();
+
+  setExternalTurnExecutor(executor: ExternalTurnExecutor | null): void {
+    this.externalTurnExecutor = executor;
+  }
 
   constructor(
     private store: RepositoryStore,
@@ -481,6 +492,10 @@ export class TurnEngine {
 
   private async runOpeningJob(slot: OpeningTurnJob): Promise<void> {
     try {
+      if (this.externalTurnExecutor && this.externalTurnExecutor.handlesAgent(slot.job.agentId)) {
+        await this.runExternalTurnJob(slot);
+        return;
+      }
       await this.startJob(slot);
     } catch (err) {
       if (!slot.movedToActive) {
@@ -566,6 +581,131 @@ export class TurnEngine {
     return repos[0].canonicalPath;
   }
 
+  private async runExternalTurnJob(slot: OpeningTurnJob): Promise<void> {
+    const executor = this.externalTurnExecutor;
+    if (!executor) throw new AppError('INTERNAL_ERROR', 'External turn executor is not configured');
+    this.assertSlotCanRun(slot);
+    const job = slot.job;
+    const sessionKey = slot.sessionKey;
+    const conversation = this.store.getConversation(job.conversationId);
+    const agent = this.store.getAgent(job.agentId);
+    if (!conversation || !agent || agent.archivedAt) throw new AppError('NOT_FOUND', 'Conversation or agent is unavailable for turn');
+    const project = this.store.getProject(job.projectId);
+    if (!project || project.archivedAt) throw new AppError('PROJECT_NOT_FOUND', 'Project is archived or no longer exists');
+    const task = job.taskId ? this.store.getTask(job.taskId) : null;
+    if (job.taskId && (!task || ['CANCELLED', 'COMPLETED', 'FAILED', 'INTERRUPTED'].includes(task.status))) throw new JobCancelledBeforeRun('cancelled');
+
+    const connectionId = executor.getConnectionIdForAgent(job.agentId) || '';
+    const ctxPolicy = executor.getSessionAndContext(conversation.id, job.agentId, connectionId);
+    let cwd = '';
+    let workspaceError: string | null = null;
+    try { cwd = this.resolveCwdFor(conversation, agent.id, task); } catch (err) { workspaceError = (err as Error)?.message || 'Workspace unavailable'; cwd = ''; }
+    if (cwd && (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory())) { workspaceError = `Workspace folder is missing on disk: ${cwd}`; cwd = ''; }
+    if (!cwd || workspaceError) {
+      if (!executor.allowChatSandboxWithoutWorkspace(job.agentId)) {
+        throw new AppError('WORKSPACE_INVALID', `Workspace is missing or invalid; agent run stopped without fallback (${workspaceError || 'no workspace folder'}).`);
+      }
+      // Standalone chat-only fallback uses an isolated empty sandbox folder, never Kimia's internal appDataDir root.
+      cwd = path.join(this.appDataDir, 'chat-sandbox', conversation.id);
+      fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    }
+    const isChatSandbox = cwd.startsWith(path.join(this.appDataDir, 'chat-sandbox') + path.sep);
+    if (!isChatSandbox && (path.resolve(cwd) === path.resolve(this.appDataDir) || cwd.startsWith(path.resolve(this.appDataDir) + path.sep))) {
+      throw new AppError('WORKSPACE_INVALID', 'External agent is not allowed to run inside Kimia application data directory.');
+    }
+
+    const run = this.store.createRun({ taskId: job.taskId ?? null, engineSessionId: sessionKey, conversationId: job.conversationId, attempt: task?.attempt ?? 1 });
+    slot.runId = run.id;
+
+    const active: ActiveTurnJob = {
+      ...job,
+      external: true,
+      engineSessionKey: sessionKey,
+      runId: run.id,
+      hadSideEffects: false,
+      cancelRequested: false,
+      lastAssistantText: '',
+      startedAt: nowIso(),
+    };
+
+    if (this.openingBySession.get(sessionKey) !== slot) throw new JobCancelledBeforeRun('cancelled');
+    this.openingBySession.delete(sessionKey);
+    this.openingByJobId.delete(job.jobId);
+    slot.movedToActive = true;
+    this.activeBySession.set(sessionKey, active);
+    this.activeJobsById.set(job.jobId, active);
+
+    const controller = new AbortController();
+    this.externalAborts.set(sessionKey, controller);
+
+    try {
+      this.assertSlotCanRun(slot);
+      if (task) this.transitionTask(task, 'RUNNING');
+      this.store.setEngineSessionState(sessionKey, 'running');
+      this.store.upsertEngineSession({ id: sessionKey, projectId: project.id, agentId: agent.id, conversationId: conversation.id, cwd, state: 'running' });
+      this.emitConversationAgentStatuses();
+      this.emitActiveJobs();
+
+      // Fresh mode keeps only messages sent after the provider switch (session-local continuity for stateless APIs).
+      // Prior conversation history and memory are included ONLY when the user explicitly approved context transfer.
+      const rawHistory = this.store.listMessages(conversation.id, { limit: 40 })
+        .filter((m) => (m.senderType === 'user' || m.senderType === 'agent') && (ctxPolicy.includeHistory || !ctxPolicy.contextSinceIso || m.createdAt >= ctxPolicy.contextSinceIso))
+        .map((m) => ({ role: m.senderType === 'user' ? 'user' as const : 'assistant' as const, content: m.content }));
+      if (rawHistory.length && rawHistory[rawHistory.length - 1].role === 'user' && rawHistory[rawHistory.length - 1].content === job.text) rawHistory.pop();
+
+      const memories = ctxPolicy.includeHistory ? this.store.retrieveContextMemories(project.id, agent.id, job.text, 6000) : [];
+      const participants = conversation.agentIds.map((id) => this.store.getAgent(id)).filter((a): a is Agent => Boolean(a));
+      const fullPreamble = buildAgentContextPreamble({
+        project,
+        agent,
+        repos: project.repos,
+        memories,
+        participants,
+        isGroup: job.groupMode || conversation.kind === 'group',
+      });
+      // Context, memory and external session IDs are only passed when explicitly approved for THIS connection.
+      const input: ExternalTurnInput = {
+        connectionId,
+        model: executor.getModelForAgent(job.agentId),
+        turnId: job.jobId,
+        conversationId: conversation.id,
+        agentId: job.agentId,
+        projectId: project.id,
+        promptText: (job.groupMode || conversation.kind === 'group') && ctxPolicy.includeHistory ? `${formatGroupTranscript(this.store.listMessages(conversation.id, { limit: 30 }), agent.name)}New message for you to respond to now:\n${job.text}` : job.text,
+        systemPreamble: fullPreamble,
+        history: rawHistory,
+        cwd,
+        readOnlyPolicy: project.policy.permissionMode === 'plan' || agent.modePref === 'plan',
+        signal: controller.signal,
+        emitEvent: (ev) => this.handleRuntimeEvent(sessionKey, ev),
+        requestApproval: (req) => this.requestToolLoopApproval(sessionKey, req, controller.signal),
+        emitNotice: (text) => this.addNoticeMessage(conversation.id, text),
+      };
+
+      const result = await executor.execute(sessionKey, input);
+      if (this.activeBySession.get(sessionKey)?.jobId === job.jobId) {
+        executor.recordExternalSession(conversation.id, agent.id, connectionId, result.externalSessionId ?? null);
+        this.store.upsertEngineSession({ id: sessionKey, projectId: project.id, agentId: agent.id, conversationId: conversation.id, cwd, state: 'idle' });
+        const stopReason = controller.signal.aborted && result.stopReason !== 'cancelled' ? 'cancelled' : result.stopReason;
+        this.handleRuntimeEvent(sessionKey, { type: 'turn_finished', turnId: job.jobId, stopReason, error: result.error ?? null });
+      }
+    } catch (err) {
+      if (this.activeBySession.get(sessionKey)?.jobId === job.jobId) {
+        if (err instanceof JobCancelledBeforeRun || controller.signal.aborted) {
+          this.handleRuntimeEvent(sessionKey, { type: 'turn_finished', turnId: job.jobId, stopReason: 'cancelled', error: null });
+        } else {
+          const msg = (err as { message?: string })?.message || String(err);
+          const code = (err as { code?: string })?.code;
+          this.handleRuntimeEvent(sessionKey, { type: 'turn_finished', turnId: job.jobId, stopReason: 'error', error: { dataCode: code || 'EXTERNAL_TURN_ERROR', message: msg } });
+        }
+      } else {
+        throw err;
+      }
+    } finally {
+      this.externalAborts.delete(sessionKey);
+    }
+  }
+
   private async startJob(slot: OpeningTurnJob): Promise<void> {
     const job = slot.job;
     const sessionKey = slot.sessionKey;
@@ -630,13 +770,32 @@ export class TurnEngine {
       const thinkingPref = agent.thinkingPref ?? project.policy.defaultThinking ?? settings.defaultThinking;
       const modeId = SAFE_MODES.has(agent.modePref ?? '') ? agent.modePref! : project.policy.permissionMode === 'plan' ? 'plan' : 'default';
 
+      const builtinCtxPolicy = this.externalTurnExecutor?.getSessionAndContext(conversation.id, agent.id, DEFAULT_KIMI_CONNECTION_ID) ?? null;
+      const currentGen = builtinCtxPolicy?.contextGeneration ?? 0;
+      const isFreshAfterSwitch = Boolean(builtinCtxPolicy && !builtinCtxPolicy.includeHistory && currentGen > 0);
+      const storedEngineSess = this.store.getEngineSession(conversation.id, agent.id);
+      const storedSessionMeta = this.externalTurnExecutor?.getBuiltinSessionGeneration?.(conversation.id, agent.id) ?? null;
+      // Validate session resume purely by explicit connectionId + contextGeneration (never updated_at, which status/state updates mutate).
+      const canResumeStoredSession = Boolean(
+        storedEngineSess?.external_session_id &&
+        (
+          !isFreshAfterSwitch ||
+          (
+            storedSessionMeta &&
+            storedSessionMeta.connectionId === DEFAULT_KIMI_CONNECTION_ID &&
+            storedSessionMeta.generation === currentGen &&
+            storedSessionMeta.externalSessionId === String(storedEngineSess.external_session_id)
+          )
+        ),
+      );
+
       try {
         info = await this.runtime.openSession({
           sessionKey,
           binaryPath,
           cwd,
           additionalDirectories: [attachmentRoot],
-          externalSessionId: (this.store.getEngineSession(conversation.id, agent.id)?.external_session_id as string | null) ?? null,
+          externalSessionId: canResumeStoredSession ? (storedEngineSess!.external_session_id as string) : null,
           loadWithReplay: false,
           mcpServers,
           gatewayMcp: gatewayCfg.spec,
@@ -660,6 +819,7 @@ export class TurnEngine {
       }
 
       this.assertSlotCanRun(slot);
+      this.externalTurnExecutor?.recordBuiltinSessionGeneration?.(conversation.id, agent.id, info.externalSessionId, currentGen);
       this.sessionTokens.set(sessionKey, gatewayCfg.revoke);
       this.store.upsertEngineSession({
         id: sessionKey,
@@ -710,7 +870,9 @@ export class TurnEngine {
       if (freshTask) {
         this.transitionTask(freshTask, 'RUNNING');
       }
-      const memories = this.store.retrieveContextMemories(project.id, agent.id, job.text, 6000);
+      const ctxPolicyAfterOpen = this.externalTurnExecutor?.getSessionAndContext(conversation.id, agent.id, DEFAULT_KIMI_CONNECTION_ID) ?? null;
+      const suppressPreSwitchContext = Boolean(ctxPolicyAfterOpen && !ctxPolicyAfterOpen.includeHistory && ctxPolicyAfterOpen.contextSinceIso);
+      const memories = suppressPreSwitchContext ? [] : this.store.retrieveContextMemories(project.id, agent.id, job.text, 6000);
       const participants = conversation.agentIds.map((id) => this.store.getAgent(id)).filter((a): a is Agent => Boolean(a));
       const preambleBase = buildAgentContextPreamble({
         project,
@@ -728,8 +890,13 @@ export class TurnEngine {
 
       let promptText = job.text;
       if (job.groupMode || conversation.kind === 'group') {
-        const history = this.store.listMessages(conversation.id, { limit: 30 });
-        promptText = `${formatGroupTranscript(history, agent.name)}New message for you to respond to now (from User or task coordinator):\n${job.text}`;
+        const rawGroupHistory = this.store.listMessages(conversation.id, { limit: 30 });
+        const history = suppressPreSwitchContext
+          ? rawGroupHistory.filter((m) => m.createdAt >= ctxPolicyAfterOpen!.contextSinceIso!)
+          : rawGroupHistory;
+        if (history.length > 0) {
+          promptText = `${formatGroupTranscript(history, agent.name)}New message for you to respond to now (from User or task coordinator):\n${job.text}`;
+        }
       }
 
       this.store.setEngineSessionState(sessionKey, 'running');
@@ -781,7 +948,10 @@ export class TurnEngine {
       });
     }
     // Surface failure inside conversation stream as a truthful, recoverable notice without raw session identifiers.
-    const failureNotice = buildRunErrorNotice(message, code ?? 'START_FAILED', 'start');
+    const providerLabel = this.externalTurnExecutor?.handlesAgent(job.agentId)
+      ? (this.externalTurnExecutor.getProviderLabelForAgent?.(job.agentId) || 'The selected provider')
+      : null;
+    const failureNotice = buildRunErrorNotice(message, code ?? 'START_FAILED', 'start', providerLabel);
     this.addNoticeMessage(job.conversationId, failureNotice.content, failureNotice.metadata);
     this.emitActiveJobs();
     this.pumpQueue();
@@ -1026,6 +1196,90 @@ export class TurnEngine {
     return { imported };
   }
 
+  requestExternalPermission(info: {
+    externalKey: string;
+    sessionKey: string;
+    externalSessionId: string;
+    toolCallId: string | null;
+    toolTitle: string;
+    toolKind: string | null;
+    rawInput: unknown;
+    locations: string[];
+    options: ApprovalOption[];
+  }): void {
+    this.handlePermissionRequest(info);
+  }
+
+  private respondPermissionAny(sessionKey: string | null | undefined, externalKey: string, optionId: string | null, decisionStatus?: string): boolean {
+    const toolResolver = this.toolLoopApprovalResolvers.get(externalKey);
+    if (toolResolver) {
+      this.toolLoopApprovalResolvers.delete(externalKey);
+      toolResolver({ approved: decisionStatus === 'approved' || (decisionStatus === undefined && optionId !== null && !/^reject/i.test(optionId)), optionId });
+      return true;
+    }
+    const extDelivered = sessionKey && this.externalTurnExecutor?.respondPermission ? this.externalTurnExecutor.respondPermission(sessionKey, externalKey, optionId) : false;
+    if (extDelivered) return true;
+    return this.runtime.respondPermission(externalKey, optionId);
+  }
+
+  async requestToolLoopApproval(sessionKey: string, req: ToolApprovalRequest, signal: AbortSignal): Promise<{ approved: boolean }> {
+    const externalKey = crypto.randomUUID();
+    return new Promise<{ approved: boolean }>((resolve) => {
+      let settled = false;
+      const finish = (res: { approved: boolean }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        this.toolLoopApprovalResolvers.delete(externalKey);
+        resolve(res);
+      };
+      this.toolLoopApprovalResolvers.set(externalKey, (res) => finish(res));
+      const timer = setTimeout(() => {
+        try { this.store.expireApproval(externalKey, 'expired'); } catch { /* ignore */ }
+        finish({ approved: false });
+      }, APPROVAL_TIMEOUT_MS);
+      const onAbort = () => {
+        try { this.store.expireApproval(externalKey, 'cancelled'); } catch { /* ignore */ }
+        finish({ approved: false });
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.requestExternalPermission({
+        externalKey,
+        sessionKey,
+        externalSessionId: sessionKey,
+        toolCallId: req.toolCallId,
+        toolTitle: req.toolTitle,
+        toolKind: req.toolKind,
+        rawInput: req.rawInput,
+        locations: req.locations,
+        options: req.options,
+      });
+      // If handlePermissionRequest auto-cancelled (no active turn / emergency stop), resolve promptly.
+      const row = this.store.getApproval(externalKey);
+      if (row && row.status !== 'pending') {
+        this.respondPermissionAny(sessionKey, externalKey, null, row.status === 'approved' ? 'approved' : 'cancelled');
+      }
+    });
+  }
+
+  async prepareAgentEngineSwitch(agentId: string): Promise<void> {
+    // Cancel active turns for this agent safely and wait briefly for external workers to exit before closing sessions.
+    const activeSessions = new Set<string>();
+    for (const [key, a] of this.activeBySession.entries()) if (a.agentId === agentId) activeSessions.add(key);
+    for (const convId of new Set([...this.activeBySession.values()].filter((a) => a.agentId === agentId).map((a) => a.conversationId))) {
+      await this.conversationCancel({ conversationId: convId, agentId }).catch(() => undefined);
+    }
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline) {
+      const stillExternal = [...this.activeBySession.values()].some((a) => a.agentId === agentId && a.external);
+      if (!stillExternal) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    for (const key of activeSessions) this.externalAborts.get(key)?.abort();
+    await this.closeSessionsForAgent(agentId);
+  }
+
   private handlePermissionRequest(info: {
     externalKey: string;
     sessionKey: string;
@@ -1040,7 +1294,7 @@ export class TurnEngine {
     const row = this.store.getEngineSessionById(info.sessionKey);
     const active = this.activeBySession.get(info.sessionKey);
     if (this.closed || this.callbacks.isEmergencyStopped() || active?.cancelRequested || !active) {
-      this.runtime.respondPermission(info.externalKey, null);
+      this.respondPermissionAny(info.sessionKey, info.externalKey, null);
       this.callbacks.onAudit({ projectId: row ? String(row.project_id) : null, actionClass: 'permission_auto_denied', target: info.toolTitle, outcome: active ? 'turn_inactive_or_cancelled' : 'no_active_turn' });
       return;
     }
@@ -1248,7 +1502,8 @@ export class TurnEngine {
       const live = this.runtime.getSessionInfo(current.engineSessionKey);
       const activeJob = this.activeBySession.get(current.engineSessionKey);
       const boundTurnJobId = this.appActionTurnJobIds.get(current.id);
-      if (!live?.alive || !activeJob || activeJob.cancelRequested || (boundTurnJobId && activeJob.jobId !== boundTurnJobId)) {
+      const liveOk = activeJob?.external ? true : Boolean(live?.alive);
+      if (!liveOk || !activeJob || activeJob.cancelRequested || (boundTurnJobId && activeJob.jobId !== boundTurnJobId)) {
         const cancelled = this.store.expireApproval(current.id, 'cancelled');
         this.pendingAppActionResolvers.get(current.id)?.({ approved: false });
         this.pendingAppActionResolvers.delete(current.id);
@@ -1289,7 +1544,7 @@ export class TurnEngine {
 
     let delivered = false;
     if (current.kind === 'permission') {
-      delivered = this.runtime.respondPermission(current.id, optionIdToSend);
+      delivered = this.respondPermissionAny(current.engineSessionKey, current.id, optionIdToSend, status);
       const hint = this.permissionWriteHints.get(current.id);
       this.permissionWriteHints.delete(current.id);
       if (hint && status === 'approved') {
@@ -1338,7 +1593,7 @@ export class TurnEngine {
     const pending = this.store.listApprovals({ status: 'pending', limit: 500 });
     for (const a of pending) {
       if (Date.parse(a.expiresAt) > now) continue;
-      if (a.kind === 'permission') { this.runtime.respondPermission(a.id, null); this.permissionWriteHints.delete(a.id); }
+      if (a.kind === 'permission') { this.respondPermissionAny(a.engineSessionKey, a.id, null); this.permissionWriteHints.delete(a.id); }
       else if (a.kind === 'elicitation') this.runtime.respondElicitation(a.id, { action: 'cancel' });
       const resolver = this.pendingAppActionResolvers.get(a.id);
       if (resolver) {
@@ -1374,7 +1629,7 @@ export class TurnEngine {
     const sideState = hadSideEffects ? ('confirmed' as const) : ('none' as const);
 
     const errorInfo = event.error;
-    if (errorInfo?.code === -32000 || /auth_required|authentication/i.test(errorInfo?.message ?? '')) {
+    if (!active.external && (errorInfo?.code === -32000 || /auth_required|authentication/i.test(errorInfo?.message ?? ''))) {
       this.engineStatus = { ...this.engineStatus, authState: 'auth_required', healthy: false, authDetail: errorInfo?.message ?? 'Authentication required' };
       this.emitEngineStatus();
       this.callbacks.onNotify({ title: 'Kimi sign-in expired', body: 'Sign in again with official Kimi login in Settings.', kind: 'auth' });
@@ -1443,7 +1698,11 @@ export class TurnEngine {
     }
 
     if (event.error && conversationId && event.stopReason !== 'cancelled') {
-      const turnNotice = buildRunErrorNotice(event.error.message, event.error.code != null ? String(event.error.code) : null, 'turn');
+      const providerLabel = this.externalTurnExecutor?.handlesAgent(active.agentId)
+        ? (this.externalTurnExecutor.getProviderLabelForAgent?.(active.agentId) || 'The selected provider')
+        : null;
+      const errCode = event.error.dataCode ?? (event.error.code != null ? String(event.error.code) : null);
+      const turnNotice = buildRunErrorNotice(event.error.message, errCode, 'turn', providerLabel);
       this.addNoticeMessage(conversationId, turnNotice.content, turnNotice.metadata);
     }
 
@@ -1514,8 +1773,16 @@ export class TurnEngine {
     return this.openingBySession.size;
   }
 
+  async closeExternalSessionsForConnection(connectionId: string): Promise<void> {
+    await this.externalTurnExecutor?.closeConnectionSessions?.(connectionId);
+  }
+
   async closeSessionsForAgent(agentId: string): Promise<void> {
     if (this.closed) return;
+    for (const key of this.externalTurnExecutor?.listSessionKeys?.() || []) {
+      const row = this.store.getEngineSessionById(key);
+      if (row && String(row.agent_id) === agentId) await this.closeLiveSessionKey(key);
+    }
     for (const s of this.runtime.listLiveSessions()) {
       const row = this.store.getEngineSessionById(s.sessionKey);
       if (row && String(row.agent_id) === agentId) {
@@ -1536,6 +1803,10 @@ export class TurnEngine {
   }
 
   async closeSessionsForProject(projectId: string): Promise<void> {
+    for (const key of this.externalTurnExecutor?.listSessionKeys?.() || []) {
+      const row = this.store.getEngineSessionById(key);
+      if (row && String(row.project_id) === projectId) await this.closeLiveSessionKey(key);
+    }
     for (const s of this.runtime.listLiveSessions()) {
       const row = this.store.getEngineSessionById(s.sessionKey);
       if (row && String(row.project_id) === projectId) {
@@ -1548,6 +1819,9 @@ export class TurnEngine {
   }
 
   private async closeLiveSessionKey(sessionKey: string): Promise<void> {
+    this.externalAborts.get(sessionKey)?.abort();
+    this.externalAborts.delete(sessionKey);
+    if (this.externalTurnExecutor?.closeSession) await this.externalTurnExecutor.closeSession(sessionKey).catch(() => undefined);
     const active = this.activeBySession.get(sessionKey);
     if (active) active.cancelRequested = true;
     this.sessionTokens.get(sessionKey)?.();
@@ -1763,6 +2037,7 @@ export class TurnEngine {
           try { this.transitionTask(t, 'CANCELLED', { error: 'Cancelled while session was starting' }); } catch { /* ignore */ }
         }
       }
+      this.externalAborts.get(sessionKey)?.abort();
       await this.runtime.cancelTurn(sessionKey, { clearQueue: true });
       this.cancelPendingApprovalsForSession(sessionKey);
       count++;
@@ -1781,6 +2056,7 @@ export class TurnEngine {
           }
         }
       }
+      this.externalAborts.get(sessionKey)?.abort();
       await this.runtime.cancelTurn(sessionKey, { clearQueue: true });
       this.cancelPendingApprovalsForSession(sessionKey);
       count++;
@@ -2135,6 +2411,11 @@ export class TurnEngine {
     this.jobQueue = [];
     for (const resolve of this.pendingAppActionResolvers.values()) resolve({ approved: false });
     this.pendingAppActionResolvers.clear();
+    for (const ac of this.externalAborts.values()) ac.abort();
+    this.externalAborts.clear();
+    for (const resolve of this.toolLoopApprovalResolvers.values()) resolve({ approved: false, optionId: null });
+    this.toolLoopApprovalResolvers.clear();
+    if (this.externalTurnExecutor?.disposeAll) await this.externalTurnExecutor.disposeAll().catch(() => undefined);
     await this.runtime.close();
     this.terminals.disposeAll();
     for (const revoke of this.sessionTokens.values()) revoke();

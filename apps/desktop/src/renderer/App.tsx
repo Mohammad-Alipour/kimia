@@ -70,7 +70,7 @@ function Shell(): React.ReactElement {
               <button className="btn btn-sm" onClick={() => navigate('chat')} data-testid="close-workspace-overlay-btn"><PanelLeft size={14} /> {t('backToChat')}</button>
               <button className="kb-icon-btn" onClick={() => navigate('chat')} aria-label={t('closeWorkspaceView')} data-testid="close-workspace-overlay-icon"><X size={17} /></button>
             </div>
-            <div className="kb-overlay-body">
+            <div className={`kb-overlay-body ${activeView === 'settings' ? 'settings-scroll-body' : ''}`}>
               {activeView === 'tasks' && <TasksView />}
               {activeView === 'approvals' && <ApprovalsView />}
               {activeView === 'routines' && <RoutinesView />}

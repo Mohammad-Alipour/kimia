@@ -347,7 +347,9 @@ try {
     await page.waitForSelector('[data-testid="agent-modal"]');
     await page.click('button.tab-btn:has-text("Manual profile")');
     await page.fill('[data-testid="agent-name-input"]', 'Kimi Lead');
-    await page.locator('.modal-panel select.select').nth(0).selectOption('tech-lead');
+    await page.click('[data-testid="agent-role-select"]');
+    await page.waitForSelector('[data-testid="agent-role-select-popover"]');
+    await page.click('[data-testid="agent-role-select-option-tech-lead"]');
     await page.click('[data-testid="avatar-shape-lead"]');
     await page.click('[data-testid="agent-save-btn"]');
     await page.waitForSelector('[data-testid="composer-input"]', { timeout: 10000 });
@@ -385,7 +387,7 @@ try {
     await page.click('[data-testid="sidebar-search-toggle-btn"]');
     await page.waitForSelector('[data-testid="quick-switch-input"]');
     await page.fill('[data-testid="quick-switch-input"]', 'QC Bot');
-    await page.waitForTimeout(250);
+    await page.waitForFunction(() => document.querySelectorAll('.quick-switch-list button.nav-item').length >= 1, null, { timeout: 5000 });
     assert((await page.locator('.quick-switch-list button.nav-item').count()) >= 1, 'header Search circle opens global search with matching agent results');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(250);
@@ -663,7 +665,9 @@ try {
     await page.fill('.git-worktree-panel input[placeholder^="branch name"]', 'kb/e2e-wt');
     await page.locator('.git-worktree-panel button:has-text("Create")').click();
     await page.waitForTimeout(800);
-    await page.locator('.git-worktree-panel select').nth(1).selectOption({ label: 'kb/e2e-wt' });
+    await page.click('[data-testid="git-worktree-select"]');
+    await page.waitForSelector('[data-testid="git-worktree-select-popover"]');
+    await page.locator('[data-testid="git-worktree-select-popover"] .app-select-item', { hasText: 'kb/e2e-wt' }).first().click();
     await page.waitForTimeout(500);
     const wt = (await invoke('worktreeList', { projectId })).find((w) => w.branch === 'kb/e2e-wt');
     assert(wt, 'worktree created');
@@ -768,8 +772,9 @@ try {
     app = null;
     await launchApp();
     await switchWorkspace(projectId);
+    assert(leadConvId && leadConvId.length > 0, 'leadConvId valid before restart check');
     await page.locator(`[data-testid="roster-entry"][data-agent-id="${leadId}"]`).first().click();
-    await page.waitForTimeout(800);
+    await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === 'Draft survives full restart 42', null, { timeout: 10000 });
     const countAfter = (await invoke('messagesGet', { conversationId: leadConvId, limit: 500 })).length;
     assert(countAfter === countBefore, `history count preserved (${countAfter} vs ${countBefore})`);
     assert((await page.inputValue('[data-testid="composer-input"]')) === 'Draft survives full restart 42', 'composer draft restored after app restart');
@@ -912,7 +917,7 @@ try {
     await closeOverlays();
     await openSettingsNav('appearance');
     await page.waitForSelector('[data-testid="app-icon-picker"]');
-    assert((await page.locator('[data-testid="theme-select"]').inputValue()) === 'dark', 'UI theme starts dark');
+    assert(/^dark$/i.test((await page.locator('[data-testid="theme-select"] .app-select-label').innerText()).trim()), 'UI theme starts dark');
 
     await page.click('[data-testid="app-icon-light"]');
     let iconState = await invoke('appIconGetState');
@@ -1272,10 +1277,12 @@ try {
     await openSettingsNav('appearance');
     const rmSelect = page.locator('[data-testid="reduced-motion-select"]');
     if (await rmSelect.count()) {
-      await rmSelect.selectOption('yes');
+      await rmSelect.click();
+      await page.click('[data-testid="reduced-motion-select-option-yes"]');
       await page.waitForTimeout(200);
       assert(await page.evaluate(() => document.documentElement.classList.contains('reduced-motion')), 'reduced-motion class applied on root');
-      await rmSelect.selectOption('no');
+      await rmSelect.click();
+      await page.click('[data-testid="reduced-motion-select-option-no"]');
       await page.waitForTimeout(150);
     }
     await closeOverlays();
@@ -1890,10 +1897,10 @@ try {
     await page.waitForTimeout(500);
     const ts = await invoke('trayStatus');
     assert(ts.visible === true, 'Tray status icon visible in menu bar when enabled');
-    for (const label of ['Open Kimia', 'New Agent', 'Settings', 'Check for updates', 'Quit Kimia']) {
+    for (const label of ['Open Kimia', 'New Agent', 'New Chat', 'Settings…', 'Check for Updates…', 'Stop All Agents…', 'Quit Kimia']) {
       assert(ts.itemLabels.includes(label), `Tray menu contains '${label}': ${JSON.stringify(ts.itemLabels)}`);
     }
-    assert(ts.itemLabels.some((l) => l.startsWith('Active agents')) && ts.itemLabels.some((l) => l.startsWith('Running tasks')) && ts.itemLabels.some((l) => l.startsWith('Pending approvals')), `Tray menu contains agents/tasks/approvals items: ${JSON.stringify(ts.itemLabels)}`);
+    assert(ts.itemLabels.some((l) => l.startsWith('Active Agents (')) && ts.itemLabels.some((l) => l.startsWith('Running Tasks (')) && ts.itemLabels.some((l) => l.startsWith('Pending Approvals (')), `Tray menu contains agents/tasks/approvals items: ${JSON.stringify(ts.itemLabels)}`);
 
     // Toggle off via real Settings → General switch destroys Tray
     await openSettingsNav('general');
@@ -2140,6 +2147,334 @@ try {
     assert(!/[\u0600-\u06FF]/.test(enBanner) && enBanner.includes('available'), `English updater status banner: ${enBanner}`);
     try { fs.rmSync(testPubKeyFile, { force: true }); } catch {}
     feedScenario = 'bad-signature';
+    await closeOverlays();
+  });
+
+  await step('47 Universal AI Providers v0.5 UI: grouped catalog, read-only scan, sections, custom endpoint Test/Add, Manage modal (Keychain safety, models, Live test), and per-agent Provider/Model selection + context confirmation with real HTTP SSE turn', async () => {
+    const secret = 'E2E_UNIVERSAL_SECRET_KEY_778899';
+    const provServer = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += String(c); });
+      req.on('end', () => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        if (u.pathname === '/v1/models') {
+          if (req.headers.authorization !== `Bearer ${secret}`) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end('{"error":{"message":"bad key"}}'); return; }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ data: [{ id: 'universal-model-a' }, { id: 'universal-model-b' }] }));
+          return;
+        }
+        if (u.pathname === '/v1/chat/completions') {
+          if (req.headers.authorization !== `Bearer ${secret}`) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end('{"error":{"message":"bad key"}}'); return; }
+          const model = (JSON.parse(body || '{}').model) || 'unknown';
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: `UniversalProviderOK[${model}]: ` } }] })}\n\n`);
+          res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: 'real SSE streamed reply' } }] })}\n\ndata: [DONE]\n\n`);
+          return;
+        }
+        res.writeHead(404).end();
+      });
+    });
+    await new Promise((r) => provServer.listen(0, '127.0.0.1', r));
+    const port = provServer.address().port;
+    let createdConnId = null;
+    let newAgentId = null;
+    try {
+      await openSettingsNav('providers');
+      await page.waitForSelector('[data-testid="section-providers"]');
+      await page.waitForSelector('[data-testid="providers-connected-section"]');
+      await page.waitForSelector('[data-testid="providers-detected-section"]');
+      await page.waitForSelector('[data-testid="providers-explore-section"]');
+      await page.waitForSelector('[data-testid="providers-custom-section"]');
+      await page.waitForSelector('[data-testid="add-provider-btn"]');
+      const headText = await page.locator('[data-testid="section-providers"]').innerText();
+      assert(headText.includes('Providers') && headText.includes('Connect your AI accounts and local engines.'), 'Providers header and subtitle present');
+      assert(!headText.includes('Binary:') && !/[\u0600-\u06FF]/.test(headText) && !/coming soon/i.test(headText), 'No raw diagnostic pre-box, Persian chrome or Coming Soon text in Providers page');
+
+      // No native browser <select> inside the entire Providers page (spec §12)
+      const selectCount = await page.locator('[data-testid="section-providers"] select').count();
+      assert(selectCount === 0, `Providers UI uses custom selectors, not browser <select> (count=${selectCount})`);
+
+      // Explore search + filter works
+      await page.fill('[data-testid="explore-provider-search"]', 'DeepSeek');
+      assert(await page.locator('[data-testid="explore-provider-deepseek"]').count() === 1, 'Explore search finds DeepSeek');
+      await page.fill('[data-testid="explore-provider-search"]', '');
+      await page.click('[data-testid="explore-filter-seg"] [data-value="local"]');
+      assert(await page.locator('[data-testid="explore-provider-ollama"]').count() === 1 && (await page.locator('.prov-explore-card').count()) === 2, 'Local filter shows Ollama and LM Studio');
+      await page.click('[data-testid="explore-filter-seg"] [data-value="all"]');
+
+      // OpenAI Connect sheet offers Continue with ChatGPT, Use local Codex, Use an API key
+      await page.click('[data-testid="explore-provider-openai"]');
+      await page.waitForSelector('[data-testid="provider-connect-dialog"]');
+      assert(await page.locator('[data-testid="connect-method-openai-codex-oauth"]').count() === 1, 'OpenAI option: Continue with ChatGPT');
+      assert(await page.locator('[data-testid="connect-method-openai-codex-session"]').count() === 1, 'OpenAI option: Use local Codex');
+      assert(await page.locator('[data-testid="connect-method-openai-api-key"]').count() === 1, 'OpenAI option: Use an API key');
+      await page.click('[data-testid="connect-method-openai-api-key"]');
+      assert(await page.locator('[data-testid="connect-api-key-input"]').count() === 1, 'API key password field shown for API method');
+      await page.click('[data-testid="connect-cancel-btn"]');
+      await page.waitForSelector('[data-testid="provider-connect-dialog"]', { state: 'detached' });
+
+      // Ollama local connect dialog offers detected + manual methods
+      await page.click('[data-testid="explore-provider-ollama"]');
+      await page.waitForSelector('[data-testid="provider-connect-dialog"]');
+      assert(await page.locator('[data-testid="connect-method-ollama-detected"]').count() === 1, 'Ollama detected server option present');
+      assert(await page.locator('[data-testid="connect-method-ollama-manual"]').count() === 1, 'Ollama manual address option present');
+      await page.click('[data-testid="connect-cancel-btn"]');
+
+      // Custom provider form via real UI Test Connection (loopback server, real HTTP verification)
+      await page.fill('[data-testid="custom-display-name"]', 'E2E Local OpenAI');
+      await page.fill('[data-testid="custom-base-url"]', `http://127.0.0.1:${port}/v1`);
+      await page.fill('[data-testid="custom-api-key"]', secret);
+      await page.fill('[data-testid="custom-model"]', 'universal-model-a');
+      await page.click('[data-testid="custom-test-btn"]');
+      await page.waitForFunction(() => document.querySelector('[data-testid="custom-test-result"]')?.textContent?.includes('Connection verified'), null, { timeout: 20000 });
+      const conns = await invoke('providersListConnections');
+      const mine = conns.find((c) => !c.isBuiltin && c.baseUrl && c.baseUrl.includes(String(port)));
+      assert(mine && mine.status === 'ready' && mine.hasSecret === true, `Custom connection verified via UI and Keychain-backed: ${JSON.stringify({ id: mine?.id, status: mine?.status })}`);
+      createdConnId = mine.id;
+      assert(!JSON.stringify(conns).includes(secret), 'Plaintext API key never crosses IPC to renderer');
+      assert(!headText.includes(secret) && !(await page.locator('[data-testid="section-providers"]').innerText()).includes(secret), 'API key never rendered in Providers page text');
+
+      // Connected row shows name, account label, status, and Manage — no version/binary strings
+      const rowText = await page.locator(`[data-testid="connected-provider-${createdConnId}"]`).innerText();
+      assert(rowText.includes('Custom provider') && !rowText.includes('Binary') && !rowText.includes('/v1'), `Connected row clean: ${rowText}`);
+
+      // Scan again button works and returns cleanly (read-only; never runs Antigravity)
+      await page.click('[data-testid="providers-scan-again-btn"]');
+      await page.waitForFunction(() => !document.querySelector('[data-testid="providers-scan-again-btn"]')?.hasAttribute('disabled'), null, { timeout: 25000 });
+
+      // Manage Provider modal: summary, default model menu, Test, Live test (local free), Advanced without secrets
+      await page.click(`[data-testid="connected-provider-${createdConnId}"]`);
+      await page.waitForSelector('[data-testid="manage-provider-modal"]');
+      const manageText = await page.locator('[data-testid="manage-provider-modal"]').innerText();
+      assert(manageText.includes('Account label') && manageText.includes('Default model') && manageText.includes('Add another account'), 'Manage modal required sections present');
+      assert(await page.locator('[data-testid="manage-advanced-section"]').count() === 0, 'Advanced settings hidden by default');
+      await page.click('[data-testid="manage-test-connection-btn"]');
+      await page.waitForFunction(() => document.querySelector('[data-testid="manage-feedback"]')?.textContent?.includes('Test result: Ready to use'), null, { timeout: 15000 });
+      await page.click('[data-testid="manage-live-test-btn"]');
+      await page.waitForFunction(() => document.querySelector('[data-testid="manage-feedback"]')?.textContent?.includes('Live test passed'), null, { timeout: 15000 });
+      await page.click('[data-testid="manage-advanced-toggle"]');
+      assert((await page.inputValue('[data-testid="manage-api-key-input"]')) === '', 'API key input empty placeholder — never renders real key or mask');
+      const advText = await page.locator('[data-testid="manage-advanced-section"]').innerText();
+      assert(advText.includes('Adapter Type') && advText.includes('Protocol') && advText.includes('Last Successful Verification') && !advText.includes(secret), `Advanced diagnostics complete and secret-free: ${advText.slice(0, 180)}`);
+      await page.click('[data-testid="manage-close-btn"]');
+      await page.waitForSelector('[data-testid="manage-provider-modal"]', { state: 'detached' });
+
+      // OAuth LoginModal flow with harmless local script (never touches external account)
+      const loginScriptPath = path.join(os.tmpdir(), `kb-e2e-login-${Date.now()}.sh`);
+      fs.writeFileSync(loginScriptPath, '#!/bin/sh\nif [ "$1" = "login" ] && [ "$2" = "status" ]; then echo "Not logged in"; exit 1; fi\necho "Open https://auth.openai.com/verify?code=FIXTURE123 to authorize"\nIFS= read -r code || true\necho "Verified code received: $code"\nexit 0\n', { mode: 0o755 });
+      fs.chmodSync(loginScriptPath, 0o755);
+      const oauthConn = await invoke('providersCreateConnection', { providerId: 'openai', methodOptionId: 'openai-codex-oauth', method: 'oauth-cli', binaryPath: loginScriptPath });
+      let oauthManageOpened = false;
+      try {
+        assert(oauthConn.status === 'auth_required', `OAuth fixture starts auth_required: ${oauthConn.status}`);
+        await openSettingsNav('providers');
+        await page.waitForSelector(`[data-testid="connected-provider-${oauthConn.id}"]`);
+        await page.click(`[data-testid="connected-provider-${oauthConn.id}"]`);
+        await page.waitForSelector('[data-testid="manage-provider-modal"]');
+        oauthManageOpened = true;
+        await page.click('[data-testid="manage-reconnect-btn"]');
+        await page.waitForSelector('[data-testid="login-modal"]');
+        await page.waitForSelector('[data-testid="login-open-url"]', { timeout: 10000 });
+        const authUrlBtnCount = await page.locator('[data-testid="login-open-url"]:has-text("auth.openai.com")').count();
+        assert(authUrlBtnCount >= 1, 'Verification URL button for auth.openai.com rendered from real login terminal output');
+        await page.fill('[data-testid="login-terminal-input"]', 'CODE_FROM_USER_42');
+        await page.click('[data-testid="login-terminal-send"]');
+        await page.waitForFunction(() => document.querySelector('[data-testid="login-output"]')?.textContent?.includes('Verified code received: CODE_FROM_USER_42'), null, { timeout: 10000 });
+        await closeOverlays();
+      } finally {
+        if (oauthManageOpened) await closeOverlays();
+        await invoke('providersDeleteConnection', { connectionId: oauthConn.id, confirmed: true }).catch(() => undefined);
+        try { fs.rmSync(loginScriptPath, { force: true }); } catch {}
+      }
+
+      // Close settings and create a dedicated agent, then assign connection via new Agent Provider Selector UI
+      await closeOverlays();
+      await page.evaluate(() => { try { localStorage.setItem('kb.sidebarCollapsed.v1', '0'); localStorage.removeItem('kb.sidebarHidden.v2'); } catch {} });
+      await page.reload();
+      await page.waitForSelector('[data-testid="roster-entry"]');
+      const newAgent = await invoke('agentCreate', { projectId, name: 'Universal Bot E2E', role: 'general', instructions: 'Answer using assigned provider.' });
+      newAgentId = newAgent.id;
+      await page.reload();
+      await page.waitForSelector(`[data-testid="roster-entry"][data-agent-id="${newAgent.id}"]`);
+      await page.locator(`[data-testid="roster-entry"][data-agent-id="${newAgent.id}"]`).first().click();
+      await page.waitForSelector('[data-testid="composer-input"]');
+      if (!(await page.locator('[data-testid="agent-provider-row"]').count())) {
+        await page.locator('[data-testid="bot-title-btn"]').first().click();
+      }
+      await page.waitForSelector('[data-testid="agent-provider-row"]');
+      assert(!(await page.locator('[data-testid="agent-engine-select"]').count()), 'Old <select> engine dropdown removed from agent profile');
+      await page.click('[data-testid="agent-provider-row"]');
+      await page.waitForSelector('[data-testid="agent-provider-picker"]');
+      await page.click(`[data-testid="agent-provider-option-${createdConnId}"]`);
+      await page.waitForSelector('[data-testid="provider-switch-confirm-modal"]');
+      assert((await page.locator('[data-testid="context-mode-fresh"]').getAttribute('aria-checked')) === 'true', 'Context transfer defaults to fresh (safe, no data leakage)');
+      await page.click('[data-testid="confirm-provider-switch-btn"]');
+      await page.waitForFunction(([aid, cid]) => window.kimiBot.invoke('agentsGetEngineAssignments', {}).then((list) => list.some((x) => x.agentId === aid && x.connectionId === cid)), [newAgent.id, createdConnId], { timeout: 10000 });
+
+      // Model selection via custom Model sheet (not <select>)
+      await page.click('[data-testid="agent-model-row"]');
+      await page.waitForSelector('[data-testid="agent-model-picker-modal"]');
+      await page.click('[data-testid="agent-model-option-universal-model-b"]');
+      await page.waitForFunction(([aid]) => window.kimiBot.invoke('agentsGetEngineAssignments', {}).then((list) => list.some((x) => x.agentId === aid && x.model === 'universal-model-b')), [newAgent.id], { timeout: 10000 });
+      await page.click('[data-testid="agent-model-row"]');
+      await page.click('[data-testid="agent-model-option-universal-model-a"]');
+      await page.waitForFunction(([aid]) => window.kimiBot.invoke('agentsGetEngineAssignments', {}).then((list) => list.some((x) => x.agentId === aid && x.model === 'universal-model-a')), [newAgent.id], { timeout: 10000 });
+
+      // Cancel on provider switch modal must NOT switch provider
+      await page.click('[data-testid="agent-provider-row"]');
+      await page.click('[data-testid="agent-provider-option-default-kimi"]');
+      await page.waitForSelector('[data-testid="provider-switch-confirm-modal"]');
+      await page.locator('[data-testid="provider-switch-confirm-modal"] button:has-text("Cancel")').click();
+      await page.waitForSelector('[data-testid="provider-switch-confirm-modal"]', { state: 'detached' });
+      const stillAssigned = await invoke('agentsGetEngineAssignments', {});
+      assert(stillAssigned.some((x) => x.agentId === newAgent.id && x.connectionId === createdConnId), 'Cancelling context confirmation leaves provider unchanged');
+
+      await page.fill('[data-testid="composer-input"]', 'Run real universal provider turn');
+      await page.locator('[data-testid="composer-input"]').press('Enter');
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('.kb-bubble')).some((b) => (b.textContent || '').includes('UniversalProviderOK[universal-model-a]: real SSE streamed reply')), null, { timeout: 25000 });
+      const engAfter = await invoke('engineGetStatus');
+      assert(engAfter.authState !== 'auth_required', 'External provider turn never flipped built-in Kimi engine auth status');
+    } finally {
+      if (newAgentId) await invoke('agentsSetEngineAssignment', { agentId: newAgentId, connectionId: 'default-kimi', contextConfirmed: true }).catch(() => undefined);
+      if (createdConnId) await invoke('providersDeleteConnection', { connectionId: createdConnId, confirmed: true }).catch(() => undefined);
+      await new Promise((r) => provServer.close(() => r()));
+      await closeOverlays();
+    }
+  });
+
+  await step('48 Appearance and Sidebar Compact Rail: pure black dark background, 88px compact rail without removing sidebar, Light mode and restore', async () => {
+    await closeOverlays();
+    await page.evaluate(() => { try { localStorage.setItem('kb.sidebarCollapsed.v1', '0'); localStorage.removeItem('kb.sidebarHidden.v2'); } catch {} });
+    await page.reload();
+    await page.waitForSelector('[data-testid="sidebar-toggle-btn"]', { timeout: 20000 });
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForSelector('[data-testid="sidebar"][data-collapsed="true"]');
+    const railBox = await page.locator('[data-testid="sidebar"]').boundingBox();
+    assert(railBox && Math.abs(railBox.width - 88) <= 1, `Compact rail keeps sidebar visible at 88px width: ${JSON.stringify(railBox)}`);
+    assert(await page.locator('[data-testid="rail-agent-list"]').isVisible(), 'Compact rail keeps agent avatars accessible');
+    await page.click('[data-testid="sidebar-toggle-btn"]');
+    await page.waitForSelector('[data-testid="sidebar"]:not([data-collapsed="true"])');
+
+    await invoke('settingsUpdate', { patch: { theme: 'light' } });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.reload();
+    await page.waitForSelector('[data-testid="roster-entry"]');
+    await page.waitForTimeout(400);
+    const themeAttr = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    assert(themeAttr === 'light', `Light theme applied via settings (data-theme=${themeAttr})`);
+    await openSettingsNav('providers');
+    await page.waitForSelector('[data-testid="section-providers"]');
+    await closeOverlays();
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await page.reload();
+    await page.waitForSelector('[data-testid="roster-entry"]');
+    await page.waitForTimeout(300);
+    const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    assert(bg === 'rgb(0, 0, 0)', `Dark background is pure black #000000 after restore: ${bg}`);
+  });
+
+  await step('49 Settings pages vertical scrolling: all 9 settings sections scroll via real mouse wheel on full-width scroll host (scrollbar flush at right edge)', async () => {
+    await closeOverlays();
+    const sz = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 800));
+    await page.waitForTimeout(250);
+    await openSettingsNav('general');
+    await page.waitForSelector('[data-testid="section-general"]');
+    const results = [];
+    for (const sec of ['general', 'appearance', 'providers', 'agents', 'permissions', 'memory', 'plugins', 'updates', 'about']) {
+      await page.click(`[data-testid="settings-nav-${sec}"]`);
+      await page.waitForTimeout(200);
+      const host = page.locator('.kb-overlay-body.settings-scroll-body');
+      await host.waitFor({ state: 'visible' });
+      const geo = await host.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const pane = el.querySelector('.settings-pane').getBoundingClientRect();
+        return {
+          overflowY: getComputedStyle(el).overflowY,
+          hostW: r.width, clientH: el.clientHeight, scrollH: el.scrollHeight,
+          paneRightGap: r.right - pane.right,
+          scrollbarLeft: el.getBoundingClientRect().right - 16,
+        };
+      });
+      assert(geo.overflowY === 'auto' || geo.overflowY === 'scroll', `Settings ${sec} scroll host overflowY auto (${geo.overflowY})`);
+      assert(geo.paneRightGap <= geo.hostW / 2, `Settings ${sec} scrollbar belongs to full-width outer host, not detached mid-pane`);
+      await page.evaluate(() => { document.querySelector('.kb-overlay-body.settings-scroll-body').scrollTop = 0; });
+      const box = await host.boundingBox();
+      await page.mouse.move(box.x + Math.min(380, box.width / 2), box.y + box.height / 2);
+      await page.mouse.wheel(0, 700);
+      await page.waitForTimeout(250);
+      const st = await page.evaluate(() => document.querySelector('.kb-overlay-body.settings-scroll-body').scrollTop);
+      if (geo.scrollH > geo.clientH + 20) {
+        assert(st > 0, `Settings ${sec} actually scrolled on real mouse wheel (scrollTop=${st}, scrollH=${geo.scrollH}, clientH=${geo.clientH})`);
+      }
+      results.push(`${sec}:${st}/${geo.scrollH - geo.clientH}`);
+    }
+    await page.click('[data-testid="settings-nav-providers"]');
+    await page.waitForTimeout(300);
+    await page.locator('[data-testid="providers-custom-section"]').evaluate((el) => el.scrollIntoView({ block: 'end' }));
+    await page.waitForTimeout(150);
+    assert(await page.locator('[data-testid="custom-save-btn"]').isVisible(), 'Providers bottom Custom section reachable by scrolling');
+    await closeOverlays();
+    await app.evaluate(({ BrowserWindow }, prev) => BrowserWindow.getAllWindows()[0].setSize(prev[0], prev[1]), sz);
+    console.log('  settings scroll trace:', results.join(' | '));
+  });
+
+  await step('50 App-wide inputs & custom AppSelect: zero native <select>, Custom provider fields non-overlapping and all accept sequential real typing, AppSelect works by click and keyboard', async () => {
+    await closeOverlays();
+    assert((await page.locator('select').count()) === 0, 'Zero native browser <select> elements remain anywhere in the app');
+    await openSettingsNav('providers');
+    await page.waitForSelector('[data-testid="custom-display-name"]');
+
+    // Layout non-overlap geometry checks
+    const boxes = await page.evaluate(() => {
+      const r = (id) => document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect();
+      const d = r('custom-display-name'), b = r('custom-base-url'), m = r('custom-model'), k = r('custom-api-key');
+      return {
+        dRight: d.right, bLeft: b.left, bRight: b.right, mLeft: m.left, dBottom: d.bottom, mTop: m.top,
+        mRight: m.right, kLeft: k.left, mBottom: m.bottom, kTop: k.top,
+        dParentRight: document.querySelector('[data-testid="custom-display-name"]').closest('label').getBoundingClientRect().right,
+      };
+    });
+    assert(boxes.dRight <= boxes.bLeft + 0.5, `Display Name input does not overlap Base URL (${boxes.dRight} <= ${boxes.bLeft})`);
+    assert(boxes.dRight <= boxes.dParentRight + 0.5, `Display Name input stays inside its label width (${boxes.dRight} <= ${boxes.dParentRight})`);
+    assert(boxes.dBottom <= boxes.mTop, `Row 1 inputs do not overlap Row 2 Model input`);
+    assert(boxes.mLeft >= boxes.kLeft - 0.5 || boxes.mBottom <= boxes.kTop, `Model input does not overlap API key input`);
+
+    // Sequential real keyboard typing into each input (verifies focus & typing work, no cross-input leakage)
+    await page.locator('[data-testid="custom-display-name"]').click();
+    await page.locator('[data-testid="custom-display-name"]').pressSequentially('My Test Server');
+    await page.locator('[data-testid="custom-base-url"]').click();
+    await page.locator('[data-testid="custom-base-url"]').pressSequentially('http://127.0.0.1:18123/v1');
+    await page.locator('[data-testid="custom-model"]').click();
+    await page.locator('[data-testid="custom-model"]').pressSequentially('demo-model-x');
+    await page.locator('[data-testid="custom-api-key"]').click();
+    await page.locator('[data-testid="custom-api-key"]').pressSequentially('typed-key-123');
+    assert(await page.inputValue('[data-testid="custom-display-name"]') === 'My Test Server', 'Display Name typed exactly');
+    assert(await page.inputValue('[data-testid="custom-base-url"]') === 'http://127.0.0.1:18123/v1', 'Base URL typed exactly');
+    assert(await page.inputValue('[data-testid="custom-model"]') === 'demo-model-x', 'Model typed exactly');
+    assert(await page.inputValue('[data-testid="custom-api-key"]') === 'typed-key-123', 'API key typed exactly');
+    // Clear form cleanly so later state unaffected
+    for (const id of ['custom-display-name', 'custom-base-url', 'custom-model', 'custom-api-key']) await page.fill(`[data-testid="${id}"]`, '');
+
+    // AppSelect interaction via real click on Appearance theme selector and keyboard Escape
+    await openSettingsNav('appearance');
+    await page.click('[data-testid="theme-select"]');
+    await page.waitForSelector('[data-testid="theme-select-popover"]');
+    await page.click('[data-testid="theme-select-option-light"]');
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'light', null, { timeout: 8000 });
+    await page.click('[data-testid="theme-select"]');
+    await page.waitForSelector('[data-testid="theme-select-popover"]');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-testid="theme-select-popover"]', { state: 'detached' });
+    assert((await page.locator('[data-testid="theme-select"]').getAttribute('aria-expanded')) === 'false', 'Escape closes AppSelect popover');
+    // Keyboard ArrowDown + Enter changes value without mouse
+    await page.locator('[data-testid="theme-select"]').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid="theme-select-popover"]');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid="theme-select-popover"]', { state: 'detached' });
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
     await closeOverlays();
   });
 

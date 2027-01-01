@@ -1,6 +1,6 @@
 {
   "mode": "fixture ACP subprocess (FakeKimiForTests) + real Electron UI + real PTY + real MCP server + real sandboxed browser view",
-  "passed": 46,
+  "passed": 50,
   "failed": 0,
   "results": [
     {
@@ -225,6 +225,26 @@
     },
     {
       "name": "45 macOS Tray real close/activate lifecycle, English-only Tray & updater, and Updater gating with signed feed",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "47 Universal AI Providers v0.5 UI: grouped catalog, read-only scan, sections, custom endpoint Test/Add, Manage modal (Keychain safety, models, Live test), and per-agent Provider/Model selection + context confirmation with real HTTP SSE turn",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "48 Appearance and Sidebar Compact Rail: pure black dark background, 88px compact rail without removing sidebar, Light mode and restore",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "49 Settings pages vertical scrolling: all 9 settings sections scroll via real mouse wheel on full-width scroll host (scrollbar flush at right edge)",
+      "state": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "50 App-wide inputs & custom AppSelect: zero native <select>, Custom provider fields non-overlapping and all accept sequential real typing, AppSelect works by click and keyboard",
       "state": "PASS",
       "detail": ""
     },

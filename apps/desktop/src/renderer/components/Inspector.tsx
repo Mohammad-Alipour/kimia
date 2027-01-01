@@ -4,6 +4,7 @@ import type { Artifact, AuditEvent } from '../types.js';
 import { api, fmtDateTime, fmtTime } from '../api.js';
 import { Badge, EmptyState, Modal, StatusBadge } from './common.js';
 import { useApp } from '../store.js';
+import { AppSelect } from './app-select.js';
 
 export type InspectorTab = 'changes' | 'files' | 'activity';
 
@@ -83,13 +84,7 @@ function ChangesTab(): React.ReactElement {
       <div className="form-grid-1">
         <div>
           <label className="field-label">{'Repository'}</label>
-          <select className="select" value={repoId} onChange={(e) => { setRepoId(e.target.value); setSelectedWt(''); }} data-testid="git-repo-select">
-            {project.repos.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.canonicalPath.split('/').pop()} ({r.branch ?? 'non-git'})
-              </option>
-            ))}
-          </select>
+          <AppSelect testId="git-repo-select" value={repoId} onChange={(v) => { setRepoId(v); setSelectedWt(''); }} options={project.repos.map((r) => ({ value: r.id, label: `${r.canonicalPath.split('/').pop()} (${r.branch ?? 'non-git'})` }))} />
         </div>
         <div className="row-wrap">
           <button className="btn btn-sm grow" onClick={() => void load()}>
@@ -108,14 +103,7 @@ function ChangesTab(): React.ReactElement {
             <span className="small" style={{ fontWeight: 600 }}>
               <GitBranch size={12} style={{ display: 'inline' }} /> Isolated worktrees
             </span>
-            <select className="select" style={{ width: 'auto', minWidth: 120, fontSize: 11.5 }} value={selectedWt} onChange={(e) => setSelectedWt(e.target.value)}>
-              <option value="">{'Main checkout diff'}</option>
-              {worktrees.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.branch}
-                </option>
-              ))}
-            </select>
+            <AppSelect testId="git-worktree-select" size="sm" style={{ width: 'auto', minWidth: 140 }} value={selectedWt} onChange={setSelectedWt} options={[{ value: '', label: 'Main checkout diff' }, ...worktrees.map((w) => ({ value: w.id, label: w.branch }))]} />
           </div>
           {diffData && (
             <div className="kb-target-box mt-8 small" data-testid="git-target-box" dir="ltr">

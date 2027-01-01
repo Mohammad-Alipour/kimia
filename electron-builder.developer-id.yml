@@ -33,6 +33,18 @@ extraResources:
     to: resources/trayTemplate.png
   - from: resources/trayTemplate@2x.png
     to: resources/trayTemplate@2x.png
+  - from: resources/trayTemplate-running.png
+    to: resources/trayTemplate-running.png
+  - from: resources/trayTemplate-running@2x.png
+    to: resources/trayTemplate-running@2x.png
+  - from: resources/trayTemplate-pending.png
+    to: resources/trayTemplate-pending.png
+  - from: resources/trayTemplate-pending@2x.png
+    to: resources/trayTemplate-pending@2x.png
+  - from: resources/trayTemplate-error.png
+    to: resources/trayTemplate-error.png
+  - from: resources/trayTemplate-error@2x.png
+    to: resources/trayTemplate-error@2x.png
 asar: true
 npmRebuild: false
 buildDependenciesFromSource: false

@@ -200,6 +200,7 @@ export class TerminalManager {
   kill(id: string): void {
     const t = this.terms.get(id);
     if (!t || t.info.exited) return;
+    try { t.proc.stdin.end(); } catch { /* ignore */ }
     try {
       if (t.proc.pid) {
         try {

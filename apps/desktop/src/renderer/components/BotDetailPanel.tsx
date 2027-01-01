@@ -6,9 +6,11 @@ import {
 import type { Agent, BrowserTabInfo, MemoryEntry, McpServerDef, SkillInfo } from '../types.js';
 import { api, fmtDateTime, statusLabel } from '../api.js';
 import { Modal, StatusBadge } from './common.js';
+import { AgentEngineSelector } from './ProvidersHub.js';
 import { BotAvatar } from './BotAvatar.js';
 import { WorkspaceFilesPanel, GitWorktreePanel } from './Inspector.js';
 import { useApp } from '../store.js';
+import { AppSelect } from './app-select.js';
 
 export function BotDetailPanel(): React.ReactElement | null {
   const { panel, project, agents, conversations, activeConversationId } = useApp();
@@ -212,7 +214,7 @@ function safeHost(u: string): string {
 // ---------------------------------------------------------------- Bot profile panel
 
 export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
-  const { setPanel, setProfileTab, profileTab, setAgentModal, showToast, refreshProjectData, activeConversationId, project, openPlugins, settings } = useApp();
+  const { setPanel, setProfileTab, profileTab, setAgentModal, showToast, refreshProjectData, activeConversationId, project, openPlugins } = useApp();
   const tOn = 'on';
   const tOff = 'off';
   const tabs = ['Overview', 'Knowledge', 'Memory', 'Routines', 'Files'];
@@ -265,8 +267,7 @@ export function BotProfilePanel({ bot }: { bot: Agent }): React.ReactElement {
           <>
             <section className="kb-panel-section">
               <h2>{'Model & workspace'}</h2>
-              <div className="small muted" dir="auto"><b>{'Model'}:</b> {bot.modelPref || settings.defaultModel || 'CLI session default'} · Kimi Code</div>
-              {project?.repos[0] && <div className="small dim mono mt-4" dir="ltr">{project.repos[0].canonicalPath}</div>}
+              <AgentEngineSelector bot={bot} />
             </section>
             <section className="kb-panel-section">
               <h2>{'Role & responsibilities'}</h2>
@@ -573,7 +574,7 @@ function RoutineFormModal({ agentId, onClose }: { agentId: string; onClose: () =
           <label className="field-label">{'Timezone'}<input className="input" value={tz} onChange={(e) => setTz(e.target.value)} /></label>
         </div>
         <div className="form-grid">
-          <label className="field-label">{'Missed run policy'}<select className="select" value={missedPolicy} onChange={(e) => setMissedPolicy(e.target.value as 'skip' | 'catch_up_once')}><option value="skip">{'Skip missed'}</option><option value="catch_up_once">{'Catch up once'}</option></select></label>
+          <label className="field-label">{'Missed run policy'}<AppSelect value={missedPolicy} onChange={(v) => setMissedPolicy(v as 'skip' | 'catch_up_once')} options={[{ value: 'skip', label: 'Skip missed' }, { value: 'catch_up_once', label: 'Catch up once' }]} /></label>
           <label className="field-label">{'Max run minutes'}<input className="input" type="number" min={1} max={240} value={maxRunMinutes} onChange={(e) => setMaxRunMinutes(Number(e.target.value))} /></label>
         </div>
         {previewErr ? <div className="small red">{previewErr}</div> : <div className="small muted">{'Next runs'}: {preview.map((p) => fmtDateTime(p)).join(' · ') || '…'}</div>}

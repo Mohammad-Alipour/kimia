@@ -1,0 +1,29 @@
+{
+  "source": "Installed Preview bundle on macOS (not dev server, not mockup)",
+  "bundlePath": "/Users/mohammadalipour/Applications/Kimia-0.5-Preview.app",
+  "executable": "/Users/mohammadalipour/Applications/Kimia-0.5-Preview.app/Contents/MacOS/Kimia",
+  "appVersion": "0.5.0",
+  "screenshots": [
+    "01-providers-page.png",
+    "02-connected-providers.png",
+    "03-detected-on-your-mac.png",
+    "04-explore-providers.png",
+    "05-connect-account-dialog.png",
+    "06-connect-api-key-dialog.png",
+    "07-connect-local-provider-dialog.png",
+    "08-manage-provider.png",
+    "09-multiple-accounts.png",
+    "10-agent-provider-selector.png",
+    "11-agent-model-selector.png",
+    "12-provider-switch-confirmation.png",
+    "13-auth-error-state.png",
+    "14-light-mode.png",
+    "15-compact-sidebar.png"
+  ],
+  "dataNote": {
+    "realMacData": "Detected on your Mac section and Kimi Code built-in row come from real read-only discovery on this Mac.",
+    "testData": "Two OpenAI accounts (\"Work account (test)\", \"Personal account (test)\"), Ollama connection (\"Local engine (test fixture)\"), Atlas Workspace and Atlas/Nova bots are isolated test fixtures connected to local loopback HTTP fixture servers in a temporary data directory. They were deleted after capture.",
+    "keychain": "Launched with --use-mock-keychain so macOS Keychain was never prompted or modified. No real API keys appear in any screenshot.",
+    "antigravity": "Antigravity desktop appears only as a filesystem-detected label in Detected; Antigravity was never launched or executed."
+  }
+}
