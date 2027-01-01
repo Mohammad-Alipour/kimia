@@ -231,6 +231,13 @@ export const AccountQuotaSnapshotSchema = z.object({
   stale: z.boolean().default(false),
   lastSyncedAt: z.string().nullable().default(null),
   lastError: z.string().nullable().default(null),
+  accountId: z.string().nullable().optional(),
+  lifetimeTokens: z.number().int().nonnegative().nullable().optional(),
+  peakDailyTokens: z.number().int().nonnegative().nullable().optional(),
+  currentStreakDays: z.number().int().nonnegative().nullable().optional(),
+  longestStreakDays: z.number().int().nonnegative().nullable().optional(),
+  dashboardUrl: z.string().nullable().optional(),
+  syncMethod: z.string().nullable().optional(),
 });
 export type AccountQuotaSnapshot = z.infer<typeof AccountQuotaSnapshotSchema>;
 

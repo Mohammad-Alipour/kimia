@@ -604,26 +604,43 @@ export class InsightsService {
   }): Promise<LiveQuotaSyncResult> {
     const res = await fetchOfficialAccountQuota(opts);
     const now = new Date().toISOString();
+    if (res.error) {
+      // Preserve last valid snapshot on transient failure; record last_error so UI shows Stale.
+      this.db.prepare(
+        `INSERT INTO account_quota_snapshots (connection_id, provider_id, snapshot_json, last_synced_at, last_error, updated_at)
+         VALUES (?, ?, '{}', NULL, ?, ?)
+         ON CONFLICT(connection_id) DO UPDATE SET
+           last_error = excluded.last_error,
+           updated_at = excluded.updated_at`,
+      ).run(opts.connectionId, opts.providerId, res.error, now);
+      return res;
+    }
     this.db.prepare(
       `INSERT INTO account_quota_snapshots (connection_id, provider_id, snapshot_json, last_synced_at, last_error, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, NULL, ?)
        ON CONFLICT(connection_id) DO UPDATE SET
          snapshot_json = excluded.snapshot_json,
-         last_synced_at = COALESCE(excluded.last_synced_at, account_quota_snapshots.last_synced_at),
-         last_error = excluded.last_error,
+         last_synced_at = excluded.last_synced_at,
+         last_error = NULL,
          updated_at = excluded.updated_at`,
     ).run(
       opts.connectionId,
       opts.providerId,
       JSON.stringify({
+        accountId: res.accountId ?? null,
         balanceNusd: res.balanceNusd,
         remainingCredits: res.remainingCredits,
         currency: res.currency,
         subscriptionPlan: res.subscriptionPlan,
         windows: res.windows,
+        lifetimeTokens: res.lifetimeTokens ?? null,
+        peakDailyTokens: res.peakDailyTokens ?? null,
+        currentStreakDays: res.currentStreakDays ?? null,
+        longestStreakDays: res.longestStreakDays ?? null,
+        dashboardUrl: res.dashboardUrl ?? null,
+        syncMethod: res.syncMethod ?? (res.supported ? 'api' : 'unavailable'),
       }),
-      res.error ? null : now,
-      res.error,
+      now,
       now,
     );
     return res;
@@ -690,11 +707,16 @@ export class InsightsService {
         if (parts.length > 0) estCost = sumNusdNullable(parts);
       }
       const lastSyncedAt = snapRow?.last_synced_at ?? null;
-      const stale = lastSyncedAt ? now - new Date(lastSyncedAt).getTime() > 6 * 3_600_000 : false;
+      const lastError = snapRow?.last_error ?? null;
+      const stale = Boolean(lastError && lastSyncedAt) || (lastSyncedAt ? now - new Date(lastSyncedAt).getTime() > 30 * 60_000 : false);
       const totalUsageNote =
-        cap.accountQuota === 'provider_reported' || cap.accountBalance === 'provider_reported'
-          ? 'Provider exposes partial/live account telemetry. Kimia-recorded usage is shown separately below.'
-          : 'This provider does not expose total account balance or rolling quota via an official API. Only usage recorded inside Kimia is shown.';
+        cap.accountQuota === 'provider_reported' || cap.accountBalance === 'provider_reported' || parsed.syncMethod === 'app-server'
+          ? 'Synced via official provider interface. Kimia activity is shown in the Activity tab.'
+          : (conn.providerId === 'moonshot' && !conn.hasSecret
+            ? 'Kimi Code CLI runs /usage only in its fullscreen TUI; no non-interactive quota API.'
+            : conn.providerId === 'anthropic'
+              ? 'Claude Code requires folder trust before /usage; no non-interactive quota flag.'
+              : 'No official non-interactive quota API exposed by this provider.');
       return {
         connectionId: conn.id,
         providerId: conn.providerId,
@@ -716,7 +738,14 @@ export class InsightsService {
         quotaSupport: cap.accountQuota,
         stale,
         lastSyncedAt,
-        lastError: snapRow?.last_error ?? null,
+        lastError,
+        accountId: parsed.accountId ?? null,
+        lifetimeTokens: typeof parsed.lifetimeTokens === 'number' ? parsed.lifetimeTokens : null,
+        peakDailyTokens: typeof parsed.peakDailyTokens === 'number' ? parsed.peakDailyTokens : null,
+        currentStreakDays: typeof parsed.currentStreakDays === 'number' ? parsed.currentStreakDays : null,
+        longestStreakDays: typeof parsed.longestStreakDays === 'number' ? parsed.longestStreakDays : null,
+        dashboardUrl: parsed.dashboardUrl ?? null,
+        syncMethod: parsed.syncMethod ?? null,
       };
     });
   }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   RefreshCw,
   Download,
@@ -281,6 +281,8 @@ export function InsightsView(): React.ReactElement {
   const [newBudgetUsd, setNewBudgetUsd] = useState('10');
   const [newBudgetPeriod, setNewBudgetPeriod] = useState<'daily' | 'weekly' | 'monthly'>('monthly');
   const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
+  const [syncStatus, setSyncStatus] = useState<Record<string, 'syncing' | 'ok' | 'error'>>({});
+  const autoSyncedRef = useRef(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -524,28 +526,71 @@ export function InsightsView(): React.ReactElement {
   };
 
   const handleRefreshQuota = async (connectionId: string) => {
+    setSyncStatus((s) => ({ ...s, [connectionId]: 'syncing' }));
     try {
       const res = (await api('insightsRefreshAccountQuota', { connectionId })) as { supported: boolean; note: string; error: string | null };
-      if (res.error) setToast(`Quota sync error: ${res.error}`);
-      else setToast(res.note);
+      if (res.error) {
+        setSyncStatus((s) => ({ ...s, [connectionId]: 'error' }));
+        setToast(`Quota sync error: ${res.error}`);
+      } else {
+        setSyncStatus((s) => ({ ...s, [connectionId]: 'ok' }));
+        setToast(res.note);
+      }
       await loadAll();
     } catch (err) {
+      setSyncStatus((s) => ({ ...s, [connectionId]: 'error' }));
       setToast(`Quota sync failed: ${(err as Error).message}`);
     }
   };
 
-  const handleRefreshAllQuotas = async () => {
+  const handleRefreshAllQuotas = useCallback(async (onlyStale = false) => {
+    const targets = onlyStale
+      ? accounts.filter((a) => !a.lastSyncedAt || a.stale)
+      : accounts;
+    if (targets.length === 0) return;
     setLoading(true);
+    let ok = 0;
+    let failed = 0;
     try {
-      for (const acc of accounts) {
-        try { await api('insightsRefreshAccountQuota', { connectionId: acc.connectionId }); } catch { /* per-account error recorded in DB */ }
+      for (const acc of targets) {
+        setSyncStatus((s) => ({ ...s, [acc.connectionId]: 'syncing' }));
+        try {
+          const res = (await api('insightsRefreshAccountQuota', { connectionId: acc.connectionId })) as { error: string | null };
+          if (res.error) {
+            failed++;
+            setSyncStatus((s) => ({ ...s, [acc.connectionId]: 'error' }));
+          } else {
+            ok++;
+            setSyncStatus((s) => ({ ...s, [acc.connectionId]: 'ok' }));
+          }
+        } catch {
+          failed++;
+          setSyncStatus((s) => ({ ...s, [acc.connectionId]: 'error' }));
+        }
       }
       await loadAll();
-      setToast('Refreshed connected accounts.');
+      if (!onlyStale) {
+        setToast(failed > 0 ? `Synced ${ok} account(s), ${failed} failed.` : `Synced ${ok} account(s).`);
+      }
     } finally {
       setLoading(false);
     }
-  };
+  }, [accounts, loadAll, setToast]);
+
+  // Auto-sync stale or never-synced accounts once when Usage opens, then every 5 min while open.
+  useEffect(() => {
+    if (autoSyncedRef.current || accounts.length === 0) return;
+    const needsSync = accounts.some((a) => !a.lastSyncedAt || a.stale);
+    autoSyncedRef.current = true;
+    if (needsSync) void handleRefreshAllQuotas(true);
+  }, [accounts, handleRefreshAllQuotas]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (accounts.length > 0) void handleRefreshAllQuotas(true);
+    }, 5 * 60_000);
+    return () => clearInterval(timer);
+  }, [accounts, handleRefreshAllQuotas]);
 
   const handleApplyRecommendation = async (connectionId: string | null, modelId: string) => {
     if (!connectionId || !activeAgentId) {
@@ -745,73 +790,103 @@ export function InsightsView(): React.ReactElement {
 
         {tab === 'accounts' && (
           <div className="ins-stack" data-testid="insights-accounts">
-            <div className="ins-note-box">
-              <span>
-                <strong>Account usage vs Kimia usage:</strong> Total provider account balance and rolling windows are shown separately from usage recorded inside Kimia.
-                Missing provider metrics are marked <em>Unavailable</em> — Kimia never runs paid inference prompts to probe quota.
-              </span>
-            </div>
-
             <div className="ins-card-grid">
-              {accounts.map((acc) => (
-                <section key={acc.connectionId} className="ins-card">
-                  <div className="ins-card-head">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <ProviderIcon brandKey={acc.providerId} size={28} iconSize={16} />
-                      <div>
-                        <h3>{acc.accountLabel}</h3>
-                        <div className="ins-sub-cell">{acc.providerId} · {acc.accountStatus}{acc.subscriptionPlan ? ` · ${acc.subscriptionPlan}` : ''}</div>
+              {accounts.map((acc) => {
+                const st = syncStatus[acc.connectionId];
+                const hasLiveQuota = acc.windows.length > 0 || acc.balanceNusd !== null || acc.remainingCredits !== null;
+                return (
+                  <section key={acc.connectionId} className="ins-card">
+                    <div className="ins-card-head">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <ProviderIcon brandKey={acc.providerId} size={28} iconSize={16} />
+                        <div>
+                          <h3>{acc.accountLabel}</h3>
+                          <div className="ins-sub-cell">
+                            {acc.providerId}
+                            {acc.subscriptionPlan ? ` · ${acc.subscriptionPlan.toUpperCase()}` : ''}
+                            {` · ${acc.accountStatus}`}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {acc.stale && <span className="ins-badge warn">Stale</span>}
+                        {st === 'error' && !acc.stale && <span className="ins-badge warn">Error</span>}
+                        <button
+                          className="btn btn-sm"
+                          onClick={() => void handleRefreshQuota(acc.connectionId)}
+                          disabled={st === 'syncing'}
+                          data-testid={`refresh-quota-${acc.connectionId}`}
+                        >
+                          <RefreshCw size={12} className={st === 'syncing' ? 'spin' : ''} /> Sync
+                        </button>
                       </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      {acc.stale && <span className="ins-badge warn">Stale</span>}
-                      <button className="btn btn-sm" onClick={() => void handleRefreshQuota(acc.connectionId)} data-testid={`refresh-quota-${acc.connectionId}`}>
-                        <RefreshCw size={12} /> Sync
-                      </button>
-                    </div>
-                  </div>
-                  <div className="ins-kv-list">
-                    <div className="ins-kv"><span>Balance</span><span>{acc.balanceNusd ? fmtNusd(acc.balanceNusd, acc.currency) : 'Unavailable'}</span></div>
-                    <div className="ins-kv"><span>Remaining credits</span><span>{acc.remainingCredits !== null ? acc.remainingCredits : 'Unavailable'}</span></div>
-                    <div className="ins-kv"><span>Available models</span><span>{acc.availableModelsCount}</span></div>
-                    <div className="ins-kv"><span>Kimia requests</span><span>{acc.kimiaRecordedRequests}</span></div>
-                    <div className="ins-kv"><span>Kimia tokens</span><span>{fmtTokens(acc.kimiaRecordedTokens)}</span></div>
-                    <div className="ins-kv"><span>Kimia est. cost</span><span>{fmtNusd(acc.kimiaEstimatedCostNusd)}</span></div>
-                    <div className="ins-kv"><span>Last synced</span><span>{acc.lastSyncedAt ? acc.lastSyncedAt.slice(0, 16).replace('T', ' ') : 'Never'}</span></div>
-                  </div>
-                  {acc.windows.length > 0 && (
-                    <div className="ins-windows">
-                      {acc.windows.map((w, idx) => {
-                        const pctRemaining = w.limit && w.remaining !== null && w.limit > 0
-                          ? Math.max(0, Math.min(100, Math.round((w.remaining / w.limit) * 100)))
-                          : null;
-                        return (
-                          <div key={idx} className="ins-window-block">
-                            <div className="ins-window-row">
-                              <span>{w.label}</span>
-                              <span>
-                                {w.unit === 'percent' && pctRemaining !== null
-                                  ? `${pctRemaining}% remaining`
-                                  : `${w.remaining ?? '—'} / ${w.limit ?? '—'} ${w.unit}`}
-                                {w.resetAt ? ` · Resets ${fmtCountdown(w.resetAt)}` : ''}
-                              </span>
-                            </div>
-                            {pctRemaining !== null && (
-                              <div className="ins-progress-track">
-                                <div
-                                  className={`ins-progress-fill ${pctRemaining <= 15 ? 'danger' : pctRemaining <= 30 ? 'warn' : ''}`}
-                                  style={{ width: `${pctRemaining}%` }}
-                                />
+
+                    {acc.windows.length > 0 && (
+                      <div className="ins-windows">
+                        {acc.windows.map((w, idx) => {
+                          const pctRemaining = w.limit && w.remaining !== null && w.limit > 0
+                            ? Math.max(0, Math.min(100, Math.round((w.remaining / w.limit) * 100)))
+                            : null;
+                          return (
+                            <div key={idx} className="ins-window-block">
+                              <div className="ins-window-row">
+                                <span>{w.label}</span>
+                                <span>
+                                  {w.unit === 'percent' && pctRemaining !== null
+                                    ? `${pctRemaining}% remaining`
+                                    : `${w.remaining ?? '—'} / ${w.limit ?? '—'} ${w.unit}`}
+                                  {w.resetAt ? ` · Resets ${fmtCountdown(w.resetAt)}` : ''}
+                                </span>
                               </div>
-                            )}
+                              {pctRemaining !== null && (
+                                <div className="ins-progress-track">
+                                  <div
+                                    className={`ins-progress-fill ${pctRemaining <= 15 ? 'danger' : pctRemaining <= 30 ? 'warn' : ''}`}
+                                    style={{ width: `${pctRemaining}%` }}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {(acc.balanceNusd !== null || acc.remainingCredits !== null || (typeof acc.lifetimeTokens === 'number' && acc.lifetimeTokens > 0)) && (
+                      <div className="ins-kv-list">
+                        {acc.balanceNusd !== null && (
+                          <div className="ins-kv"><span>Balance</span><span>{fmtNusd(acc.balanceNusd, acc.currency)}</span></div>
+                        )}
+                        {acc.remainingCredits !== null && (
+                          <div className="ins-kv"><span>Remaining credits</span><span>{acc.remainingCredits}</span></div>
+                        )}
+                        {typeof acc.lifetimeTokens === 'number' && acc.lifetimeTokens > 0 && (
+                          <div className="ins-kv">
+                            <span>Lifetime tokens</span>
+                            <span>{fmtTokens(acc.lifetimeTokens)}{acc.currentStreakDays ? ` · ${acc.currentStreakDays}d streak` : ''}</span>
                           </div>
-                        );
-                      })}
+                        )}
+                      </div>
+                    )}
+
+                    {!hasLiveQuota && (
+                      <div className="ins-footnote">{acc.providerTotalUsageNote}</div>
+                    )}
+
+                    {acc.lastError && (
+                      <div className="ins-footnote" style={{ color: 'var(--warn, #e5a93c)' }}>{acc.lastError}</div>
+                    )}
+
+                    <div className="ins-kv-list" style={{ marginTop: 6 }}>
+                      <div className="ins-kv">
+                        <span>Last synced</span>
+                        <span>{acc.lastSyncedAt ? acc.lastSyncedAt.slice(0, 16).replace('T', ' ') : 'Never'}</span>
+                      </div>
                     </div>
-                  )}
-                  <div className="ins-footnote">{acc.providerTotalUsageNote}</div>
-                </section>
-              ))}
+                  </section>
+                );
+              })}
             </div>
 
             <section className="ins-card" data-testid="insights-budgets">
@@ -873,12 +948,11 @@ export function InsightsView(): React.ReactElement {
               )}
             </section>
 
-            <section className="ins-card">
-              <div className="ins-card-head">
-                <h3>Provider Usage Capability Matrix</h3>
-                <span className="ins-muted-sm">Verified 2027-01-01</span>
-              </div>
-              <div className="ins-table-scroll">
+            <details className="ins-card" data-testid="insights-advanced-details">
+              <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>
+                Advanced Details — Provider Usage Capability Matrix
+              </summary>
+              <div className="ins-table-scroll" style={{ marginTop: 10 }}>
                 <table className="ins-table">
                   <thead>
                     <tr>
@@ -913,7 +987,7 @@ export function InsightsView(): React.ReactElement {
                   </tbody>
                 </table>
               </div>
-            </section>
+            </details>
           </div>
         )}
 

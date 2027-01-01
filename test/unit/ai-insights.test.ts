@@ -788,7 +788,7 @@ describe('AI Insights v0.6.0 — Release Hardening (pre-request budget, blocked 
     expect(svc.listBenchmarkRuns().find((r) => r.id === started.id)?.status).toBe('cancelled');
   });
 
-  it('syncs official app-server 5-hour and weekly rate limits without paid inference', async () => {
+  it('syncs official app-server 5-hour and weekly rate limits with full initialized handshake, rateLimitsByLimitId, usage summary, and stale retention', async () => {
     const fs = await import('node:fs');
     const os = await import('node:os');
     const path = await import('node:path');
@@ -798,31 +798,53 @@ describe('AI Insights v0.6.0 — Release Hardening (pre-request budget, blocked 
       bin,
       `#!/usr/bin/env node
 const readline = require('readline');
+let sawInitialized = false;
 const rl = readline.createInterface({ input: process.stdin });
 rl.on('line', (line) => {
   const m = JSON.parse(line);
   if (m.method === 'initialize') {
     process.stdout.write(JSON.stringify({ id: m.id, result: { ok: true } }) + '\\n');
+  } else if (m.method === 'initialized') {
+    sawInitialized = true;
+  } else if (m.method === 'account/read') {
+    process.stdout.write(JSON.stringify({ id: m.id, result: { account: null, userId: 'acct-123' } }) + '\\n');
   } else if (m.method === 'account/rateLimits/read') {
+    if (!sawInitialized) {
+      process.stdout.write(JSON.stringify({ id: m.id, error: { message: 'missing initialized' } }) + '\\n');
+      return;
+    }
     process.stdout.write(JSON.stringify({
       id: m.id,
       result: {
-        rateLimits: {
-          planType: 'plus',
-          primary: { usedPercent: 26, windowDurationMins: 300, resetsAt: 1798792029 },
-          secondary: { usedPercent: 4, windowDurationMins: 10080, resetsAt: 1799378829 },
-          credits: { hasCredits: false, unlimited: false, balance: '0' },
+        accountId: 'acct-123',
+        rateLimitsByLimitId: {
+          codex: {
+            limitId: 'codex',
+            planType: 'plus',
+            primary: { usedPercent: 26, windowDurationMins: 300, resetsAt: 1798792029 },
+            secondary: { usedPercent: 4, windowDurationMins: 10080, resetsAt: 1799378829 },
+            credits: { hasCredits: false, unlimited: false, balance: '0' },
+          },
         },
       },
     }) + '\\n');
-    process.exit(0);
+  } else if (m.method === 'account/usage/read') {
+    process.stdout.write(JSON.stringify({
+      id: m.id,
+      result: {
+        summary: { lifetimeTokens: 749411058, peakDailyTokens: 224301630, currentStreakDays: 9, longestStreakDays: 9 },
+      },
+    }) + '\\n');
   }
 });
 `,
       { mode: 0o755 },
     );
     try {
-      const res = await fetchOfficialAccountQuota({
+      const appDb = new AppDatabase(':memory:');
+      const svc = new InsightsService(appDb.db);
+      const res = await svc.refreshAccountQuota({
+        connectionId: 'conn-codex',
         providerId: 'openai',
         apiKey: null,
         cliKind: 'codex',
@@ -830,11 +852,43 @@ rl.on('line', (line) => {
       });
       expect(res.supported).toBe(true);
       expect(res.error).toBeNull();
+      expect(res.accountId).toBe('acct-123');
       expect(res.subscriptionPlan).toBe('plus');
+      expect(res.lifetimeTokens).toBe(749411058);
+      expect(res.currentStreakDays).toBe(9);
       expect(res.windows).toHaveLength(2);
       expect(res.windows[0]).toMatchObject({ kind: 'five_hour', label: '5-hour limit', used: 26, remaining: 74, unit: 'percent' });
       expect(res.windows[1]).toMatchObject({ kind: 'weekly', label: 'Weekly limit', used: 4, remaining: 96, unit: 'percent' });
       expect(res.remainingCredits).toBeNull();
+
+      // Transient failure on subsequent sync MUST retain prior valid windows & mark stale.
+      const errRes = await svc.refreshAccountQuota({
+        connectionId: 'conn-codex',
+        providerId: 'openai',
+        apiKey: null,
+        cliKind: 'codex',
+        binaryPath: path.join(dir, 'does-not-exist'),
+      });
+      expect(errRes.error).toBeTruthy();
+      const [snap] = svc.getAccountsAndLimits([{
+        id: 'conn-codex',
+        providerId: 'openai',
+        method: 'codex-oauth',
+        label: 'Codex',
+        accountLabel: 'Codex',
+        status: 'ready',
+        verificationLevel: 'authenticated',
+        hasSecret: false,
+        models: [],
+        capabilities: 'full-agent',
+        isDefault: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      } as unknown as ProviderConnectionPublic]);
+      expect(snap!.stale).toBe(true);
+      expect(snap!.windows).toHaveLength(2);
+      expect(snap!.lifetimeTokens).toBe(749411058);
+      expect(snap!.lastError).toBeTruthy();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

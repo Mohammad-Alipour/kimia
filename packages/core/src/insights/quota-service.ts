@@ -6,12 +6,18 @@ import { usdStringToNusd } from './pricing.js';
 export interface LiveQuotaSyncResult {
   supported: boolean;
   providerId: string;
+  accountId?: string | null;
   balanceNusd: string | null;
   remainingCredits: number | null;
   currency: string;
   subscriptionPlan: string | null;
   windows: QuotaWindow[];
+  lifetimeTokens?: number | null;
+  peakDailyTokens?: number | null;
+  currentStreakDays?: number | null;
+  longestStreakDays?: number | null;
   dashboardUrl?: string | null;
+  syncMethod?: string | null;
   note: string;
   error: string | null;
   httpStatus?: number;
@@ -29,21 +35,37 @@ function windowMetaFromDuration(mins: number | null | undefined, idx: number): {
 }
 
 /**
- * Queries official Codex / GapCode stdio `app-server` for `account/rateLimits/read`.
+ * Queries official Codex / GapCode stdio `app-server` using the full JSON-RPC handshake:
+ * `initialize` -> response -> `initialized` notification -> `account/read`, `account/rateLimits/read`
+ * (and `account/usage/read` for Codex only — GapCode backend returns 404 HTML for that method).
  * Zero paid inference, zero cookie extraction — strictly official JSON-RPC protocol.
  */
 export async function fetchAppServerRateLimits(opts: {
   providerId: string;
+  cliKind?: string | null;
   binaryPath: string;
   extraEnv?: Record<string, string>;
+  expectedAccountId?: string | null;
   timeoutMs?: number;
 }): Promise<LiveQuotaSyncResult> {
-  const timeoutMs = opts.timeoutMs ?? 12_000;
+  const isGapCode = opts.cliKind === 'gapcode' || opts.providerId === 'gapcode';
+  const defaultDashboard = isGapCode
+    ? 'https://gapgpt.ir/platform-v2/tokens'
+    : 'https://chatgpt.com/codex/settings/usage';
+  const timeoutMs = opts.timeoutMs ?? 15_000;
   return new Promise<LiveQuotaSyncResult>((resolve) => {
     let settled = false;
     let buf = '';
     let stderr = '';
+    let sentFollowUps = false;
     let child: ReturnType<typeof spawn> | null = null;
+    let accountId: string | null = null;
+    let rateLimitsResp: Record<string, unknown> | null = null;
+    let rateLimitsErr: string | null = null;
+    let usageResp: Record<string, unknown> | null = null;
+    const expectedIds = isGapCode ? [2, 3] : [2, 3, 4];
+    const receivedIds = new Set<number>();
+
     const finish = (res: LiveQuotaSyncResult) => {
       if (settled) return;
       settled = true;
@@ -51,23 +73,146 @@ export async function fetchAppServerRateLimits(opts: {
       try { child?.kill('SIGTERM'); } catch { /* ignore */ }
       resolve(res);
     };
+
+    const finalizeIfReady = () => {
+      if (!expectedIds.every((id) => receivedIds.has(id))) return;
+      if (rateLimitsErr && !rateLimitsResp) {
+        finish({
+          supported: true,
+          providerId: opts.providerId,
+          accountId,
+          balanceNusd: null,
+          remainingCredits: null,
+          currency: 'USD',
+          subscriptionPlan: null,
+          windows: [],
+          dashboardUrl: defaultDashboard,
+          syncMethod: 'app-server',
+          note: 'Official app-server returned an error.',
+          error: rateLimitsErr,
+        });
+        return;
+      }
+
+      const rlPayload = rateLimitsResp ?? {};
+      const reportedAccountId = typeof rlPayload.accountId === 'string' && rlPayload.accountId
+        ? rlPayload.accountId
+        : accountId;
+
+      if (opts.expectedAccountId && reportedAccountId && reportedAccountId !== opts.expectedAccountId) {
+        finish({
+          supported: true,
+          providerId: opts.providerId,
+          accountId: reportedAccountId,
+          balanceNusd: null,
+          remainingCredits: null,
+          currency: 'USD',
+          subscriptionPlan: null,
+          windows: [],
+          dashboardUrl: defaultDashboard,
+          syncMethod: 'app-server',
+          note: 'CLI signed-in account does not match this connection; quota was not applied.',
+          error: `Account mismatch (expected ${opts.expectedAccountId}, CLI reported ${reportedAccountId}).`,
+        });
+        return;
+      }
+
+      // Collect buckets from rateLimitsByLimitId (preferred per official docs) or fallback to rateLimits.
+      const buckets: Array<{ id: string; obj: Record<string, unknown> }> = [];
+      const byId = rlPayload.rateLimitsByLimitId;
+      if (byId && typeof byId === 'object') {
+        for (const [key, val] of Object.entries(byId as Record<string, unknown>)) {
+          if (val && typeof val === 'object') buckets.push({ id: key, obj: val as Record<string, unknown> });
+        }
+      }
+      if (buckets.length === 0 && rlPayload.rateLimits && typeof rlPayload.rateLimits === 'object') {
+        const rl = rlPayload.rateLimits as Record<string, unknown>;
+        buckets.push({ id: typeof rl.limitId === 'string' ? rl.limitId : 'default', obj: rl });
+      }
+
+      const primaryBucket = buckets[0]?.obj ?? {};
+      const planType = typeof primaryBucket.planType === 'string' && primaryBucket.planType ? primaryBucket.planType : null;
+      const windows: QuotaWindow[] = [];
+      const multiBucket = buckets.length > 1;
+      for (const bucket of buckets) {
+        const bName = typeof bucket.obj.limitName === 'string' && bucket.obj.limitName
+          ? bucket.obj.limitName
+          : (typeof bucket.obj.normalModelSlug === 'string' && bucket.obj.normalModelSlug ? bucket.obj.normalModelSlug : bucket.id);
+        const pushWin = (raw: unknown, idx: number) => {
+          if (!raw || typeof raw !== 'object') return;
+          const w = raw as Record<string, unknown>;
+          if (typeof w.usedPercent !== 'number') return;
+          const used = Math.max(0, Math.min(100, w.usedPercent));
+          const remaining = Math.max(0, Math.min(100, 100 - used));
+          const mins = typeof w.windowDurationMins === 'number' ? w.windowDurationMins : null;
+          const resetAt = typeof w.resetsAt === 'number' && w.resetsAt > 0
+            ? new Date(w.resetsAt * 1000).toISOString()
+            : null;
+          const meta = windowMetaFromDuration(mins, idx);
+          windows.push({
+            kind: meta.kind,
+            label: multiBucket ? `${meta.label} (${bName})` : meta.label,
+            used,
+            limit: 100,
+            remaining,
+            unit: 'percent',
+            resetAt,
+            source: 'provider_reported',
+          });
+        };
+        pushWin(bucket.obj.primary, 0);
+        pushWin(bucket.obj.secondary, 1);
+      }
+
+      const credits = (primaryBucket.credits && typeof primaryBucket.credits === 'object' ? primaryBucket.credits : null) as Record<string, unknown> | null;
+      const hasCredits = credits?.hasCredits === true && credits?.unlimited !== true;
+      const balStr = typeof credits?.balance === 'string' ? credits.balance.replace(/[^0-9.-]/g, '') : String(credits?.balance ?? '');
+      const balNum = hasCredits && balStr !== '' ? Number(balStr) : NaN;
+
+      const summary = (usageResp?.summary && typeof usageResp.summary === 'object' ? usageResp.summary : null) as Record<string, unknown> | null;
+
+      finish({
+        supported: true,
+        providerId: opts.providerId,
+        accountId: reportedAccountId,
+        balanceNusd: null,
+        remainingCredits: Number.isFinite(balNum) ? balNum : null,
+        currency: 'USD',
+        subscriptionPlan: planType,
+        windows,
+        lifetimeTokens: typeof summary?.lifetimeTokens === 'number' ? Math.round(summary.lifetimeTokens) : null,
+        peakDailyTokens: typeof summary?.peakDailyTokens === 'number' ? Math.round(summary.peakDailyTokens) : null,
+        currentStreakDays: typeof summary?.currentStreakDays === 'number' ? Math.round(summary.currentStreakDays) : null,
+        longestStreakDays: typeof summary?.longestStreakDays === 'number' ? Math.round(summary.longestStreakDays) : null,
+        dashboardUrl: defaultDashboard,
+        syncMethod: 'app-server',
+        note: `Synced via official ${isGapCode ? 'GapCode' : 'Codex'} app-server.`,
+        error: null,
+      });
+    };
+
     const timer = setTimeout(() => {
       finish({
         supported: true,
         providerId: opts.providerId,
+        accountId,
         balanceNusd: null,
         remainingCredits: null,
         currency: 'USD',
         subscriptionPlan: null,
         windows: [],
-        dashboardUrl: opts.providerId === 'openai' ? 'https://chatgpt.com/codex/settings/usage' : null,
-        note: `${opts.providerId} app-server did not respond within ${Math.round(timeoutMs / 1000)}s.`,
+        dashboardUrl: defaultDashboard,
+        syncMethod: 'app-server',
+        note: `${isGapCode ? 'GapCode' : 'Codex'} app-server timed out after ${Math.round(timeoutMs / 1000)}s.`,
         error: 'Timed out waiting for app-server account/rateLimits/read.',
       });
     }, timeoutMs);
 
     try {
-      const env = minimalChildEnv({ ...(opts.extraEnv ?? {}), PATH: process.env.PATH ?? '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin' });
+      const env = minimalChildEnv({
+        ...(opts.extraEnv ?? {}),
+        PATH: process.env.PATH ?? '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+      });
       child = spawn(opts.binaryPath, ['app-server'], { stdio: ['pipe', 'pipe', 'pipe'], env });
     } catch (err) {
       finish({
@@ -78,6 +223,8 @@ export async function fetchAppServerRateLimits(opts: {
         currency: 'USD',
         subscriptionPlan: null,
         windows: [],
+        dashboardUrl: defaultDashboard,
+        syncMethod: 'app-server',
         note: 'Failed to start app-server.',
         error: (err as Error).message,
       });
@@ -93,6 +240,8 @@ export async function fetchAppServerRateLimits(opts: {
         currency: 'USD',
         subscriptionPlan: null,
         windows: [],
+        dashboardUrl: defaultDashboard,
+        syncMethod: 'app-server',
         note: 'Could not launch CLI app-server.',
         error: err.message,
       });
@@ -109,67 +258,34 @@ export async function fetchAppServerRateLimits(opts: {
         if (!line.trim()) continue;
         let msg: Record<string, unknown>;
         try { msg = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
-        if (msg.id === 1) {
-          child?.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'account/rateLimits/read', params: {} }) + '\n');
-        } else if (msg.id === 2) {
-          if (msg.error) {
-            finish({
-              supported: true,
-              providerId: opts.providerId,
-              balanceNusd: null,
-              remainingCredits: null,
-              currency: 'USD',
-              subscriptionPlan: null,
-              windows: [],
-              note: 'Official app-server returned an error.',
-              error: JSON.stringify(msg.error).slice(0, 240),
-            });
-            return;
+        if (msg.id === 1 && !sentFollowUps) {
+          sentFollowUps = true;
+          // Required JSON-RPC lifecycle notification before any app-server RPC method.
+          child?.stdin?.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} }) + '\n');
+          child?.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'account/read', params: {} }) + '\n');
+          child?.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'account/rateLimits/read', params: {} }) + '\n');
+          if (!isGapCode) {
+            child?.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'account/usage/read', params: {} }) + '\n');
           }
-          const result = (msg.result && typeof msg.result === 'object' ? msg.result : {}) as Record<string, unknown>;
-          const rl = (result.rateLimits && typeof result.rateLimits === 'object' ? result.rateLimits : {}) as Record<string, unknown>;
-          const planType = typeof rl.planType === 'string' && rl.planType ? rl.planType : null;
-          const windows: QuotaWindow[] = [];
-          const pushWin = (raw: unknown, idx: number) => {
-            if (!raw || typeof raw !== 'object') return;
-            const w = raw as Record<string, unknown>;
-            if (typeof w.usedPercent !== 'number') return;
-            const used = Math.max(0, Math.min(100, w.usedPercent));
-            const remaining = Math.max(0, Math.min(100, 100 - used));
-            const mins = typeof w.windowDurationMins === 'number' ? w.windowDurationMins : null;
-            const resetAt = typeof w.resetsAt === 'number' && w.resetsAt > 0
-              ? new Date(w.resetsAt * 1000).toISOString()
-              : null;
-            const meta = windowMetaFromDuration(mins, idx);
-            windows.push({
-              kind: meta.kind,
-              label: meta.label,
-              used,
-              limit: 100,
-              remaining,
-              unit: 'percent',
-              resetAt,
-              source: 'provider_reported',
-            });
-          };
-          pushWin(rl.primary, 0);
-          pushWin(rl.secondary, 1);
-
-          const credits = (rl.credits && typeof rl.credits === 'object' ? rl.credits : null) as Record<string, unknown> | null;
-          const hasCredits = credits?.hasCredits === true && credits?.unlimited !== true;
-          const balNum = hasCredits && credits?.balance !== undefined ? Number(credits.balance) : NaN;
-          finish({
-            supported: true,
-            providerId: opts.providerId,
-            balanceNusd: null,
-            remainingCredits: Number.isFinite(balNum) ? balNum : null,
-            currency: 'USD',
-            subscriptionPlan: planType,
-            windows,
-            dashboardUrl: opts.providerId === 'openai' ? 'https://chatgpt.com/codex/settings/usage' : null,
-            note: `Synced from official ${opts.providerId} app-server account/rateLimits/read.`,
-            error: null,
-          });
+        } else if (msg.id === 2) {
+          receivedIds.add(2);
+          const r = (msg.result && typeof msg.result === 'object' ? msg.result : null) as Record<string, unknown> | null;
+          if (typeof r?.userId === 'string' && r.userId) accountId = r.userId;
+          finalizeIfReady();
+        } else if (msg.id === 3) {
+          receivedIds.add(3);
+          if (msg.error) {
+            rateLimitsErr = JSON.stringify(msg.error).slice(0, 240);
+          } else {
+            rateLimitsResp = (msg.result && typeof msg.result === 'object' ? msg.result : {}) as Record<string, unknown>;
+          }
+          finalizeIfReady();
+        } else if (msg.id === 4) {
+          receivedIds.add(4);
+          if (!msg.error && msg.result && typeof msg.result === 'object') {
+            usageResp = msg.result as Record<string, unknown>;
+          }
+          finalizeIfReady();
         }
       }
     });
@@ -178,7 +294,7 @@ export async function fetchAppServerRateLimits(opts: {
       jsonrpc: '2.0',
       id: 1,
       method: 'initialize',
-      params: { clientInfo: { name: 'kimia', version: '0.6.0' } },
+      params: { clientInfo: { name: 'kimia', version: '0.6.0' }, capabilities: { experimentalApi: true } },
     }) + '\n');
     void stderr;
   });
@@ -207,6 +323,7 @@ export async function fetchOfficialAccountQuota(opts: {
   if ((opts.cliKind === 'codex' || opts.cliKind === 'gapcode') && opts.binaryPath) {
     return fetchAppServerRateLimits({
       providerId: pid,
+      cliKind: opts.cliKind,
       binaryPath: opts.binaryPath,
       extraEnv: opts.extraEnv,
     });

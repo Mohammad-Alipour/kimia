@@ -76,9 +76,9 @@ Read-only local CLI probes (zero paid inference, zero cookie extraction):
 
 | CLI / Provider | Installed Version | Official Non-Interactive Quota Endpoint | Observed Result |
 | --- | --- | --- | --- |
-| Codex (`openai`) | `0.169.0` | `codex app-server` JSON-RPC `account/rateLimits/read` | **Live-verified:** returned `planType: "plus"`, 5-hour window (`300m`, 26% used / 74% remaining), weekly window (`10080m`, 4% used / 96% remaining), credits balance. |
-| GapCode (`gapcode`) | `0.180.0` | `gapcode app-server` JSON-RPC | Has subcommand, timed out (15s) with empty stdout/stderr during read-only probe; handled gracefully in `fetchAppServerRateLimits`. |
-| Kimi Code (`moonshot`) | `2.11.0` | None (`--help` lists only `migrate`) | Unavailable non-interactively. |
-| Claude Code (`anthropic`) | `2.1.328` | None (per-run JSON `usage`/`total_cost_usd` only) | Account rolling quota unavailable non-interactively. |
+| Codex (`openai`) | `0.169.0` | `codex app-server` JSON-RPC (`initialize` → `initialized` → `account/read`, `account/rateLimits/read`, `account/usage/read`) | **Live-verified:** returned `accountId`, `planType: "plus"`, `rateLimitsByLimitId.codex` 5-hour window (`300m`, 28% used / 72% remaining), weekly window (`10080m`, 4% used / 96% remaining), and `account/usage/read` (`lifetimeTokens: 749,411,058`, 9d streak). |
+| GapCode (`gapcode`) | `0.180.0` | `gapcode app-server` JSON-RPC (`initialize` → `initialized` → `account/read`, `account/rateLimits/read`) | **Live-verified:** root cause of earlier timeout was missing `initialized` notification! Returned `planType: "pro"`, 5-hour window (`300m`, 3% used / 97% remaining), weekly window (`10080m`, 21% used / 79% remaining). Note: `account/usage/read` returns HTTP 404 HTML on GapGPT backend and is skipped. |
+| Kimi Code (`moonshot`) | `2.11.0` | Fullscreen TUI `/usage` (no non-interactive subcommand) | Unavailable non-interactively; raw PTY `/usage` did not render inside alt-screen TUI. Moonshot **API** balance (`GET /v1/users/me/balance`) remains supported for API key connections. |
+| Claude Code (`anthropic`) | `2.1.328` | Interactive `/usage` (no `--usage` flag) | Stops at interactive folder trust prompt in new directories; Kimia does not auto-accept trust prompts or modify `~/.claude`. |
 | Cursor Agent (`cursor`) | `2026.10.22` | `status`/`whoami` auth status only | Quota unavailable. |
 | Gemini CLI / OpenCode | Not installed | — | Not probed on this Mac. |
