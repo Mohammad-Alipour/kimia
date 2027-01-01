@@ -238,7 +238,7 @@ export const IPC_CONTRACT = {
   appGetState: { req: z.object({}).optional() },
   appRequestQuit: { req: z.object({ mode: z.enum(['background', 'quit_stop', 'cancel']) }) },
   appExportDiagnostics: { req: z.object({ includeConversationTitles: z.boolean().default(false) }).optional() },
-  appCreateBackup: { req: z.object({ customDir: z.string().optional() }).optional() },
+  appCreateBackup: { req: z.object({ customDir: z.string().optional(), useDefaultLocation: z.boolean().optional(), canceled: z.boolean().optional() }).optional() },
   appListBackups: { req: z.object({}).optional() },
   appDryRunRestore: { req: z.object({ backupPath: z.string().min(1) }) },
   appRestoreBackup: { req: z.object({ backupPath: z.string().min(1), confirmed: z.literal(true) }) },
