@@ -58,7 +58,7 @@
 - **Exact commands & observed outcomes (macOS arm64):**
   - `npm run lint` → PASS; `npm run typecheck` → PASS; `npm run build` → PASS.
   - Focused suites (brief 5 files + 2 new files): `node node_modules/vitest/vitest.mjs run test/unit/provider-discovery.test.ts test/unit/gapcode-and-hardening.test.ts test/unit/ai-insights.test.ts test/integration/mcp-mixed-migration.test.ts test/integration/universal-providers-extended.test.ts test/unit/provider-verification-races.test.ts test/integration/mcp-and-quota-races.test.ts --maxWorkers=2 --reporter=dot` → **7 files / 56 tests PASS** (later +3 tests in the 2 new files = 59 across those 7 files; both new files 11/11 PASS including secret-redaction/unavailable-quota/live-test checks).
-  - Full unit/integration: `npm test -- --maxWorkers=3 --reporter=dot` → **37 files / 244 tests PASS** (no flake in this run). [Re-verified after merging `origin/main` 9a86e6b — see below.]
+  - Full unit/integration: `npm test -- --maxWorkers=3 --reporter=dot` → **37 files / 244 tests PASS** (pre-merge); post-merge with `origin/main` `9a86e6b` re-run `npm test -- --maxWorkers=3 --reporter=dot` → **38 files / 249 tests PASS** (includes Phase 07 `stream-persistence` tests; lint/typecheck PASS).
   - Electron E2E on macOS: `KIMI_BOT_NO_LIVE_PROVIDER=1 node scripts/run-e2e.mjs` → **E2E SUMMARY: PASS=52 FAIL=0**, zero renderer errors (incl. step 47 Universal AI Providers Test/Manage/Live test/model selection and step 51 Usage; tracked `docs/validation` restored afterwards).
   - `npm run secret:scan` → PASS (after replacing test fixture `sk-` strings with `testkey-FAKE-` format); `git diff --check` → PASS.
 - **Remaining gaps:**
