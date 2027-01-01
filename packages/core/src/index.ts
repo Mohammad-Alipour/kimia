@@ -28,3 +28,5 @@ export * from './insights/benchmark-lab.js';
 export * from './insights/recommendation-engine.js';
 export * from './insights/quota-service.js';
 export * from './insights/service.js';
+export * from './plugins/catalog.js';
+export * from './plugins/manager.js';

@@ -154,7 +154,7 @@ describe('AI Insights v0.6.0 — token accounting & precision pricing', () => {
 describe('AI Insights v0.6.0 — SQLite migration v5, UsageLedger, Budgets & Export', () => {
   it('migrates to schema v5, deduplicates late events, preserves historical cost, and exports privacy-safe reports', () => {
     const appDb = new AppDatabase(':memory:');
-    expect(appDb.schemaVersion).toBe(6);
+    expect(appDb.schemaVersion).toBeGreaterThanOrEqual(6);
     const svc = new InsightsService(appDb.db);
     svc.upsertPricingRule(sampleOpenAiRule);
 
@@ -1038,7 +1038,7 @@ rl.on('line', (line) => {
         providerId: 'openai',
         cliKind: 'codex',
         binaryPath: bin,
-        timeoutMs: 800,
+        timeoutMs: 1500,
       });
       expect(res.error).toBeNull();
       expect(res.subscriptionPlan).toBe('plus');

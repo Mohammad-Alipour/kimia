@@ -43,6 +43,7 @@ import { UniversalProviderManager } from './providers/manager.js';
 import { UniversalTurnRunner } from './providers/executors.js';
 import { InsightsService } from './insights/service.js';
 import { extractUsageFromRawPayload } from './insights/usage-ledger.js';
+import { UniversalPluginManager } from './plugins/manager.js';
 import { assertTaskTransition, parseMentions, wouldCreateDependencyCycle } from './policy.js';
 import { GatewayBridgeServer, type GatewayIdentity } from './gateway.js';
 import { RoutineScheduler, nextCronAfter, previewCronRuns, validateCronAndTimezone } from './routines.js';
@@ -83,6 +84,7 @@ export class Orchestrator {
   readonly turnEngine: TurnEngine;
   readonly providers: UniversalProviderManager;
   readonly insights: InsightsService;
+  readonly universalPlugins: UniversalPluginManager;
   readonly gateway: GatewayBridgeServer;
   readonly skills: SkillsManager;
   readonly routines: RoutineScheduler;
@@ -96,6 +98,7 @@ export class Orchestrator {
   private taskOriginConversation = new Map<string, string>();
   private fanoutCounts = new Map<string, number>();
   private routineDeadlines = new Map<string, { timer: NodeJS.Timeout; routineId: string; startedAtMs: number; maxRunMinutes: number }>();
+  private emergencyStopInFlight: Promise<ReturnType<Orchestrator['securityGetState']> & { cleanupErrors: string[] }> | null = null;
   private closed = false;
 
   constructor(opts: {
@@ -116,7 +119,6 @@ export class Orchestrator {
 
     // Reconcile crash state before accepting new runs: never silently re-run uncertain side-effecting tasks.
     this.store.reconcileInterruptedOnStartup();
-    this.store.setKv('security.emergencyStopped', false);
 
     this.skills = new SkillsManager(this.appDataDir);
     this.cu = new ComputerUseBridge(opts.cuHelperPath);
@@ -201,6 +203,16 @@ export class Orchestrator {
     });
     this.insights = new InsightsService(this.db.db);
     this.insights.recoverInterruptedBenchmarkRuns();
+    this.universalPlugins = new UniversalPluginManager({
+      db: this.db.db,
+      store: this.store,
+      cipher: opts.secretCipher,
+      appDataDir: opts.appDataDir,
+      onRevokeMcpServers: () => {
+        // Immediately revoke gateway tokens/sessions so disabled/disconnected plugin tools stop working.
+        try { this.gateway.revokeAll(); } catch { /* ignore */ }
+      },
+    });
     this.turnEngine.setUsageRecorder((ev) => {
       try {
         const extracted = extractUsageFromRawPayload(ev.usage, ev.apiStyle);
@@ -250,6 +262,11 @@ export class Orchestrator {
         this.turnEngine.emitStream({ kind: 'routine_upsert', projectId: routine.projectId, data: this.store.getRoutine(routine.id) });
         this.store.setKv(`routine.lastMissed.${routine.id}`, { at: nowIso(), reason });
       },
+      () => this.isEmergencyStopped(),
+      (routine) => {
+        const cur = this.store.getRoutine(routine.id);
+        if (cur) this.turnEngine.emitStream({ kind: 'routine_upsert', projectId: cur.projectId, data: cur });
+      },
     );
 
     // Start Unix socket server asynchronously (non-blocking for constructor).
@@ -261,10 +278,14 @@ export class Orchestrator {
   async init(opts?: { autoProbeEngine?: boolean; startRoutines?: boolean }): Promise<void> {
     this.migrateLegacyMcpSecrets();
     await this.gateway.start();
-    if (opts?.startRoutines !== false) this.routines.start();
+    if (opts?.startRoutines !== false && !this.isEmergencyStopped()) this.routines.start();
     if (opts?.autoProbeEngine !== false) {
       await this.turnEngine.engineProbe();
     }
+  }
+
+  private isEmergencyStopped(): boolean {
+    return Boolean(this.store.getKv('security.emergencyStopped', false));
   }
 
   setBrowserBridge(bridge: BrowserBridge | null): void {
@@ -949,6 +970,7 @@ ${input.description}`;
     attachmentIds?: string[];
   }): Promise<Task> {
     if (this.isUpdateMaintenanceMode()) throw new AppError('UPDATE_INSTALL_IN_PROGRESS', 'Update installation in progress; please retry after the update completes');
+    if (this.isEmergencyStopped()) throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop is active. Resume before starting new tasks.');
     const project = this.store.getProject(input.projectId);
     if (!project) throw new AppError('NOT_FOUND', 'Project not found');
     const agent = this.store.getAgent(input.agentId);
@@ -1002,6 +1024,7 @@ ${input.description}`;
       }
     }
 
+    if (this.isEmergencyStopped()) throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop is active. Resume before starting new tasks.');
     const status: TaskStatus = depsMet ? 'QUEUED' : 'WAITING_FOR_DEPENDENCY';
     const attIds = input.attachmentIds ?? [];
     if (attIds.length) this.resolveValidatedAttachments(project.id, attIds);
@@ -1071,6 +1094,7 @@ ${input.description}`;
 
   taskRetry(input: { taskId: string; confirmed: true }) {
     if (input.confirmed !== true) throw new AppError('CONFIRMATION_REQUIRED', 'Retry requires explicit confirmation');
+    if (this.isEmergencyStopped()) throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop is active. Resume before retrying tasks.');
     const t = this.store.getTask(input.taskId);
     if (!t) throw new AppError('NOT_FOUND', 'Task not found');
     assertTaskTransition(t.status, 'QUEUED', { allowNewAttempt: true });
@@ -1125,6 +1149,7 @@ ${input.description}`;
   }
 
   private pumpBlockedTasks(): void {
+    if (this.isEmergencyStopped()) return;
     const allWaiting = this.store.listTasks({ statuses: ['WAITING_FOR_DEPENDENCY'], limit: 500 });
     for (const t of allWaiting) {
       const deps = this.store.taskDeps(t.id).map((id) => this.store.getTask(id)).filter(Boolean) as Task[];
@@ -1231,25 +1256,53 @@ ${input.description}`;
     };
   }
 
-  async securityEmergencyStop(input?: { reason?: string }) {
+  securityEmergencyStop(input?: { reason?: string }): Promise<ReturnType<Orchestrator['securityGetState']> & { cleanupErrors: string[] }> {
+    if (this.emergencyStopInFlight) return this.emergencyStopInFlight;
+    // Halt scheduling and future work synchronously BEFORE awaiting turn cancellation.
     this.store.setKv('security.emergencyStopped', true);
-    this.gateway.revokeAll();
-    this.cu.stopLease();
-    this.browserBridge?.stopAllAgentLeases?.();
+    this.routines.stop();
     for (const dl of this.routineDeadlines.values()) clearTimeout(dl.timer);
     this.routineDeadlines.clear();
-    await this.turnEngine.cancelAllForEmergencyStop();
-    this.routines.stop();
-    this.cu.stopLease();
-    this.store.addAudit({ actionClass: 'emergency_stop', target: 'workspace', outcome: 'stopped', metadata: { reason: input?.reason ?? 'user requested' } });
-    this.turnEngine.emitStream({ kind: 'run_event', data: { type: 'emergency_stop', active: true } });
-    return this.securityGetState();
+
+    const cleanupErrors: string[] = [];
+    const attempt = async (label: string, fn: () => void | Promise<void>) => {
+      try {
+        await fn();
+      } catch (err) {
+        cleanupErrors.push(`${label}: ${(err as Error)?.message || String(err)}`);
+      }
+    };
+
+    const run = (async () => {
+      await Promise.all([
+        attempt('gateway_revoke', () => { this.gateway.revokeAll(); }),
+        attempt('cu_stop_lease', () => { this.cu.stopLease(); }),
+        attempt('browser_stop_leases', () => { this.browserBridge?.stopAllAgentLeases?.(); }),
+        attempt('cancel_turns', () => this.turnEngine.cancelAllForEmergencyStop()),
+      ]);
+      this.store.addAudit({
+        actionClass: 'emergency_stop',
+        target: 'workspace',
+        outcome: cleanupErrors.length ? 'partial_failure' : 'stopped',
+        metadata: { reason: input?.reason ?? 'user requested', ...(cleanupErrors.length ? { cleanupErrors } : {}) },
+      });
+      this.turnEngine.emitStream({ kind: 'run_event', data: { type: 'emergency_stop', active: true } });
+      return { ...this.securityGetState(), cleanupErrors };
+    })();
+    const finalPromise = run.finally(() => {
+      if (this.emergencyStopInFlight === finalPromise) this.emergencyStopInFlight = null;
+    });
+    this.emergencyStopInFlight = finalPromise;
+    return finalPromise;
   }
 
   securityResumeAfterStop() {
+    if (this.emergencyStopInFlight) {
+      // Never clear the stop flag while an in-flight stop cancellation is still running.
+      throw new AppError('EMERGENCY_STOP_IN_PROGRESS', 'Emergency Stop cancellation is still in progress; retry Resume once it completes');
+    }
     this.store.setKv('security.emergencyStopped', false);
     this.routines.start();
-    this.routines.reconcileNextTimes();
     this.store.addAudit({ actionClass: 'emergency_resume', target: 'workspace', outcome: 'resumed' });
     this.turnEngine.emitStream({ kind: 'run_event', data: { type: 'emergency_stop', active: false } });
     return this.securityGetState();
@@ -1393,25 +1446,40 @@ ${input.description}`;
   }
 
   async routineRunNow(input: { routineId: string }) {
+    if (this.isEmergencyStopped()) throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop is active. Resume before running routines.');
     const r = this.store.getRoutine(input.routineId);
     if (!r) throw new AppError('NOT_FOUND', 'Routine not found');
     const scheduledAt = new Date().toISOString();
     const claim = this.store.claimRoutineRun({ routineId: r.id, scheduledAt, nextAt: r.nextAt, status: 'started' });
     if (!claim.claimed) throw new AppError('ROUTINE_DUPLICATE_CLAIM', 'Manual routine run collided with an existing claim; retry in a moment');
+    if (this.isEmergencyStopped()) {
+      this.store.failRoutineRunOccurrence(r.id, scheduledAt, 'Cancelled before routine dispatch: Emergency Stop is active', 'cancelled');
+      throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop is active. Resume before running routines.');
+    }
     try {
       const taskId = await this.runRoutineTask(r, true, scheduledAt);
       this.store.attachRoutineRunTask(r.id, scheduledAt, taskId);
+      if (this.isEmergencyStopped()) {
+        this.store.failRoutineRunOccurrence(r.id, scheduledAt, 'Interrupted by Emergency Stop; task was cancelled and will not be replayed', 'cancelled');
+        this.turnEngine.emitStream({ kind: 'routine_upsert', projectId: r.projectId, data: this.store.getRoutine(r.id)! });
+        throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop became active while the routine was starting; task cancelled');
+      }
       this.store.updateRoutine(r.id, { lastRunAt: nowIso(), lastStatus: 'started' });
       const updated = this.store.getRoutine(r.id)!;
       this.turnEngine.emitStream({ kind: 'routine_upsert', projectId: r.projectId, data: updated });
       return { routine: updated, taskId };
     } catch (err) {
-      this.store.failRoutineRunOccurrence(r.id, scheduledAt, (err as Error).message || String(err));
+      if ((err as { code?: string })?.code !== 'EMERGENCY_STOP_ACTIVE') {
+        this.store.failRoutineRunOccurrence(r.id, scheduledAt, (err as Error).message || String(err));
+      } else if (this.store.failRoutineRunOccurrence(r.id, scheduledAt, (err as Error).message || 'Emergency Stop is active', 'cancelled')) {
+        this.turnEngine.emitStream({ kind: 'routine_upsert', projectId: r.projectId, data: this.store.getRoutine(r.id)! });
+      }
       throw err;
     }
   }
 
   private async runRoutineTask(routine: import('@kimi-bot/protocol').Routine, _manual: boolean, _scheduledAt?: string): Promise<string> {
+    if (this.isEmergencyStopped()) throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop is active. Resume before running routines.');
     const t = await this.taskCreate({
       projectId: routine.projectId,
       agentId: routine.agentId,
@@ -1420,7 +1488,7 @@ ${input.description}`;
       dependsOnIds: [],
       useWorktree: false,
     });
-    this.scheduleRoutineDeadline(t.id, routine.id, routine.maxRunMinutes, Date.now());
+    if (!this.isEmergencyStopped()) this.scheduleRoutineDeadline(t.id, routine.id, routine.maxRunMinutes, Date.now());
     return t.id;
   }
 
