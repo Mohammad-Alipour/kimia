@@ -25,16 +25,13 @@ export function TerminalView(): React.ReactElement {
   const idsRef = useRef<string[]>([]);
 
   const loadExisting = async () => {
-    if (!projectId) return;
-    const list = await api('terminalList', { projectId });
-    setTerms((prev) => {
-      const map = new Map<string, TermTab>();
-      for (const p of prev) map.set(p.id, p);
-      for (const t of list) {
-        if (t.kind === 'user_terminal') map.set(t.id, { id: t.id, title: t.title, cwd: t.cwd, exited: t.exited, exitCode: t.exitCode });
-      }
-      return [...map.values()];
-    });
+    if (!projectId) { setTerms([]); setActiveId(null); return; }
+    const list = (await api('terminalList', { projectId })) as Array<{ id: string; kind: string; title: string; cwd: string; exited: boolean; exitCode: number | null }>;
+    const tabs: TermTab[] = list
+      .filter((t: { kind: string }) => t.kind === 'user_terminal')
+      .map((t: { id: string; title: string; cwd: string; exited: boolean; exitCode: number | null }) => ({ id: t.id, title: t.title, cwd: t.cwd, exited: t.exited, exitCode: t.exitCode }));
+    setTerms(tabs);
+    setActiveId((prev) => (prev && tabs.some((t) => t.id === prev) ? prev : tabs[0]?.id ?? null));
   };
 
   useEffect(() => {
@@ -138,9 +135,13 @@ export function TerminalView(): React.ReactElement {
   };
 
   const closeTerm = async (id: string) => {
-    await api('terminalKill', { terminalId: id });
-    setTerms((prev) => prev.filter((t) => t.id !== id));
-    if (activeId === id) setActiveId(terms.find((t) => t.id !== id)?.id ?? null);
+    try {
+      await api('terminalKill', { terminalId: id });
+      setTerms((prev) => prev.filter((t) => t.id !== id));
+      if (activeId === id) setActiveId(terms.find((t) => t.id !== id)?.id ?? null);
+    } catch (err) {
+      showToast(`Close terminal failed: ${(err as Error).message}`);
+    }
   };
 
   return (

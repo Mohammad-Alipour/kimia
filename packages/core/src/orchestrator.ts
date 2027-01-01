@@ -2104,8 +2104,12 @@ ${input.description}`;
 
   terminalKill(input: { terminalId: string }) {
     const t = this.turnEngine.terminals.list().find((x) => x.id === input.terminalId && x.kind === 'user_terminal');
-    if (!t) throw new AppError('TERMINAL_NOT_FOUND', 'User terminal not found');
-    this.turnEngine.terminals.kill(input.terminalId);
+    if (t) this.turnEngine.terminals.release(input.terminalId);
+    const map = this.store.getKv<Record<string, string>>('terminal.projectMap', {});
+    if (map[input.terminalId]) {
+      delete map[input.terminalId];
+      this.store.setKv('terminal.projectMap', map);
+    }
     return { ok: true };
   }
 

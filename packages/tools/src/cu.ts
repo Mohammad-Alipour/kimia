@@ -106,6 +106,9 @@ export class ComputerUseBridge {
   }
 
   async startLease(input: { projectId: string; targetName: string; maxMinutes: number }): Promise<{ projectId: string; targetName: string; pid: number; windowId: number; bounds: CuBounds; expiresAt: string; startedAt: string }> {
+    if (!Number.isFinite(input.maxMinutes) || input.maxMinutes <= 0 || input.maxMinutes > 1440) {
+      throw new AppError('INVALID_CU_LEASE_DURATION', 'Computer Use lease duration must be a finite number of minutes greater than 0 and at most 1440');
+    }
     // Atomically invalidate and abort any previous lease (and its running helper processes) before resolving the new target.
     const myGen = ++this.leaseGen;
     this.lease = null;
@@ -131,7 +134,7 @@ export class ComputerUseBridge {
       this.stopLeaseInternal(myGen);
       throw new AppError('EMERGENCY_STOP_ACTIVE', 'Emergency Stop became active while starting lease; lease not granted');
     }
-    const expiresMs = Date.now() + input.maxMinutes * 60_000;
+    const expiresMs = Math.min(Number.MAX_SAFE_INTEGER, Date.now() + input.maxMinutes * 60_000);
     const name = parsed.name || input.targetName;
     this.lease = { projectId: input.projectId, targetName: name, pid: parsed.pid, windowId: parsed.windowId, bounds: parsed.bounds, expiresAt: expiresMs, startedAt: new Date().toISOString() };
     this.actionLog = [];
