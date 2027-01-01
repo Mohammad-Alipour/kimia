@@ -228,6 +228,8 @@ export const AccountQuotaSnapshotSchema = z.object({
   kimiaEstimatedCostNusd: z.string().nullable().default(null),
   providerTotalUsageNote: z.string(),
   quotaSupport: MetricSupportSchema,
+  balanceSupport: MetricSupportSchema.optional(),
+  canSync: z.boolean().optional(),
   stale: z.boolean().default(false),
   lastSyncedAt: z.string().nullable().default(null),
   lastError: z.string().nullable().default(null),

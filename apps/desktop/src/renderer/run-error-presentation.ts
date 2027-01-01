@@ -1,5 +1,5 @@
 export interface PresentedRunError {
-  category: 'session_stale' | 'auth' | 'engine_crash' | 'generic';
+  category: 'session_stale' | 'auth' | 'engine_crash' | 'timeout' | 'generic';
   rawMessage: string;
   canRecoverSession: boolean;
 }
@@ -10,11 +10,11 @@ export function presentRunError(content: string, metadata?: Record<string, unkno
   if (!content) return null;
   const rawFromMeta = typeof metadata?.rawMessage === 'string' ? metadata.rawMessage : null;
   if (metadata?.type === 'run_error') {
-    const cat = metadata.category === 'session_stale' || metadata.category === 'auth' || metadata.category === 'engine_crash' ? metadata.category : 'generic';
+    const cat = metadata.category === 'session_stale' || metadata.category === 'auth' || metadata.category === 'engine_crash' || metadata.category === 'timeout' ? metadata.category : 'generic';
     return {
       category: cat,
       rawMessage: rawFromMeta ?? content,
-      canRecoverSession: Boolean(metadata.canRecoverSession) || cat === 'session_stale',
+      canRecoverSession: Boolean(metadata.canRecoverSession) || cat === 'session_stale' || cat === 'timeout',
     };
   }
   // Legacy persisted notices from earlier builds may still hold raw session IDs in content.

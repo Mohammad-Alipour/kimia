@@ -50,23 +50,32 @@ export function computeMissedPolicyAction(input: {
 
 export class RoutineScheduler {
   private timer: NodeJS.Timeout | null = null;
-  private ticking = false;
+  private tickingGen: number | null = null;
+  private generation = 0;
   private lastTickAt: number | null = null;
 
   constructor(
     private store: RepositoryStore,
     private onTrigger: (routine: Routine, occurrenceScheduledAt: string, claimId: string) => Promise<string>,
     private onMissed?: (routine: Routine, scheduledAt: string, reason: string) => void,
+    private isStopped: () => boolean = () => false,
+    private onRoutineUpdated?: (routine: Routine) => void,
   ) {}
 
+  isRunning(): boolean {
+    return this.timer !== null;
+  }
+
   start(intervalMs = 15000): void {
-    if (this.timer) return;
+    if (this.timer || this.isStopped()) return;
+    this.generation++;
     this.reconcileNextTimes();
     void this.tick();
     this.timer = setInterval(() => void this.tick(), intervalMs);
   }
 
   stop(): void {
+    this.generation++;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
@@ -92,12 +101,15 @@ export class RoutineScheduler {
   }
 
   async tickAt(nowMs: number): Promise<void> {
-    if (this.ticking) return;
-    this.ticking = true;
+    if (this.isStopped()) return;
+    const gen = this.generation;
+    if (this.tickingGen === gen) return;
+    this.tickingGen = gen;
     try {
       const persistedLastTick = this.store.getKv<number | null>('routines.lastTickAtMs', null);
       const lastTick = this.lastTickAt ?? persistedLastTick ?? nowMs - 60_000;
       for (const r of this.store.listRoutines()) {
+        if (this.isStopped() || gen !== this.generation) break;
         if (!r.enabled) continue;
         const nextAtMs = r.nextAt ? Date.parse(r.nextAt) : null;
         if (nextAtMs === null || Number.isNaN(nextAtMs)) {
@@ -124,18 +136,40 @@ export class RoutineScheduler {
         // Atomic claim BEFORE any task creation side effect (UNIQUE(routine_id, scheduled_at) prevents double-start).
         const claim = this.store.claimRoutineRun({ routineId: r.id, scheduledAt, nextAt: nextFuture, status: 'started' });
         if (!claim.claimed) continue;
+        if (this.isStopped() || gen !== this.generation) {
+          if (this.store.failRoutineRunOccurrence(r.id, scheduledAt, 'Cancelled before routine dispatch: Emergency Stop is active', 'cancelled')) {
+            this.onRoutineUpdated?.(this.store.getRoutine(r.id) ?? r);
+          }
+          break;
+        }
         try {
           const taskId = await this.onTrigger({ ...r, nextAt: scheduledAt }, scheduledAt, scheduledAt);
           this.store.attachRoutineRunTask(r.id, scheduledAt, taskId);
+          if (this.isStopped() || gen !== this.generation) {
+            if (this.store.failRoutineRunOccurrence(r.id, scheduledAt, 'Interrupted by Emergency Stop; task was cancelled and will not be replayed', 'cancelled')) {
+              this.onRoutineUpdated?.(this.store.getRoutine(r.id) ?? r);
+            }
+            break;
+          }
           this.store.updateRoutine(r.id, { lastRunAt: new Date(nowMs).toISOString(), lastStatus: 'started' });
         } catch (err) {
-          this.store.failRoutineRunOccurrence(r.id, scheduledAt, (err as Error).message || String(err));
+          const reason = (err as Error).message || String(err);
+          if ((err as { code?: string })?.code === 'EMERGENCY_STOP_ACTIVE' || this.isStopped() || gen !== this.generation) {
+            if (this.store.failRoutineRunOccurrence(r.id, scheduledAt, `Cancelled before routine dispatch: ${reason}`, 'cancelled')) {
+              this.onRoutineUpdated?.(this.store.getRoutine(r.id) ?? r);
+            }
+            if (this.isStopped() || gen !== this.generation) break;
+          } else {
+            this.store.failRoutineRunOccurrence(r.id, scheduledAt, reason);
+          }
         }
       }
-      this.lastTickAt = nowMs;
-      this.store.setKv('routines.lastTickAtMs', nowMs);
+      if (!this.isStopped() && gen === this.generation) {
+        this.lastTickAt = nowMs;
+        this.store.setKv('routines.lastTickAtMs', nowMs);
+      }
     } finally {
-      this.ticking = false;
+      if (this.tickingGen === gen) this.tickingGen = null;
     }
   }
 }

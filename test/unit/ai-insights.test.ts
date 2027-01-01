@@ -154,7 +154,7 @@ describe('AI Insights v0.6.0 — token accounting & precision pricing', () => {
 describe('AI Insights v0.6.0 — SQLite migration v5, UsageLedger, Budgets & Export', () => {
   it('migrates to schema v5, deduplicates late events, preserves historical cost, and exports privacy-safe reports', () => {
     const appDb = new AppDatabase(':memory:');
-    expect(appDb.schemaVersion).toBe(6);
+    expect(appDb.schemaVersion).toBeGreaterThanOrEqual(6);
     const svc = new InsightsService(appDb.db);
     svc.upsertPricingRule(sampleOpenAiRule);
 
@@ -994,5 +994,130 @@ rl.on('line', (line) => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('returns unsupported without auth error for non-balance providers (e.g. opencode)', async () => {
+    const res = await fetchOfficialAccountQuota({
+      providerId: 'opencode',
+      apiKey: null,
+    });
+    expect(res.supported).toBe(false);
+    expect(res.error).toBeNull();
+  });
+
+  it('returns valid rateLimits if optional account/usage/read stalls past timeout', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { fetchAppServerRateLimits } = await import('@kimi-bot/core');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-app-srv-slow-'));
+    const bin = path.join(dir, 'slow-usage-codex.cjs');
+    fs.writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') process.stdout.write(JSON.stringify({ id: m.id, result: { ok: true } }) + '\\n');
+  else if (m.method === 'account/read') process.stdout.write(JSON.stringify({ id: m.id, result: { userId: 'acct-slow' } }) + '\\n');
+  else if (m.method === 'account/rateLimits/read') process.stdout.write(JSON.stringify({
+    id: m.id,
+    result: {
+      accountId: 'acct-slow',
+      rateLimitsByLimitId: { codex: { planType: 'plus', primary: { usedPercent: 20, windowDurationMins: 300 } } },
+    },
+  }) + '\\n');
+  // Deliberately never respond to account/usage/read!
+});
+`,
+      { mode: 0o755 },
+    );
+    try {
+      const res = await fetchAppServerRateLimits({
+        providerId: 'openai',
+        cliKind: 'codex',
+        binaryPath: bin,
+        timeoutMs: 1500,
+      });
+      expect(res.error).toBeNull();
+      expect(res.subscriptionPlan).toBe('plus');
+      expect(res.windows[0]!.remaining).toBe(80);
+
+      // Must NOT fabricate account/read (id:2) when id:2 stalls — fail-closed identity check preserved!
+      const binNoRead = path.join(dir, 'no-account-read.cjs');
+      fs.writeFileSync(
+        binNoRead,
+        `#!/usr/bin/env node
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') process.stdout.write(JSON.stringify({ id: m.id, result: { ok: true } }) + '\\n');
+  else if (m.method === 'account/rateLimits/read') process.stdout.write(JSON.stringify({
+    id: m.id,
+    result: {
+      accountId: null,
+      rateLimitsByLimitId: { codex: { planType: 'plus', primary: { usedPercent: 20, windowDurationMins: 300 } } },
+    },
+  }) + '\\n');
+  // Deliberately never respond to account/read (id:2) or account/usage/read (id:4)!
+});
+`,
+        { mode: 0o755 },
+      );
+      const failRes = await fetchAppServerRateLimits({
+        providerId: 'openai',
+        cliKind: 'codex',
+        binaryPath: binNoRead,
+        expectedAccountId: 'acct-expected',
+        timeoutMs: 500,
+      });
+      expect(failRes.error).toMatch(/Timed out/i);
+      expect(failRes.windows).toHaveLength(0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('computes canSync accurately for balance-only APIs (Moonshot API / DeepSeek) vs unsupported CLIs', () => {
+    const appDb = new AppDatabase(':memory:');
+    const svc = new InsightsService(appDb.db);
+    const base = {
+      method: 'api-key',
+      status: 'ready',
+      verificationLevel: 'configured',
+      models: [],
+      capabilities: 'full-agent',
+      isDefault: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const snaps = svc.getAccountsAndLimits([
+      { ...base, id: 'ms-api', providerId: 'moonshot', label: 'Moonshot API', accountLabel: 'Moonshot API', hasSecret: true } as unknown as ProviderConnectionPublic,
+      { ...base, id: 'ds-api', providerId: 'deepseek', label: 'DeepSeek API', accountLabel: 'DeepSeek API', hasSecret: true } as unknown as ProviderConnectionPublic,
+      { ...base, id: 'kimi-cli', providerId: 'moonshot', method: 'builtin-kimi', label: 'Kimi Code', accountLabel: 'Kimi Code', hasSecret: false } as unknown as ProviderConnectionPublic,
+      { ...base, id: 'oc-acp', providerId: 'opencode', method: 'acp', label: 'OpenCode', accountLabel: 'OpenCode', hasSecret: false } as unknown as ProviderConnectionPublic,
+      { ...base, id: 'codex-ok', providerId: 'openai', method: 'oauth-cli', cliKind: 'codex', binaryPath: '/opt/homebrew/bin/codex', label: 'Codex', accountLabel: 'Codex', hasSecret: false } as unknown as ProviderConnectionPublic,
+      { ...base, id: 'codex-nobin', providerId: 'openai', method: 'oauth-cli', cliKind: 'codex', binaryPath: null, label: 'Codex', accountLabel: 'Codex', hasSecret: false } as unknown as ProviderConnectionPublic,
+    ]);
+    const byId = Object.fromEntries(snaps.map((s) => [s.connectionId, s]));
+    expect(byId['ms-api']!.canSync).toBe(true);
+    expect(byId['ds-api']!.canSync).toBe(true);
+    expect(byId['kimi-cli']!.canSync).toBe(false);
+    expect(byId['oc-acp']!.canSync).toBe(false);
+    expect(byId['codex-ok']!.canSync).toBe(true);
+    expect(byId['codex-nobin']!.canSync).toBe(false);
+  });
+
+  it('clears syncStatus when res.supported === false so Sync button never stays stuck loading', async () => {
+    const fs = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const src = fs.readFileSync(
+      fileURLToPath(new URL('../../apps/desktop/src/renderer/views/InsightsView.tsx', import.meta.url)),
+      'utf8',
+    );
+    const matches = src.match(/else if \(res\.supported === false\) \{[\s\S]*?delete next\[/g) ?? [];
+    expect(matches.length).toBeGreaterThanOrEqual(2);
   });
 });

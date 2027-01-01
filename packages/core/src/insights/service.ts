@@ -737,6 +737,9 @@ export class InsightsService {
               : conn.providerId === 'anthropic' ? 'https://claude.ai/settings/usage'
                 : conn.providerId === 'cursor' ? 'https://www.cursor.com/settings'
                   : null;
+      const canSync =
+        ((conn.cliKind === 'codex' || conn.cliKind === 'gapcode') && Boolean(conn.binaryPath))
+        || (conn.hasSecret && (conn.providerId === 'openrouter' || conn.providerId === 'deepseek' || conn.providerId === 'moonshot'));
       return {
         connectionId: conn.id,
         providerId: conn.providerId,
@@ -756,6 +759,8 @@ export class InsightsService {
         kimiaEstimatedCostNusd: estCost,
         providerTotalUsageNote: totalUsageNote,
         quotaSupport: cap.accountQuota,
+        balanceSupport: cap.accountBalance,
+        canSync,
         stale,
         lastSyncedAt,
         lastError,

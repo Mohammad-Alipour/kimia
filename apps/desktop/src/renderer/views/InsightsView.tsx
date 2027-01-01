@@ -535,6 +535,13 @@ export function InsightsView(): React.ReactElement {
       if (res.error) {
         setSyncStatus((s) => ({ ...s, [connectionId]: 'error' }));
         setToast(`Quota sync error: ${res.error}`);
+      } else if (res.supported === false) {
+        setSyncStatus((s) => {
+          const next = { ...s };
+          delete next[connectionId];
+          return next;
+        });
+        setToast(res.note);
       } else {
         setSyncStatus((s) => ({ ...s, [connectionId]: 'ok' }));
         setToast(res.note);
@@ -547,21 +554,34 @@ export function InsightsView(): React.ReactElement {
   };
 
   const handleRefreshAllQuotas = useCallback(async (onlyStale = false) => {
+    const canSyncAcc = (a: AccountQuotaSnapshot) => a.canSync ?? (a.quotaSupport !== 'unavailable');
     const targets = onlyStale
-      ? accounts.filter((a) => !a.lastSyncedAt || a.stale)
-      : accounts;
-    if (targets.length === 0) return;
+      ? accounts.filter((a) => canSyncAcc(a) && (!a.lastSyncedAt || a.stale))
+      : accounts.filter(canSyncAcc);
+    const skipped = accounts.length - targets.length;
+    if (targets.length === 0) {
+      if (!onlyStale) setToast('No connected accounts support automatic quota or balance sync.');
+      return;
+    }
     setLoading(true);
     let ok = 0;
     let failed = 0;
+    let unsupported = skipped;
     try {
       for (const acc of targets) {
         setSyncStatus((s) => ({ ...s, [acc.connectionId]: 'syncing' }));
         try {
-          const res = (await api('insightsRefreshAccountQuota', { connectionId: acc.connectionId })) as { error: string | null };
+          const res = (await api('insightsRefreshAccountQuota', { connectionId: acc.connectionId })) as { supported?: boolean; error: string | null };
           if (res.error) {
             failed++;
             setSyncStatus((s) => ({ ...s, [acc.connectionId]: 'error' }));
+          } else if (res.supported === false) {
+            unsupported++;
+            setSyncStatus((s) => {
+              const next = { ...s };
+              delete next[acc.connectionId];
+              return next;
+            });
           } else {
             ok++;
             setSyncStatus((s) => ({ ...s, [acc.connectionId]: 'ok' }));
@@ -573,7 +593,10 @@ export function InsightsView(): React.ReactElement {
       }
       await loadAll();
       if (!onlyStale) {
-        setToast(failed > 0 ? `Synced ${ok} account(s), ${failed} failed.` : `Synced ${ok} account(s).`);
+        const parts = [`Synced ${ok} account(s)`];
+        if (failed > 0) parts.push(`${failed} failed`);
+        if (unsupported > 0) parts.push(`${unsupported} unsupported`);
+        setToast(`${parts.join(', ')}.`);
       }
     } finally {
       setLoading(false);
@@ -583,7 +606,7 @@ export function InsightsView(): React.ReactElement {
   // Auto-sync stale or never-synced accounts once when Usage opens, then every 5 min while open.
   useEffect(() => {
     if (autoSyncedRef.current || accounts.length === 0) return;
-    const needsSync = accounts.some((a) => !a.lastSyncedAt || a.stale);
+    const needsSync = accounts.some((a) => (a.canSync ?? (a.quotaSupport !== 'unavailable')) && (!a.lastSyncedAt || a.stale));
     autoSyncedRef.current = true;
     if (needsSync) void handleRefreshAllQuotas(true);
   }, [accounts, handleRefreshAllQuotas]);
@@ -811,12 +834,12 @@ export function InsightsView(): React.ReactElement {
                           </div>
                         </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0, whiteSpace: 'nowrap' }}>
                         {acc.stale && <span className="ins-badge warn">Stale</span>}
-                        {!acc.stale && !hasLiveQuota && !acc.lastSyncedAt && acc.quotaSupport === 'unavailable' && (
+                        {!acc.stale && !hasLiveQuota && !acc.lastSyncedAt && !(acc.canSync ?? (acc.quotaSupport !== 'unavailable')) && (
                           <span className="ins-badge neutral">Unavailable</span>
                         )}
-                        {!acc.stale && st === 'error' && acc.quotaSupport !== 'unavailable' && (
+                        {!acc.stale && st === 'error' && (acc.canSync ?? (acc.quotaSupport !== 'unavailable')) && (
                           <span className="ins-badge warn">Error</span>
                         )}
                         <button
@@ -1047,7 +1070,7 @@ export function InsightsView(): React.ReactElement {
                     Estimated budget limit ($):
                     <input type="number" min={0} step="0.5" value={labMaxBudgetUsd} onChange={(e) => { invalidateLabEstimate(); setLabMaxBudgetUsd(e.target.value); }} className="input ins-input-sm" />
                   </label>
-                  <label className="ins-check-label">
+                  <label className="ins-check-label" style={{ whiteSpace: 'nowrap' }}>
                     Max Req:
                     <input type="number" min={1} max={500} value={labMaxRequests} onChange={(e) => { invalidateLabEstimate(); setLabMaxRequests(Math.max(1, Math.min(500, Number(e.target.value) || 20))); }} className="input ins-input-sm" />
                   </label>

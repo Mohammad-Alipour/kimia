@@ -569,8 +569,26 @@ try {
     await page.click('[data-testid="menu-emergency-stop"]');
     await page.waitForSelector('[data-testid="emergency-banner"]', { timeout: 8000 });
     assert((await invoke('appGetState')).emergencyStopped === true, 'emergency flag true');
+    assert((await invoke('securityGetState')).emergencyStopped === true, 'securityGetState emergency flag true');
+    const projects = await invoke('projectsList');
+    const projectId = projects[0]?.id;
+    const agents = projectId ? await invoke('agentsList', { projectId }) : [];
+    const targetAgent = agents.find((a) => !a.archivedAt) || agents[0];
+    let blockedMsg = 'NO_TARGET_AGENT';
+    if (projectId && targetAgent) {
+      blockedMsg = await page.evaluate(async ([pid, aid]) => {
+        try {
+          await window.kimiBot.invoke('taskCreate', { projectId: pid, agentId: aid, brief: 'Must be blocked during emergency stop', priority: 40, dependsOnIds: [], useWorktree: false });
+          return 'NOT_BLOCKED';
+        } catch (err) {
+          return String(err?.message || err);
+        }
+      }, [projectId, targetAgent.id]);
+    }
+    assert(/Emergency Stop is active/i.test(blockedMsg), `new task rejected with Emergency Stop message during stop, got ${blockedMsg}`);
     await page.click('[data-testid="resume-stop-btn"]');
     await page.waitForSelector('[data-testid="emergency-banner"]', { state: 'detached', timeout: 8000 });
+    assert((await invoke('securityGetState')).emergencyStopped === false, 'emergency flag false after explicit Resume');
   });
 
   await step('12 Memory add + FTS search via Memory overlay', async () => {
@@ -2563,6 +2581,50 @@ try {
     assert((await page.locator('[data-testid="rail-insights-btn"]').count()) === 0, 'Compact Rail AI Insights button must be removed');
     await page.click('[data-testid="sidebar-toggle-btn"]');
     await ensureExpandedSidebar();
+  });
+
+  await step('52 Universal Plugins v0.7.0: 6 curated plugins in Discover, install/test/disable/uninstall Superpowers, Dark & Light screenshots', async () => {
+    const outDir = path.join(root, 'docs/validation/v0.7-universal-plugins');
+    fs.mkdirSync(outDir, { recursive: true });
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+    await closeOverlays();
+    await ensureExpandedSidebar();
+    await page.click('[data-testid="open-plugins-btn"]');
+    await page.waitForSelector('[data-testid="plugins-tab-discover"]');
+    await page.click('[data-testid="plugins-tab-discover"]');
+    await page.waitForSelector('[data-testid="universal-plugins-discover-grid"]');
+    for (const id of ['kimia.cloudflare', 'kimia.supabase', 'kimia.superpowers', 'kimia.github', 'kimia.playwright', 'kimia.context7']) {
+      assert(await page.locator(`[data-testid="uplugin-card-${id}"]`).isVisible(), `Expected universal plugin card ${id}`);
+    }
+    await page.screenshot({ path: path.join(outDir, '01-universal-plugins-discover-dark.png') });
+
+    // Light mode screenshot
+    await invoke('settingsUpdate', { patch: { theme: 'light' } });
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'light', null, { timeout: 8000 });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(outDir, '02-universal-plugins-discover-light.png') });
+    await invoke('settingsUpdate', { patch: { theme: 'dark' } });
+
+    // Install Superpowers skills plugin via real UI modal
+    await page.click('[data-testid="uplugin-install-open-kimia.superpowers"]');
+    await page.waitForSelector('[data-testid="uplugin-confirm-install"]');
+    await page.click('[data-testid="uplugin-confirm-install"]');
+    await page.waitForTimeout(400);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
+    // Switch to Installed tab and verify Superpowers is present, test, disable, uninstall
+    await page.click('[data-testid="plugins-tab-installed"]');
+    await page.waitForSelector('[data-testid="uplugin-installed-kimia.superpowers"]');
+    await page.click('[data-testid="uplugin-test-kimia.superpowers"]');
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(outDir, '03-universal-plugins-installed-dark.png') });
+    await page.click('[data-testid="uplugin-toggle-kimia.superpowers"]');
+    await page.waitForTimeout(250);
+    await page.click('[data-testid="uplugin-uninstall-kimia.superpowers"]');
+    await page.waitForTimeout(300);
+    assert((await page.locator('[data-testid="uplugin-installed-kimia.superpowers"]').count()) === 0, 'Superpowers removed cleanly on uninstall');
+    await closeOverlays();
   });
 
   const fatalPageErrors = pageErrors.filter((e) => !e.includes('ResizeObserver loop'));

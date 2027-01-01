@@ -119,13 +119,14 @@ function persistSession(s) {
 function loadSessionFromDisk(cwd, id) {
   try {
     const j = JSON.parse(fs.readFileSync(sessFile(cwd, id), 'utf8'));
-    return { ...j, cancelled: false, activeInterval: null };
+    return { ...j, cancelled: false, activeInterval: null, cancelWaiters: [] };
   } catch { return null; }
 }
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
+
 
 function textChunks(sessionId, text, messageId) {
   // Split into deterministic chunks to exercise streaming accumulation
@@ -144,6 +145,9 @@ async function handlePrompt(msg) {
   }
   if (s.cancelled) s.cancelled = false;
   const joined = (prompt ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  try {
+    fs.appendFileSync(path.join(s.cwd, '.fake-prompts.jsonl'), JSON.stringify({ sessionId, text: joined }) + '\n');
+  } catch {}
   try {
     fs.writeFileSync(path.join(s.cwd, '.fake-last-prompt.json'), JSON.stringify({ blockTypes: (prompt ?? []).map((b) => b.type), textBlocks: (prompt ?? []).filter((b) => b.type === 'text').map((b) => b.text) }));
   } catch {}
@@ -176,6 +180,65 @@ async function handlePrompt(msg) {
 
   if (userText.includes('MALFORMED_LINE')) {
     process.stdout.write('{ this is not json\n');
+  }
+
+  if (userText.includes('BURST_STREAM')) {
+    const parts = Array.from({ length: 200 }, (_, i) => ('burst-' + String(i).padStart(4, '0') + '-').padEnd(32, 'x'));
+    for (let i = 0; i < parts.length; i++) {
+      notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: msgId, content: { type: 'text', text: parts[i] } } });
+      if (i % 20 === 19) await sleep(5);
+    }
+    const reply = parts.join('');
+    s.history.push({ role: 'agent', text: reply });
+    persistSession(s);
+    respond(msg.id, { stopReason: 'end_turn' });
+    return;
+  }
+
+  if (userText.includes('TIMEOUT_LATE_SETTLE')) {
+    // Controlled fixture timeline: deterministic offsets from prompt start, independent of cancel,
+    // so tests observe whether late text, permission and completion are isolated after timeout.
+    const delayMs = Number(process.env.FAKE_LATE_DELAY_MS || 350);
+    await sleep(delayMs);
+    notify('session/update', {
+      sessionId,
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-late-a-' + msgId,
+        title: 'Write late-a.txt',
+        kind: 'edit',
+        status: 'pending',
+        rawInput: { path: path.join(s.cwd, 'late-a.txt'), content: 'LATE_A_WRITE' },
+        locations: [{ path: path.join(s.cwd, 'late-a.txt') }],
+      },
+    });
+    textChunks(sessionId, 'LATE_TEXT_FROM_A_TIMEOUT', msgId);
+    notify('session/update', { sessionId, update: { sessionUpdate: 'agent_thought_chunk', messageId: msgId, content: { type: 'text', text: 'LATE_THOUGHT_A' } } });
+    const latePerm = await reverseRequest('session/request_permission', {
+      sessionId,
+      toolCall: { toolCallId: 'tc-late-a-' + msgId, title: 'Write late-a.txt', kind: 'edit', rawInput: { path: path.join(s.cwd, 'late-a.txt'), content: 'LATE_A_WRITE' }, locations: [{ path: path.join(s.cwd, 'late-a.txt') }] },
+      options: [
+        { optionId: 'allow-once-fix', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject-once-fix', name: 'Reject', kind: 'reject_once' },
+      ],
+    }).catch(() => ({ outcome: { outcome: 'cancelled' } }));
+    const lateOutcome = latePerm?.outcome;
+    const lateChosen = lateOutcome?.outcome === 'selected' ? lateOutcome.optionId : 'cancelled';
+    try { fs.writeFileSync(path.join(s.cwd, '.fake-late-perm.json'), JSON.stringify({ chosen: lateChosen })); } catch {}
+    if (lateChosen === 'allow-once-fix') {
+      fs.writeFileSync(path.join(s.cwd, 'late-a.txt'), 'LATE_A_WRITE');
+    }
+    respond(msg.id, { stopReason: 'end_turn' });
+    await sleep(Number(process.env.FAKE_LATE_STEP_MS || 100));
+    textChunks(sessionId, 'POST_COMPLETION_LATE_A', msgId);
+    try { fs.writeFileSync(path.join(s.cwd, '.fake-late-done'), 'done\n'); } catch {}
+    return;
+  }
+
+  if (userText.includes('TIMEOUT_IGNORE_CANCEL')) {
+    // Ignores session/cancel and never settles session/prompt. Used to verify bounded grace + process retirement.
+    await new Promise(() => {});
+    return;
   }
 
   if (userText.includes('SLOW_TURN')) {
@@ -340,6 +403,11 @@ async function handlePrompt(msg) {
   s.history.push({ role: 'agent', text: reply });
   persistSession(s);
   respond(msg.id, { stopReason: 'end_turn' });
+  if (userText.includes('EMIT_BACKGROUND_AFTER_REPLY')) {
+    setTimeout(() => {
+      notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: 'bg-' + crypto.randomUUID().slice(0, 6), content: { type: 'text', text: 'BACKGROUND_IDLE_UPDATE' } } });
+    }, Number(process.env.FAKE_BG_DELAY_MS || 60));
+  }
 }
 
 function extractGatewayEnv(mcpServers) {
@@ -415,7 +483,10 @@ async function dispatch(msg) {
   if (msg.method && msg.id === undefined) {
     if (msg.method === 'session/cancel') {
       const s = sessions.get(msg.params.sessionId);
-      if (s) s.cancelled = true;
+      if (s) {
+        s.cancelled = true;
+        try { fs.writeFileSync(path.join(s.cwd, '.fake-cancel-received'), String(Date.now()) + '\n'); } catch {}
+      }
     }
     return;
   }
@@ -442,6 +513,9 @@ async function dispatch(msg) {
         respond(msg.id, {});
         break;
       case 'session/new': {
+        if (process.env.FAKE_EXIT_ON_OPEN === '1') {
+          process.exit(1);
+        }
         if (!fs.existsSync(msg.params.cwd)) {
           respondError(msg.id, -32603, 'cwd does not exist');
           break;
@@ -458,6 +532,7 @@ async function dispatch(msg) {
           mode: 'default',
           cancelled: false,
           activeInterval: null,
+          cancelWaiters: [],
         };
         sessions.set(sid, created);
         persistSession(created);

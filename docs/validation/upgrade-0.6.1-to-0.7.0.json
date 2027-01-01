@@ -1,0 +1,41 @@
+{
+  "appVersion": "0.7.0",
+  "sourceAppVersion": "0.4.0",
+  "keychainMode": "Chromium --use-mock-keychain (isolated in-memory test keychain; real macOS Keychain and user login item untouched)",
+  "note": "Encrypted secret blobs (ciphertext refs) are preserved byte-for-byte in SQLite; decrypting legacy real-Keychain ciphertexts under mock keychain is intentionally not attempted.",
+  "schemaBefore": 6,
+  "schemaAfter": 7,
+  "dataLossTables": [],
+  "beforeCountsSubset": {
+    "projects": 2,
+    "agents": 3,
+    "conversations": 5,
+    "messages": 36,
+    "memory_entries": 0,
+    "mcp_servers": 0,
+    "repositories": 1,
+    "tasks": 0,
+    "engine_sessions": 2
+  },
+  "afterCountsSubset": {
+    "projects": 2,
+    "agents": 3,
+    "conversations": 5,
+    "messages": 36,
+    "memory_entries": 0,
+    "mcp_servers": 0,
+    "repositories": 1,
+    "tasks": 0,
+    "engine_sessions": 2
+  },
+  "status": "PASS",
+  "hasBuiltinKimiConnection": true,
+  "settingsThemeAfter": "dark",
+  "settingsLanguageAfter": "en",
+  "integrityCheck": "ok",
+  "contentHashesMatch": true,
+  "contentMismatches": [],
+  "sourceMtimeUnchanged": true,
+  "expectedSchema": 7,
+  "schemaValid": true
+}

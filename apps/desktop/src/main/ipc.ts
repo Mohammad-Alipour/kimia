@@ -585,7 +585,25 @@ async function dispatch(
     case 'insightsRefreshAccountQuota': {
       const connId = String(p.connectionId);
       const stored = orch.providers.getStoredInternal(connId);
-      if (!stored) throw new AppError('NOT_FOUND', 'Provider connection not found');
+      if (!stored) {
+        const pub = orch.providers.listConnections().find((c) => c.id === connId);
+        if (pub && pub.isBuiltin) {
+          return {
+            supported: false,
+            providerId: pub.providerId,
+            balanceNusd: null,
+            remainingCredits: null,
+            currency: 'USD',
+            subscriptionPlan: null,
+            windows: [],
+            dashboardUrl: pub.providerId === 'moonshot' ? 'https://platform.kimi.ai' : null,
+            syncMethod: 'unavailable',
+            note: 'Kimi Code CLI runs /usage only in its fullscreen TUI; no non-interactive quota API.',
+            error: null,
+          };
+        }
+        throw new AppError('NOT_FOUND', 'Provider connection not found');
+      }
       const key = orch.providers.getDecryptedKeyForExecution(stored.secretRef);
       let extraEnv: Record<string, string> | undefined;
       if (stored.cliKind === 'gapcode') {
@@ -650,5 +668,42 @@ async function dispatch(
         return { text, usage, durationMs: Date.now() - t0 };
       });
     }
+
+    // Kimia v0.7.0 Universal Plugins (independent of Kimi Code CLI)
+    case 'universalPluginsCatalog':
+      return orch.universalPlugins.listCatalog(p as { query?: string; category?: string });
+    case 'universalPluginsInstalled':
+      return orch.universalPlugins.listInstalled();
+    case 'universalPluginGet':
+      return orch.universalPlugins.getPlugin(String(p.id));
+    case 'universalPluginInstall':
+      return orch.universalPlugins.install({
+        id: String(p.id),
+        config: p.config as Record<string, unknown> | undefined,
+        secrets: p.secrets as Record<string, string> | undefined,
+      });
+    case 'universalPluginConfigure':
+      return orch.universalPlugins.configure({
+        id: String(p.id),
+        config: (p.config ?? {}) as Record<string, unknown>,
+        secrets: p.secrets as Record<string, string> | undefined,
+        allowedAgentIds: p.allowedAgentIds as string[] | null | undefined,
+        allowedProjectIds: p.allowedProjectIds as string[] | null | undefined,
+      });
+    case 'universalPluginSetEnabled':
+      return orch.universalPlugins.setEnabled(String(p.id), Boolean(p.enabled));
+    case 'universalPluginTestConnection':
+      return orch.universalPlugins.testConnection(String(p.id));
+    case 'universalPluginDisconnect':
+      return orch.universalPlugins.disconnect(String(p.id));
+    case 'universalPluginUpdate': {
+      const existing = orch.universalPlugins.getPlugin(String(p.id));
+      if (!existing) throw new AppError('NOT_FOUND', 'Plugin not installed');
+      return orch.universalPlugins.configure({ id: existing.id, config: existing.config });
+    }
+    case 'universalPluginUninstall':
+      return orch.universalPlugins.uninstall(String(p.id));
+    case 'universalPluginImportLocal':
+      return orch.universalPlugins.importLocal(String(p.manifestPath));
   }
 }

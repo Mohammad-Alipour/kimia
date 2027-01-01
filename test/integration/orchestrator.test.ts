@@ -3,7 +3,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Orchestrator } from '@kimi-bot/core';
 import { ensureTestGatewayBuilt } from '../helpers/build-test-gateway';
 
@@ -351,4 +351,203 @@ describe('Orchestrator vertical integration with ACP fixture engine', () => {
       await orch.close();
     }
   }, 30000);
+});
+
+describe('Emergency Stop persistence, scheduler gating and restart safety', () => {
+  async function openOrch(dir: string, initOpts?: { startRoutines?: boolean }): Promise<Orchestrator> {
+    const gatewayScript = await ensureTestGatewayBuilt();
+    const orch = new Orchestrator({
+      appDataDir: dir,
+      appVersion: '0.6.1-test',
+      gatewayScriptPath: gatewayScript,
+      ptyHelperPath: path.resolve(process.cwd(), 'resources/native/kb-pty'),
+      cuHelperPath: path.resolve(process.cwd(), 'resources/native/kb-cu-helper'),
+    });
+    await orch.init({ autoProbeEngine: false, ...initOpts });
+    await orch.engineProbe({ overridePath: fakeCli, force: true });
+    return orch;
+  }
+
+  it('fresh install and legacy profile without key start unstopped and run scheduled work normally', async () => {
+    const dataDir = tmp();
+    const workDir = tmp();
+    const orch = await openOrch(dataDir, { startRoutines: false });
+    try {
+      expect(orch.store.getKv('security.emergencyStopped', null)).toBeNull();
+      expect(orch.securityGetState().emergencyStopped).toBe(false);
+      await orch.init({ autoProbeEngine: false });
+      expect((orch.routines as unknown as { timer: unknown }).timer).not.toBeNull();
+      const p = await orch.projectCreate({ path: workDir });
+      const a = orch.agentCreate({ projectId: p.id, name: 'NormalBot', role: 'general', instructions: '' });
+      const r = orch.routineCreate({
+        projectId: p.id, agentId: a.id, name: 'DueNow', prompt: 'normal scheduled prompt', cron: '0 * * * *', timezone: 'UTC',
+        missedPolicy: 'catch_up_once', cooldownMinutes: 0, maxRunMinutes: 30, enabled: true,
+      });
+      const nowMs = Date.now();
+      orch.store.updateRoutine(r.id, { nextAt: new Date(nowMs - 10_000).toISOString() });
+      orch.store.setKv('routines.lastTickAtMs', nowMs - 60_000);
+      await orch.routines.tickAt(nowMs);
+      expect(orch.store.listTasks({ projectId: p.id })).toHaveLength(1);
+    } finally {
+      await orch.close();
+    }
+  }, 30000);
+
+  it('keeps Emergency Stop active across restart with normal startup, blocks manual/scheduled entry points and resumes explicitly with missed policy', async () => {
+    const dataDir = tmp();
+    const workDir = tmp();
+    const orch1 = await openOrch(dataDir, { startRoutines: false });
+    let orch2: Orchestrator | null = null;
+    let p: { id: string };
+    let a: { id: string };
+    let catchUpId: string;
+    let skipId: string;
+
+    try {
+      const project = await orch1.projectCreate({ path: workDir });
+      const agent = orch1.agentCreate({ projectId: project.id, name: 'StopBot', role: 'general', instructions: '' });
+      p = project;
+      a = agent;
+      const mk = (name: string, policy: 'skip' | 'catch_up_once') => orch1.routineCreate({
+        projectId: p.id, agentId: a.id, name, prompt: `Reply with OK for ${name}`, cron: '0 * * * *', timezone: 'UTC',
+        missedPolicy: policy, cooldownMinutes: 0, maxRunMinutes: 30, enabled: true,
+      });
+      const rCatch = mk('CatchUp', 'catch_up_once');
+      const rSkip = mk('SkipLate', 'skip');
+      catchUpId = rCatch.id;
+      skipId = rSkip.id;
+      const pastDue = new Date(Date.now() - 5 * 60_000).toISOString();
+      orch1.store.updateRoutine(catchUpId, { nextAt: pastDue });
+      orch1.store.updateRoutine(skipId, { nextAt: pastDue });
+      orch1.store.setKv('routines.lastTickAtMs', Date.now() - 60_000);
+
+      const stopped = await orch1.securityEmergencyStop({ reason: 'restart persistence test' });
+      expect(stopped.emergencyStopped).toBe(true);
+    } finally {
+      await orch1.close();
+    }
+
+    orch2 = new Orchestrator({
+      appDataDir: dataDir,
+      appVersion: '0.6.1-test',
+      gatewayScriptPath: await ensureTestGatewayBuilt(),
+      ptyHelperPath: path.resolve(process.cwd(), 'resources/native/kb-pty'),
+      cuHelperPath: path.resolve(process.cwd(), 'resources/native/kb-cu-helper'),
+    });
+    const enqueueSpy = vi.spyOn(orch2.turnEngine, 'enqueueJob');
+    try {
+      // Normal startup (default startRoutines = true) on a persisted stopped profile.
+      await orch2.init({ autoProbeEngine: false });
+      await new Promise((r) => setTimeout(r, 300));
+
+      expect(orch2.securityGetState().emergencyStopped).toBe(true);
+      expect(orch2.appGetState().emergencyStopped).toBe(true);
+      expect((orch2.routines as unknown as { timer: unknown }).timer).toBeNull();
+      expect(enqueueSpy).not.toHaveBeenCalled();
+      expect(orch2.store.listTasks({ projectId: p.id })).toHaveLength(0);
+      expect(orch2.store.listRoutineRuns({})).toHaveLength(0);
+      const expectedPastDue = new Date(Date.now() - 5 * 60_000);
+      expect(Math.abs(Date.parse(orch2.store.getRoutine(catchUpId)!.nextAt!) - expectedPastDue.getTime())).toBeLessThan(5000);
+
+      await expect(orch2.routineRunNow({ routineId: catchUpId })).rejects.toMatchObject({ code: 'EMERGENCY_STOP_ACTIVE' });
+      await expect(orch2.taskCreate({
+        projectId: p.id, agentId: a.id, brief: 'manual task while stopped', priority: 10, dependsOnIds: [], useWorktree: false,
+      })).rejects.toMatchObject({ code: 'EMERGENCY_STOP_ACTIVE' });
+
+      const interrupted = orch2.store.createTask({ projectId: p.id, agentId: a.id, brief: 'interrupted work', status: 'INTERRUPTED' });
+      expect(() => orch2.taskRetry({ taskId: interrupted.id, confirmed: true })).toThrowError(expect.objectContaining({ code: 'EMERGENCY_STOP_ACTIVE' }));
+      expect(orch2.store.getTask(interrupted.id)!.status).toBe('INTERRUPTED');
+      expect(orch2.store.listTasks({ projectId: p.id })).toHaveLength(1);
+      expect(enqueueSpy).not.toHaveBeenCalled();
+      expect(orch2.store.listRoutineRuns({})).toHaveLength(0);
+
+      const [sA, sB] = await Promise.all([
+        orch2.securityEmergencyStop({ reason: 'repeat stop A' }),
+        orch2.securityEmergencyStop({ reason: 'repeat stop B' }),
+      ]);
+      expect(sA.emergencyStopped).toBe(true);
+      expect(sB.emergencyStopped).toBe(true);
+      expect(sA.cleanupErrors).toEqual([]);
+
+      const resumed = await orch2.securityResumeAfterStop();
+      expect(resumed.emergencyStopped).toBe(false);
+      await waitFor(() => enqueueSpy.mock.calls.length >= 1, 10000, 'catch-up routine dispatched after explicit resume');
+      await waitFor(() => !orch2!.turnEngine.hasActiveWork(), 15000, 'catch-up turn settled');
+      await new Promise((r) => setTimeout(r, 200));
+
+      const tasksAfterResume = orch2.store.listTasks({ projectId: p.id });
+      // Only the interrupted fixture row + at most one catch-up routine task; no burst replay, no skip-policy run, no manual stopped run.
+      expect(tasksAfterResume).toHaveLength(2);
+      expect(tasksAfterResume.filter((t) => t.brief.includes('CatchUp'))).toHaveLength(1);
+      expect(tasksAfterResume.some((t) => t.brief.includes('SkipLate'))).toBe(false);
+      expect(orch2.store.listRoutineRuns({ routineId: skipId }).some((r) => r.status === 'missed')).toBe(true);
+    } finally {
+      await orch2.close();
+    }
+  }, 45000);
+
+  it('pauses a claimed tick at task creation, stops, releases with zero tasks/dispatch and truthful cancelled outcome; surfaces partial cleanup failure', async () => {
+    const dataDir = tmp();
+    const workDir = tmp();
+    const orch = await openOrch(dataDir, { startRoutines: false });
+    try {
+      const p = await orch.projectCreate({ path: workDir });
+      const a = orch.agentCreate({ projectId: p.id, name: 'RaceBot', role: 'general', instructions: '' });
+      const mk = (name: string) => orch.routineCreate({
+        projectId: p.id, agentId: a.id, name, prompt: `race prompt ${name}`, cron: '0 * * * *', timezone: 'UTC',
+        missedPolicy: 'catch_up_once', cooldownMinutes: 0, maxRunMinutes: 30, enabled: true,
+      });
+      const r1 = mk('Race1');
+      const r2 = mk('Race2');
+      const nowMs = Date.now();
+      orch.store.updateRoutine(r1.id, { nextAt: new Date(nowMs - 10_000).toISOString() });
+      orch.store.updateRoutine(r2.id, { nextAt: new Date(nowMs - 10_000).toISOString() });
+      orch.store.setKv('routines.lastTickAtMs', nowMs - 60_000);
+
+      const enqueueSpy = vi.spyOn(orch.turnEngine, 'enqueueJob');
+      const origTaskCreate = orch.taskCreate.bind(orch);
+      let release!: () => void;
+      const gate = new Promise<void>((res) => { release = res; });
+      let signalEntered!: () => void;
+      const entered = new Promise<void>((res) => { signalEntered = res; });
+      const taskCreateSpy = vi.spyOn(orch, 'taskCreate').mockImplementation(async (input) => {
+        signalEntered();
+        await gate;
+        return origTaskCreate(input);
+      });
+
+      const tickPromise = orch.routines.tickAt(nowMs);
+      await entered;
+      await orch.securityEmergencyStop({ reason: 'stop during in-flight claim' });
+      expect((orch.routines as unknown as { timer: unknown }).timer).toBeNull();
+      release();
+      await tickPromise;
+
+      expect(taskCreateSpy).toHaveBeenCalledTimes(1);
+      expect(orch.store.listTasks({ projectId: p.id })).toHaveLength(0);
+      expect(enqueueSpy).not.toHaveBeenCalled();
+      const allRuns = orch.store.listRoutineRuns({});
+      expect(allRuns).toHaveLength(1);
+      expect(allRuns[0].status).toBe('cancelled');
+      expect(allRuns[0].taskId).toBeNull();
+      expect(allRuns[0].reason).toMatch(/emergency stop/i);
+      const otherRoutineId = allRuns[0].routineId === r1.id ? r2.id : r1.id;
+      expect(orch.store.listRoutineRuns({ routineId: otherRoutineId })).toHaveLength(0);
+      expect(orch.store.getRoutine(allRuns[0].routineId)!.lastStatus).not.toBe('started');
+
+      // Partial cleanup failure is surfaced while stop state and scheduler halt remain enforced.
+      vi.spyOn(orch.cu, 'stopLease').mockImplementationOnce(() => { throw new Error('simulated lease stop failure'); });
+      const partial = await orch.securityEmergencyStop({ reason: 'partial cleanup probe' });
+      expect(partial.emergencyStopped).toBe(true);
+      expect(partial.cleanupErrors.some((e) => e.includes('simulated lease stop failure'))).toBe(true);
+
+      await orch.securityResumeAfterStop();
+      taskCreateSpy.mockRestore();
+      const manual = await orch.routineRunNow({ routineId: r1.id });
+      expect(manual.taskId).toBeTruthy();
+      await waitFor(() => !orch.turnEngine.hasActiveWork(), 15000, 'manual routine after resume settled');
+    } finally {
+      await orch.close();
+    }
+  }, 45000);
 });

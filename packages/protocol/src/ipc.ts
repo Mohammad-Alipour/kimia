@@ -158,6 +158,39 @@ export const IPC_CONTRACT = {
   pluginRemove: { req: z.object({ id: PluginIdSchema, confirmed: z.literal(true) }) },
   pluginIcon: { req: z.object({ pluginId: z.string().min(1).max(120).optional(), iconUrl: z.string().max(2048).refine((u) => u.startsWith('https://'), 'iconUrl must be https').optional() }) },
 
+  // Kimia v0.7.0 Universal Plugins (independent of Kimi Code CLI)
+  universalPluginsCatalog: { req: z.object({ query: z.string().max(200).optional(), category: z.string().max(60).optional() }).optional() },
+  universalPluginsInstalled: { req: z.object({}).optional() },
+  universalPluginGet: { req: z.object({ id: PluginIdSchema }) },
+  universalPluginInstall: {
+    req: z.object({
+      id: PluginIdSchema,
+      confirmed: z.literal(true),
+      config: z.record(z.string(), z.unknown()).optional(),
+      secrets: z.record(z.string(), z.string()).optional(),
+    }),
+  },
+  universalPluginConfigure: {
+    req: z.object({
+      id: PluginIdSchema,
+      config: z.record(z.string(), z.unknown()).default({}),
+      secrets: z.record(z.string(), z.string()).optional(),
+      allowedAgentIds: z.array(z.string()).nullable().optional(),
+      allowedProjectIds: z.array(z.string()).nullable().optional(),
+    }),
+  },
+  universalPluginSetEnabled: { req: z.object({ id: PluginIdSchema, enabled: z.boolean() }) },
+  universalPluginTestConnection: { req: z.object({ id: PluginIdSchema }) },
+  universalPluginDisconnect: { req: z.object({ id: PluginIdSchema, confirmed: z.literal(true) }) },
+  universalPluginUpdate: { req: z.object({ id: PluginIdSchema, confirmed: z.literal(true) }) },
+  universalPluginUninstall: { req: z.object({ id: PluginIdSchema, confirmed: z.literal(true) }) },
+  universalPluginImportLocal: {
+    req: z.object({
+      manifestPath: z.string().min(1).max(2048),
+      confirmed: z.literal(true),
+    }),
+  },
+
   // Browser
   browserTabsList: { req: z.object({ projectId: optId }).optional() },
   browserTabOpen: { req: z.object({ projectId: id, url: z.string().default('about:blank'), profileId: z.string().optional(), activate: z.boolean().default(true) }) },

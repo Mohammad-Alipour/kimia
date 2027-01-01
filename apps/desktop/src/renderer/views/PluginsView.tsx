@@ -7,6 +7,7 @@ import { PluginIcon } from '../components/PluginIcon.js';
 import { useApp, type PluginsTab } from '../store.js';
 import { te } from '../locales-extra.js';
 import { SkillsPane, McpPane } from './SkillsMcpView.js';
+import { UniversalPluginsSection } from '../components/UniversalPluginsSection.js';
 
 type FilterKind = 'all' | 'official' | 'curated' | 'installed';
 
@@ -271,6 +272,7 @@ export function PluginsView(): React.ReactElement {
       <div ref={scrollBodyRef} className="plugins-scroll-body" data-testid={`plugins-body-${pluginsTab}`}>
         {pluginsTab === 'discover' && (
           <>
+            <UniversalPluginsSection mode="discover" query={query} filter={filter} />
             {market === null && marketErr === null && (
               <div className="plugins-loading-box"><LoadingLine label={'Loading official plugin catalog…'} /></div>
             )}
@@ -330,6 +332,7 @@ export function PluginsView(): React.ReactElement {
 
         {pluginsTab === 'installed' && (
           <>
+            <UniversalPluginsSection mode="installed" query={query} filter={filter} />
             {!instLoaded && <div className="plugins-loading-box"><LoadingLine /></div>}
             {instLoaded && filteredInstalled.length === 0 && query.trim() === '' && (
               <EmptyState
